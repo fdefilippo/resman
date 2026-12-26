@@ -189,7 +189,7 @@ func (m *DatabaseManager) GetMetricRollups(ctx context.Context, q metricrollup.Q
 		for _, timestamp := range []*string{&e.FirstSampleAt, &e.LastSampleAt} {
 			at, parseErr := parseSampleTimestamp(*timestamp)
 			if parseErr != nil {
-				return nil, parseErr
+				return nil, fmt.Errorf("decode metric rollup: %w", parseErr)
 			}
 			*timestamp = at.Format(time.RFC3339Nano)
 		}

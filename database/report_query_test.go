@@ -133,9 +133,18 @@ func TestUserUsageCombinesRawAndRollups(t *testing.T) {
 			rollupUserFixture(t, manager, at, 1000, "worker", float64(i%7)+0.5, i%5 == 0)
 			rollupUserFixture(t, manager, at.Add(time.Second), 1001, "other", float64(i), false)
 		}
+		if _, err := manager.db.Exec(`UPDATE user_metrics SET memory_usage_bytes=memory_usage_bytes*id, process_count=id%7,
+			cpu_limit_active=id%3=0, ram_limit_active=id%5=0, io_limit_active=id%4=0 WHERE memory_usage_bytes IS NOT NULL`); err != nil {
+			t.Fatal(err)
+		}
 		usageBefore := reportUsage(t, reader, start, end)
 		seriesBefore := reportSeries(t, reader, 1000, metricrollup.CPUUsagePercent, start, end)
-		assertAggregate(t, "memory before", usageBefore[1].MemoryBytes, 47, 37, 3700, 100, 100)
+		assertAggregate(t, "memory before", usageBefore[1].MemoryBytes, 47, 37, 174900, 300, 9300)
+		for name, limited := range map[string]Aggregate{"CPU": usageBefore[0].CPULimited, "RAM": usageBefore[0].RAMLimited, "I/O": usageBefore[0].IOLimited} {
+			if *limited.Sum == 0 || *limited.Sum == float64(limited.Samples) {
+				t.Fatalf("%s limit flag does not vary: sum=%v of %d", name, *limited.Sum, limited.Samples)
+			}
+		}
 
 		cleanup(t, manager)
 		if raw := countRows(t, manager, "user_metrics"); raw == 0 || raw == 94 {
@@ -147,8 +156,22 @@ func TestUserUsageCombinesRawAndRollups(t *testing.T) {
 		if after := reportUsage(t, reader, start, end); !reflect.DeepEqual(after, usageBefore) {
 			t.Fatalf("usage changed by compaction:\nbefore=%+v\nafter=%+v", usageBefore, after)
 		}
-		if after := reportSeries(t, reader, 1000, metricrollup.CPUUsagePercent, start, end); !reflect.DeepEqual(after, seriesBefore) {
-			t.Fatalf("series changed by compaction:\nbefore=%+v\nafter=%+v", seriesBefore, after)
+		// Compaction coarsens the buckets from minutes to hours, so compare whole hours.
+		seriesAfter := reportSeries(t, reader, 1000, metricrollup.CPUUsagePercent, start, end)
+		if seriesBefore.Bucket != 2*time.Minute || seriesAfter.Bucket != time.Hour {
+			t.Fatalf("bucket before=%s after=%s, want 2m and 1h", seriesBefore.Bucket, seriesAfter.Bucket)
+		}
+		var hours []Point
+		for _, point := range seriesBefore.Points {
+			hour := point.Start.Truncate(time.Hour)
+			if last := len(hours) - 1; last >= 0 && hours[last].Start.Equal(hour) {
+				hours[last].Value.add(point.Value)
+				continue
+			}
+			hours = append(hours, Point{Start: hour, Value: point.Value})
+		}
+		if len(hours) != 8 || !reflect.DeepEqual(seriesAfter.Points, hours) {
+			t.Fatalf("series changed by compaction:\nbefore=%+v\nafter=%+v", hours, seriesAfter.Points)
 		}
 	})
 
@@ -195,12 +218,27 @@ func TestUserUsageCombinesRawAndRollups(t *testing.T) {
 		}
 	})
 
+	t.Run("latest name only in rollups", func(t *testing.T) {
+		manager, reader := openReportTestDatabase(t, ":memory:")
+		hour := time.Now().UTC().AddDate(0, 0, -35).Truncate(time.Hour)
+		rollupUserFixture(t, manager, hour.Add(20*time.Minute), 1000, "middle", 1, false)
+		rollupUserFixture(t, manager, hour.Add(30*time.Minute), 1000, "latest", 2, false)
+		cleanup(t, manager)
+		rollupUserFixture(t, manager, hour.Add(10*time.Minute), 1000, "earliest", 4, false)
+		usage := reportUsage(t, reader, hour, hour.Add(time.Hour))
+		if len(usage) != 1 || usage[0].Username != "latest" ||
+			!usage[0].FirstSample.Equal(hour.Add(10*time.Minute)) || !usage[0].LastSample.Equal(hour.Add(30*time.Minute)) {
+			t.Fatalf("usage=%+v", usage)
+		}
+		assertAggregate(t, "three names", usage[0].CPUPercent, 3, 3, 7, 1, 4)
+	})
+
 	t.Run("compaction between the two reads", func(t *testing.T) {
 		manager, reader := openReportTestDatabase(t, privateTestDatabasePath(t, "metrics.db"))
 		hour := time.Now().UTC().AddDate(0, 0, -35).Truncate(time.Hour)
 		rollupUserFixture(t, manager, hour.Add(time.Minute), 1000, "worker", 10, false)
 		users := make(usageByUID)
-		err := reader.snapshot(t.Context(), func(ctx context.Context, q rowQuerier) error {
+		err := reader.snapshot(t.Context(), reader.timeout, func(ctx context.Context, q rowQuerier) error {
 			if err := users.addRaw(ctx, q, hour, hour.Add(time.Hour)); err != nil {
 				return err
 			}
@@ -381,6 +419,19 @@ func TestSeriesBuckets(t *testing.T) {
 		}
 	})
 
+	t.Run("range beginning before the first raw row", func(t *testing.T) {
+		manager, reader := openReportTestDatabase(t, ":memory:")
+		end := start.Add(24 * time.Hour)
+		if empty := reportSeries(t, reader, 1000, cpu, start, end); empty.Bucket != 5*time.Minute || len(empty.Points) != 0 {
+			t.Fatalf("series without raw rows=%+v", empty)
+		}
+		insertReportUserRows(t, manager, end.Add(-time.Hour), 30*time.Second, 120, 1)
+		series := reportSeries(t, reader, 1000, cpu, start, end)
+		if series.Bucket != 5*time.Minute || len(series.Points) != 12 || !series.Points[0].Start.Equal(end.Add(-time.Hour)) {
+			t.Fatalf("new host series=%+v, want 12 points of five minutes", series)
+		}
+	})
+
 	t.Run("ranges reaching rollups", func(t *testing.T) {
 		manager, reader := openReportTestDatabase(t, ":memory:")
 		old := time.Now().UTC().AddDate(0, 0, -40).Truncate(time.Hour)
@@ -397,7 +448,7 @@ func TestSeriesBuckets(t *testing.T) {
 		}{
 			{"inside one rollup hour", old.Add(40 * time.Minute), old.Add(50 * time.Minute), time.Hour, 1},
 			{"one day", old, old.Add(24 * time.Hour), time.Hour, 1},
-			{"range before raw rows without a rollup", old.Add(2 * time.Hour), old.Add(3 * time.Hour), time.Hour, 0},
+			{"range before raw rows without a rollup", old.Add(2 * time.Hour), old.Add(3 * time.Hour), time.Minute, 0},
 			{"raw rows only", old.Add(24 * time.Hour), old.Add(25 * time.Hour), time.Minute, 1},
 			{"thirty days", old, old.Add(30 * 24 * time.Hour), 3 * time.Hour, 2},
 			{"longest range", old.Add(-300 * 24 * time.Hour), old.Add(66 * 24 * time.Hour), 30 * time.Hour, 1},
@@ -409,8 +460,7 @@ func TestSeriesBuckets(t *testing.T) {
 				}
 			})
 		}
-		// A late raw row makes the oldest raw row precede an existing rollup. The rollup
-		// must still count, and must not land in a sub-hour bucket.
+		// A late raw row can precede an existing rollup. Both must count, in one hour.
 		rollupUserFixture(t, manager, old, 1000, "worker", 5, false)
 		series := reportSeries(t, reader, 1000, cpu, old, old.Add(time.Hour))
 		if series.Bucket != time.Hour || len(series.Points) != 1 {
@@ -466,7 +516,7 @@ func TestSeriesBuckets(t *testing.T) {
 			metricrollup.CPULimitActive: usage.CPULimited, metricrollup.RAMLimitActive: usage.RAMLimited, metricrollup.IOLimitActive: usage.IOLimited,
 		} {
 			series := reportSeries(t, reader, 1000, metric, start, start.Add(time.Hour))
-			// The first row is 0.12 s after start, so the range asks for hours: one bucket.
+			// Both rows fall in the first minute.
 			if len(series.Points) != 1 || !reflect.DeepEqual(series.Points[0].Value, want) {
 				t.Errorf("%s series=%+v, usage=%+v", metric, series, want)
 			}
@@ -671,13 +721,14 @@ func TestReportReaderIsReadOnly(t *testing.T) {
 		leave := manager.dbGate.Enter()
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 		defer cancel()
-		if _, err := reader.UserUsage(ctx, start, end); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("query behind the gate error=%v", err)
+		_, gatedErr := reader.UserUsage(ctx, start, end)
+		leave() // Before any failure, because closing the manager needs the gate.
+		if !errors.Is(gatedErr, context.DeadlineExceeded) {
+			t.Fatalf("query behind the gate error=%v", gatedErr)
 		}
-		leave()
 		// Losing the only connection would lose the whole in-memory database.
 		ctx, cancelRead := context.WithCancel(t.Context())
-		err := reader.snapshot(ctx, func(ctx context.Context, q rowQuerier) error {
+		err := reader.snapshot(ctx, reader.timeout, func(ctx context.Context, q rowQuerier) error {
 			cancelRead()
 			// database/sql would end a transaction bound to ctx in the background.
 			for deadline := time.Now().Add(50 * time.Millisecond); time.Now().Before(deadline); runtime.Gosched() {
@@ -693,7 +744,11 @@ func TestReportReaderIsReadOnly(t *testing.T) {
 		if err := reader.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if err := manager.HealthCheck(); err != nil {
+		if _, err := reader.UserUsage(t.Context(), start, end); !errors.Is(err, errReportReaderClosed) {
+			t.Fatalf("closed memory reader error=%v", err)
+		}
+		reader, err = manager.OpenReportReader()
+		if err != nil {
 			t.Fatal(err)
 		}
 		rollupUserFixture(t, manager, start.Add(time.Minute), 1000, "worker", 1, false)
@@ -714,8 +769,8 @@ func TestReportReaderIsReadOnly(t *testing.T) {
 		if err := reader.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := reader.UserUsage(t.Context(), start, end); err == nil {
-			t.Fatal("closed reader answered")
+		if _, err := reader.UserUsage(t.Context(), start, end); !errors.Is(err, errReportReaderClosed) {
+			t.Fatalf("closed file reader error=%v", err)
 		}
 		rollupUserFixture(t, manager, start.Add(time.Minute), 1000, "worker", 1, false)
 		// A separate process proves that the locks of the live connection survived too.
@@ -727,6 +782,109 @@ func TestReportReaderIsReadOnly(t *testing.T) {
 			t.Fatalf("live WAL replaced: %v", err)
 		}
 	})
+}
+
+func TestReportReaderDeadlines(t *testing.T) {
+	start := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	end := start.Add(time.Hour)
+	const endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n) SELECT COUNT(*) FROM n"
+	for _, storage := range []struct {
+		name         string
+		path         string
+		usageTimeout time.Duration
+	}{
+		{"file", privateTestDatabasePath(t, "metrics.db"), 30 * time.Second},
+		{"memory", ":memory:", 5 * time.Second},
+	} {
+		t.Run(storage.name, func(t *testing.T) {
+			_, reader := openReportTestDatabase(t, storage.path)
+			if reader.timeout != 5*time.Second || reader.usageTimeout != storage.usageTimeout {
+				t.Fatalf("timeout=%s usage=%s", reader.timeout, reader.usageTimeout)
+			}
+
+			statement := func(ctx context.Context, timeout time.Duration, query string) error {
+				return reader.snapshot(ctx, timeout, func(ctx context.Context, q rowQuerier) error {
+					return eachRow(ctx, q, query, nil, func(*sql.Rows) error { return nil })
+				})
+			}
+			callerDeadline, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			defer cancel()
+			cancelled, cancelNow := context.WithCancel(t.Context())
+			time.AfterFunc(20*time.Millisecond, cancelNow)
+			for _, test := range []struct {
+				name    string
+				err     error
+				matches error // nil: none of the three
+			}{
+				{"own deadline", statement(t.Context(), 20*time.Millisecond, endless), ErrReportDeadline},
+				{"caller deadline", statement(callerDeadline, 5*time.Second, endless), context.DeadlineExceeded},
+				{"caller cancellation", statement(cancelled, 5*time.Second, endless), context.Canceled},
+				{"other failure", statement(t.Context(), 5*time.Second, "SELECT * FROM absent"), nil},
+			} {
+				if test.err == nil {
+					t.Fatalf("%s: no error", test.name)
+				}
+				for _, target := range []error{ErrReportDeadline, context.DeadlineExceeded, context.Canceled} {
+					if got, want := errors.Is(test.err, target), target == test.matches; got != want {
+						t.Errorf("%s: error %q matches %q = %v, want %v", test.name, test.err, target, got, want)
+					}
+				}
+			}
+
+			// Each query applies its own deadline: only the expired one stops.
+			queries := []struct {
+				name  string
+				usage bool
+				run   func() error
+			}{
+				{"usage", true, func() error { _, err := reader.UserUsage(t.Context(), start, end); return err }},
+				{"series", false, func() error {
+					_, err := reader.UserSeries(t.Context(), []int{1}, SeriesMetric(metricrollup.CPUUsagePercent), start, end)
+					return err
+				}},
+				{"host", false, func() error { _, err := reader.HostCPU(t.Context(), start, end); return err }},
+				{"decisions", false, func() error { _, err := reader.Decisions(t.Context(), start, end, 1); return err }},
+				{"processes", false, func() error {
+					_, err := reader.Processes(t.Context(), processactivity.Query{})
+					return err
+				}},
+			}
+			for _, usageExpired := range []bool{true, false} {
+				reader.timeout, reader.usageTimeout = time.Nanosecond, 5*time.Second
+				if usageExpired {
+					reader.timeout, reader.usageTimeout = 5*time.Second, time.Nanosecond
+				}
+				for _, query := range queries {
+					err := query.run()
+					if want := query.usage == usageExpired; errors.Is(err, ErrReportDeadline) != want || !want && err != nil {
+						t.Errorf("%s with expired usage deadline=%v: %v", query.name, usageExpired, err)
+					}
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkReportUserUsage measures thirty days of 30-second samples on hosts with many
+// users. Fifty users take about 4.3 million rows and 2 GB in TMPDIR.
+func BenchmarkReportUserUsage(b *testing.B) {
+	end := time.Date(2026, 3, 31, 10, 0, 0, 0, time.UTC)
+	start := end.AddDate(0, 0, -30)
+	for _, users := range []int{10, 25, 50} {
+		b.Run(fmt.Sprint(users), func(b *testing.B) {
+			root := b.TempDir()
+			if err := os.Chmod(root, 0700); err != nil {
+				b.Fatal(err)
+			}
+			manager, reader := openReportTestDatabase(b, root+"/metrics.db")
+			insertReportUserRows(b, manager, start, 30*time.Second, 86400, users)
+			for b.Loop() {
+				if usage, err := reader.UserUsage(b.Context(), start, end); err != nil || len(usage) != users {
+					b.Fatalf("users=%d err=%v", len(usage), err)
+				}
+			}
+		})
+	}
 }
 
 // BenchmarkReportReader measures ten users at the default 30-second interval: thirty

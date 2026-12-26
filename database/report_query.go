@@ -146,13 +146,14 @@ func eachRow(ctx context.Context, q rowQuerier, query string, args []any, scan f
 }
 
 // UserUsage aggregates every user recorded in [start, end), largest CPU sum first, then
-// by UID. Rollup hours that overlap the range are included whole.
+// by UID. Rollup hours that overlap the range are included whole. Its cost grows with the
+// number of users, so on a file database it has a longer deadline than other queries.
 func (r *ReportReader) UserUsage(ctx context.Context, start, end time.Time) ([]UserUsage, error) {
 	if err := validateReportRange(start, end); err != nil {
 		return nil, err
 	}
 	users := make(usageByUID)
-	err := r.snapshot(ctx, func(ctx context.Context, q rowQuerier) error {
+	err := r.snapshot(ctx, r.usageTimeout, func(ctx context.Context, q rowQuerier) error {
 		if err := users.addRaw(ctx, q, start, end); err != nil {
 			return err
 		}
@@ -212,10 +213,17 @@ func (u usageByUID) user(uid int, username, first, last string) (*UserUsage, err
 	return user, nil
 }
 
-// addRaw reads the raw rows of every user in one statement. Grouping by name as well
-// yields the latest name without a query per user.
+// addRaw reads the raw rows of every user in one statement. Grouping sorts every row of
+// the range, so the sorted rows carry only numbers: the latest name and the sample
+// interval of each user come from the (uid, timestamp) index.
 func (u usageByUID) addRaw(ctx context.Context, q rowQuerier, start, end time.Time) error {
-	columns := make([]string, 0, len(reportUserMetrics))
+	const edge = "(SELECT %s FROM user_metrics AS edge WHERE edge.uid=user_metrics.uid AND edge.timestamp>=?1 AND edge.timestamp<?2 ORDER BY edge.timestamp %[2]s,edge.id %[2]s LIMIT 1)"
+	columns := []string{
+		"uid",
+		fmt.Sprintf(edge, "username", "DESC"),
+		fmt.Sprintf(edge, "CAST(timestamp AS TEXT)", "ASC"),
+		fmt.Sprintf(edge, "CAST(timestamp AS TEXT)", "DESC"),
+	}
 	for _, metric := range reportUserMetrics {
 		aggregate, err := rawAggregate(metric.metric)
 		if err != nil {
@@ -223,8 +231,7 @@ func (u usageByUID) addRaw(ctx context.Context, q rowQuerier, start, end time.Ti
 		}
 		columns = append(columns, aggregate)
 	}
-	query := "SELECT uid,username,MIN(CAST(timestamp AS TEXT)),MAX(CAST(timestamp AS TEXT))," + strings.Join(columns, ",") +
-		" FROM user_metrics WHERE timestamp>=? AND timestamp<? GROUP BY uid,username"
+	query := "SELECT " + strings.Join(columns, ",") + " FROM user_metrics WHERE timestamp>=?1 AND timestamp<?2 GROUP BY uid"
 	err := eachRow(ctx, q, query, []any{start.UTC(), end.UTC()}, func(rows *sql.Rows) error {
 		var uid int
 		var username, first, last string
@@ -333,7 +340,7 @@ func (r *ReportReader) UserSeries(ctx context.Context, uids []int, metric Series
 	if len(uids) == 0 {
 		return result, nil
 	}
-	err = r.snapshot(ctx, func(ctx context.Context, q rowQuerier) error {
+	err = r.snapshot(ctx, r.timeout, func(ctx context.Context, q rowQuerier) error {
 		unit, err := seriesUnit(ctx, q, start, end)
 		if err != nil {
 			return err
@@ -368,28 +375,18 @@ func (r *ReportReader) UserSeries(ctx context.Context, uids []int, metric Series
 	return result, nil
 }
 
-// seriesUnit returns the finest bucket unit the stored data supports: one hour when the
-// range begins before the oldest raw row or overlaps a rollup, one minute otherwise. The
-// second condition matters because a late raw row can be older than existing rollups.
+// seriesUnit returns the finest bucket unit the stored data supports: one hour when a
+// rollup overlaps the range, one minute otherwise.
 func seriesUnit(ctx context.Context, q rowQuerier, start, end time.Time) (time.Duration, error) {
 	first, last := rollupHourBounds(start, end)
-	var oldest sql.NullString
 	var compacted bool
 	// The unary plus keeps the planner on the hour index instead of the scope prefix.
-	err := eachRow(ctx, q, `SELECT (SELECT MIN(timestamp) FROM user_metrics),
-		EXISTS(SELECT 1 FROM metric_rollups WHERE +scope='user' AND hour_start>=? AND hour_start<?)`,
-		[]any{first, last}, func(rows *sql.Rows) error { return rows.Scan(&oldest, &compacted) })
+	err := eachRow(ctx, q, "SELECT EXISTS(SELECT 1 FROM metric_rollups WHERE +scope='user' AND hour_start>=? AND hour_start<?)",
+		[]any{first, last}, func(rows *sql.Rows) error { return rows.Scan(&compacted) })
 	if err != nil {
-		return 0, fmt.Errorf("inspect retained samples: %w", err)
+		return 0, fmt.Errorf("find overlapping rollups: %w", err)
 	}
-	if compacted || !oldest.Valid {
-		return time.Hour, nil
-	}
-	oldestSample, err := parseSampleTimestamp(oldest.String)
-	if err != nil {
-		return 0, err
-	}
-	if start.Before(oldestSample) {
+	if compacted {
 		return time.Hour, nil
 	}
 	return time.Minute, nil
@@ -433,7 +430,7 @@ func (r *ReportReader) HostCPU(ctx context.Context, start, end time.Time) (Serie
 		  CASE WHEN json_extract(payload,'$.host_cpu_usage_available') THEN CAST(json_extract(payload,'$.total_cpu_usage') AS REAL) END AS cpu
 		FROM control_history WHERE finished_at>=? AND finished_at<?) GROUP BY bucket ORDER BY bucket`
 	result := map[int]Series{0: {Bucket: b.width, Points: []Point{}}}
-	err := r.snapshot(ctx, func(ctx context.Context, q rowQuerier) error {
+	err := r.snapshot(ctx, r.timeout, func(ctx context.Context, q rowQuerier) error {
 		return b.collect(ctx, q, query, args, result)
 	})
 	if err != nil {
@@ -450,7 +447,7 @@ func (r *ReportReader) Decisions(ctx context.Context, start, end time.Time, limi
 	}
 	first, last := historyBounds(start, end)
 	var entries []controlhistory.Entry
-	err := r.snapshot(ctx, func(ctx context.Context, q rowQuerier) (err error) {
+	err := r.snapshot(ctx, r.timeout, func(ctx context.Context, q rowQuerier) (err error) {
 		entries, err = queryControlHistory(ctx, q, "WHERE finished_at>=? AND finished_at<?", []any{first, last}, limit)
 		return err
 	})
@@ -476,7 +473,7 @@ func (r *ReportReader) Processes(ctx context.Context, q processactivity.Query) (
 		return nil, errors.New("stored process activity cannot select active processes")
 	}
 	var entries []processactivity.Entry
-	err := r.snapshot(ctx, func(ctx context.Context, querier rowQuerier) (err error) {
+	err := r.snapshot(ctx, r.timeout, func(ctx context.Context, querier rowQuerier) (err error) {
 		entries, err = queryProcessActivity(ctx, querier, q, q.BoundedLimit())
 		return err
 	})

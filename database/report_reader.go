@@ -8,13 +8,23 @@ import (
 	"net/url"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
 
 const (
-	reportQueryTimeout   = 5 * time.Second
+	reportQueryTimeout = 5 * time.Second
+	// reportUsageTimeout applies to UserUsage on a file database, whose readers do not
+	// block the writer. Its cost grows with the number of users and the range.
+	reportUsageTimeout   = 30 * time.Second
 	reportMaxConnections = 2
 )
+
+// ErrReportDeadline reports a query stopped by the reader's own deadline. Cancellation
+// and deadlines of the caller keep their context errors instead.
+var ErrReportDeadline = errors.New("report query exceeded its deadline")
+
+var errReportReaderClosed = errors.New("report reader is closed")
 
 // ReportReader answers bounded report queries without delaying persistence. It never
 // creates, migrates or writes the database.
@@ -23,8 +33,10 @@ const (
 // lets run beside the writer. An in-memory database exists only on the manager's
 // connection, so its queries wait for the manager's operation gate instead.
 type ReportReader struct {
-	db     *sql.DB
-	memory *DatabaseManager // nil for a file database
+	db                    *sql.DB
+	memory                *DatabaseManager // nil for a file database
+	timeout, usageTimeout time.Duration
+	closed                atomic.Bool
 }
 
 // rowQuerier is the reading half of sql.DB and sql.Tx.
@@ -39,7 +51,7 @@ type rowQuerier interface {
 // checkpoint the WAL and remove its sidecar files.
 func (m *DatabaseManager) OpenReportReader() (*ReportReader, error) {
 	if m.dbPath == ":memory:" {
-		return &ReportReader{db: m.db, memory: m}, nil
+		return &ReportReader{db: m.db, memory: m, timeout: reportQueryTimeout, usageTimeout: reportQueryTimeout}, nil
 	}
 	db, err := sql.Open("sqlite3", reportDSN(m.dbPath))
 	if err != nil {
@@ -51,7 +63,7 @@ func (m *DatabaseManager) OpenReportReader() (*ReportReader, error) {
 	if err := checkReportSchema(db); err != nil {
 		return nil, errors.Join(fmt.Errorf("open report database %s: %w", m.dbPath, err), db.Close())
 	}
-	return &ReportReader{db: db}, nil
+	return &ReportReader{db: db, timeout: reportQueryTimeout, usageTimeout: reportUsageTimeout}, nil
 }
 
 func reportDSN(dbPath string) string {
@@ -78,8 +90,9 @@ func checkReportSchema(db *sql.DB) error {
 	return nil
 }
 
-// Close closes the separate connections of a file database.
+// Close refuses further queries and closes the separate connections of a file database.
 func (r *ReportReader) Close() error {
+	r.closed.Store(true)
 	if r.memory != nil {
 		return nil
 	}
@@ -91,16 +104,27 @@ func (r *ReportReader) Close() error {
 
 // snapshot runs read against one consistent state of the database, so that rows which
 // compaction moves between two statements are neither lost nor counted twice. The
-// deadline covers the wait for a connection as well as the statements.
-func (r *ReportReader) snapshot(ctx context.Context, read func(context.Context, rowQuerier) error) (result error) {
-	ctx, cancel := context.WithTimeout(ctx, reportQueryTimeout)
+// timeout covers the wait for a connection as well as the statements.
+func (r *ReportReader) snapshot(ctx context.Context, timeout time.Duration, read func(context.Context, rowQuerier) error) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, timeout, ErrReportDeadline)
 	defer cancel()
+	err := r.readSnapshot(ctx, read)
+	if errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(ctx), ErrReportDeadline) {
+		return fmt.Errorf("%w of %s", ErrReportDeadline, timeout)
+	}
+	return err
+}
+
+func (r *ReportReader) readSnapshot(ctx context.Context, read func(context.Context, rowQuerier) error) (result error) {
 	if r.memory != nil {
 		leave, err := r.memory.dbGate.EnterContext(ctx)
 		if err != nil {
 			return fmt.Errorf("enter report query: %w", err)
 		}
 		defer leave()
+	}
+	if r.closed.Load() {
+		return errReportReaderClosed
 	}
 	conn, err := r.db.Conn(ctx)
 	if err != nil {

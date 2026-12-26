@@ -237,11 +237,13 @@ explicitly and do not claim uninterrupted enforcement between samples.
 The node report reads aggregates through `database.ReportReader`, never through the
 connection that persists samples. For a file database the reader opens a second,
 read-only SQLite connection pool (`mode=ro` and `query_only`) with at most two concurrent
-queries. Each query has a five-second deadline that includes the wait for a connection.
+queries. Each query has a deadline that includes the wait for a connection: 30 seconds
+for the usage of all users, whose cost grows with their number, and five seconds for
+every other query. A query stopped by its own deadline returns `ErrReportDeadline`.
 WAL mode lets these queries run beside the writer, and they do not take the manager's
 operation gate. The reader never creates, migrates or writes the database; a missing file
 or another schema version is an error. An in-memory database has a single connection, so
-its report queries keep the existing serialized path.
+its report queries keep the existing serialized path, all with the five-second deadline.
 
 - Ranges include their start, exclude their end, and span at most 366 days.
 - User aggregates combine raw rows and hourly rollups from one consistent snapshot by
@@ -250,7 +252,7 @@ its report queries keep the existing serialized path.
 - A rollup hour that overlaps the range is included whole, so samples up to one hour
   outside the range can contribute at either edge.
 - A series has at most 300 buckets. Their width is a multiple of one minute, or of one
-  hour when the range begins before the oldest raw row or overlaps a rollup. Buckets are
+  hour when a rollup overlaps the range. Buckets are
   aligned to a whole minute or hour, and a bucket without samples is absent.
 - `Samples` counts recorded rows and `Known` those with a value. Averages are weighted by
   sample and are unknown when no value is known.
