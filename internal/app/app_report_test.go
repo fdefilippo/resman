@@ -228,8 +228,8 @@ func TestReportSourceKeepsUnknownDistinctFromZero(t *testing.T) {
 	collector := &reportCollector{
 		observation: metrics.ObservationMetrics{TotalCores: 4, ObservedUsersCount: 2, SampledAt: sampledAt},
 		users: map[int]*metrics.UserMetrics{
-			1002: {UID: 1002, Username: "bob", ProcessCount: 2, CPUUnavailableProcesses: 2, IOUnavailableProcesses: 1, IOReadBytes: 7, MemoryUnavailableProcesses: 1, MemoryUsage: 4096},
-			1001: {UID: 1001, Username: "alice", ProcessCount: 2, CPUUnavailableProcesses: 1, MemoryUsage: 4096},
+			1002: {UID: 1002, Username: "bob", ProcessCount: 2, CPUUnavailableProcesses: 2, IOUnavailableProcesses: 1, IOCountersUnavailable: true, IOReadBytes: 7, MemoryUnavailableProcesses: 1, MemoryUsage: 4096},
+			1001: {UID: 1001, Username: "alice", ProcessCount: 2, CPUUnavailableProcesses: 1, IOUnavailableProcesses: 1, MemoryUsage: 4096},
 		},
 	}
 	cfg := reportConfig("wheel")

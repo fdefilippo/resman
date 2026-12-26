@@ -474,7 +474,9 @@ failure and leaves the feature disabled.
 **Procfs decision coverage:**
 - A missing `exe` does not prove process exit. The final `stat` read checks start
   ticks and distinguishes a terminal zombie from a zombie leader with other
-  threads. CPU and I/O use the group counters once. If the leader has lost its
+  threads. A tracer may retain several zombies. ResMan drops the group only
+  when it can account for every thread as dead. An incomplete task listing
+  cannot establish exit. CPU and I/O use the group counters once. If the leader has lost its
   address space, one surviving thread can supply the shared PSS or RSS.
 - If no thread supplies memory, the process remains visible with unknown memory.
   Known usage can prove activation. Missing memory for an enforceable RAM-eligible

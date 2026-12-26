@@ -194,8 +194,67 @@ func TestMissingIOWithSurvivingPID(t *testing.T) {
 			}
 		}
 		u := scan()
-		if u == nil || u.IOUnavailableProcesses != tc.missing || u.EnforceableUsage.IOUnavailableProcesses != tc.missing || u.EnforceableUsage.IODelta.WriteBytes != tc.delta {
+		if u == nil || u.IOCountersUnavailable != (tc.bytes == 0) || u.IOWriteBytes != uint64(tc.bytes) || u.IOUnavailableProcesses != tc.missing || u.EnforceableUsage.IOUnavailableProcesses != tc.missing || u.EnforceableUsage.IODelta.WriteBytes != tc.delta {
 			t.Fatalf("write counter %d: %+v", tc.bytes, u)
 		}
+	}
+}
+
+func TestZombieGroupNeedsProofOfExit(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		threads  int
+		peers    []string
+		terminal bool
+	}{
+		{"traced zombie", 2, []string{"Z"}, true},
+		{"several zombies", 3, []string{"Z", "Z"}, true},
+		{"missing peer", 3, []string{"Z"}, false},
+		{"unreadable peer", 3, []string{"Z", ""}, false},
+		{"live without address space", 3, []string{"Z", "S"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := processFixture(t, 1)
+			dir := filepath.Join(root, "10000")
+			removeProcessFile(t, dir, "exe")
+			removeProcessFile(t, dir, "smaps_rollup")
+			setLeaderStat(t, dir, "Z", tc.threads, 100, 0)
+			for i, state := range tc.peers {
+				task := filepath.Join(dir, "task", fmt.Sprint(10001+i))
+				if err := os.MkdirAll(task, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if state != "" {
+					setLeaderStat(t, task, state, tc.threads, 0, 0)
+				}
+			}
+			c := fixtureCollector(t, root)
+			for _, stream := range []*userMetricsSamplingState{c.decisionState, c.observationState} {
+				users := c.collectProcessMetrics(stream, []int32{10000})
+				if tc.terminal {
+					if len(users) != 0 || len(c.activity.Snapshot().Entries) != 0 {
+						t.Fatalf("dead group retained as %+v", users[1000])
+					}
+				} else if u := users[1000]; u == nil || u.MemoryUnavailableProcesses != 1 || u.EnforceableUsage.MemoryUnavailableProcesses != 1 {
+					t.Fatalf("uncertain group lost or treated as idle: %+v", u)
+				}
+				if err := c.DecisionProcessScanError(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestTerminalLeaderStopsAtFirstStat(t *testing.T) {
+	root := processFixture(t, 1)
+	dir := filepath.Join(root, "10000")
+	setLeaderStat(t, dir, "Z", 1, 100, 0)
+	if err := os.WriteFile(filepath.Join(dir, "status"), []byte("unreadable UID"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := fixtureCollector(t, root)
+	if raw := c.readProcessSample(10000, c.getConfig()); raw.valid || raw.err != nil || raw.uid != 0 {
+		t.Fatalf("terminal leader required additional procfs data: %+v", raw)
 	}
 }

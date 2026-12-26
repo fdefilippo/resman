@@ -658,6 +658,7 @@ func (m *Manager) collectSystemMetricsForPurpose(decisionSample bool) (*SystemMe
 			IOWriteOps:                             um.IOWriteOps,
 			ExecutableIdentityUnavailableProcesses: um.ExecutableIdentityUnavailableProcesses,
 			IOUnavailableProcesses:                 um.IOUnavailableProcesses,
+			IOCountersUnavailable:                  um.IOCountersUnavailable,
 			MemoryUnavailableProcesses:             um.MemoryUnavailableProcesses,
 			EnforceableUsage:                       um.EnforceableUsage,
 		}

@@ -72,6 +72,7 @@ type UserMetrics struct {
 	IOWriteOps                             uint64  // Total write-family syscalls reported by /proc/PID/io syscw
 	ExecutableIdentityUnavailableProcesses int     // Processes without a trustworthy /proc/PID/exe identity
 	IOUnavailableProcesses                 int     // Processes without a trustworthy I/O decision sample
+	IOCountersUnavailable                  bool    // At least one current cumulative I/O read failed
 	CPUUnavailableProcesses                int     // Processes without a current CPU interval: no baseline, or an observation baseline that is too old
 	MemoryUnavailableProcesses             int     // Processes without a usable PSS or RSS sample
 	EnforceableUsage                       ProcessSetMetrics
@@ -143,8 +144,9 @@ type procCache struct {
 
 // userData is a temporary structure for accumulating data per UID during /proc scan.
 type userData struct {
-	observed    processUsage
-	enforceable processUsage
+	observed              processUsage
+	enforceable           processUsage
+	ioCountersUnavailable bool
 }
 
 type processUsage struct {
@@ -1400,6 +1402,7 @@ func (c *Collector) collectProcessMetrics(state *userMetricsSamplingState, procs
 		})
 		if raw.ioErr != nil {
 			// The lifetime guard has already ruled out an ordinary process exit.
+			tempData[uid].ioCountersUnavailable = true
 			ioFailures.record(int(pid), raw.ioErr)
 		}
 		if raw.memoryErr != nil {
@@ -1449,6 +1452,7 @@ func (c *Collector) collectProcessMetrics(state *userMetricsSamplingState, procs
 			IOWriteOps:                             data.observed.ioWriteOps,
 			ExecutableIdentityUnavailableProcesses: data.observed.executableIdentityUnavailableProcesses,
 			IOUnavailableProcesses:                 data.observed.ioUnavailableProcesses,
+			IOCountersUnavailable:                  data.ioCountersUnavailable,
 			CPUUnavailableProcesses:                data.observed.cpuUnavailableProcesses,
 			MemoryUnavailableProcesses:             data.observed.memoryUnavailableProcesses,
 			EnforceableUsage:                       processSetMetrics(data.enforceable, enforceableEMA),

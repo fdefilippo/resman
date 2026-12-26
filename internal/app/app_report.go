@@ -210,7 +210,7 @@ func (s *reportSource) CurrentUsers(ctx context.Context) ([]reportapi.CurrentUse
 			continue
 		}
 		limits := s.state.GetUserLimitState(uid, sample.Username)
-		ioKnown := sample.IOUnavailableProcesses == 0
+		ioKnown := !sample.IOCountersUnavailable
 		users = append(users, reportapi.CurrentUser{
 			UID:      uid,
 			Username: sample.Username,

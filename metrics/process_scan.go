@@ -82,6 +82,9 @@ func (c *Collector) readProcessSample(pid int32, cfg *config.Config) processScan
 	// with a new lifetime. Unmonitored PIDs need only this initial stat read.
 	var statErr error
 	sample.stat, statErr = c.readProcessStat(root, int(pid), c.processClockTicks)
+	if statErr == nil && sample.stat.State == 'Z' && sample.stat.Threads <= 1 {
+		return sample
+	}
 	sample.sampledAt = c.currentTime()
 	uid, err := c.getUIDFromStatusFile(filepath.Join(root, strconv.Itoa(int(pid)), "status"))
 	if err != nil {
@@ -102,11 +105,12 @@ func (c *Collector) readProcessSample(pid int32, cfg *config.Config) processScan
 	}
 	sample.identity, sample.identityErr = processidentity.Read(root, int(pid))
 	// A dead group leader loses exe and its address space while the group's
-	// CPU and I/O counters can still advance. Only the guard decides exit.
+	// CPU and I/O counters can still advance. Check the surviving tasks.
 	rssAvailable := sample.stat.State != 'Z'
 	sample.memoryBytes, sample.memorySource = c.getProcessMemorySample(int(pid), sample.stat.RSSBytes, rssAvailable)
+	allDead := false
 	if sample.memorySource == processactivity.MemoryUnknown {
-		sample.memoryBytes, sample.memorySource, sample.memoryErr = c.liveThreadMemory(int(pid))
+		allDead, sample.memoryErr = c.sampleThreadMemory(&sample)
 	}
 	sample.io, sample.ioErr = c.getProcessIO(int(pid))
 	guard, err := c.readProcessStat(root, int(pid), c.processClockTicks)
@@ -120,22 +124,29 @@ func (c *Collector) readProcessSample(pid int32, cfg *config.Config) processScan
 		sample.err = fmt.Errorf("process lifetime changed during authoritative sample")
 		return sample
 	}
-	if guard.State == 'Z' && guard.Threads <= 1 {
+	if guard.State == 'Z' && (guard.Threads <= 1 || allDead && guard.Threads == sample.stat.Threads) {
 		return sample
+	}
+	if allDead {
+		sample.memoryErr = fmt.Errorf("thread group changed during memory inspection")
 	}
 	sample.valid = true
 	return sample
 }
 
-// liveThreadMemory samples the shared address space once. Resolve every TID
-// through the group's task directory, inside the two process lifetime reads.
-func (c *Collector) liveThreadMemory(pid int) (uint64, processactivity.MemorySource, error) {
+// sampleThreadMemory samples the shared address space once for a zombie leader.
+// A tracer can hold exited threads in the group. Report the group as dead only
+// when every expected peer was observed and all of them were zombies.
+func (c *Collector) sampleThreadMemory(sample *processScanSample) (bool, error) {
+	pid := int(sample.pid)
 	root := filepath.Join(c.procRoot(), strconv.Itoa(pid), "task")
 	tasks, err := os.Open(root)
 	if err != nil {
-		return 0, processactivity.MemoryUnknown, fmt.Errorf("open thread directory: %w", err)
+		return false, fmt.Errorf("open thread directory: %w", err)
 	}
 	defer func() { _ = tasks.Close() }()
+	allDead := true
+	seen := uint64(1) // The leader was already sampled.
 	for {
 		names, readErr := tasks.Readdirnames(64)
 		for _, name := range names {
@@ -144,20 +155,30 @@ func (c *Collector) liveThreadMemory(pid int) (uint64, processactivity.MemorySou
 				continue
 			}
 			stat, err := processactivity.ReadStat(root, tid, c.processClockTicks)
-			if err != nil || stat.State == 'Z' {
+			if err != nil {
+				allDead = false
 				continue
 			}
+			seen++
+			if stat.State == 'Z' {
+				continue
+			}
+			allDead = false
 			// A thread exiting during the scan may have lost its mm too.
 			size, source := readProcessMemory(root, tid, stat.RSSBytes, stat.RSSBytes > 0)
 			if source != processactivity.MemoryUnknown {
-				return size, source, nil
+				sample.memoryBytes, sample.memorySource = size, source
+				return false, nil
 			}
 		}
 		if readErr == io.EOF {
-			return 0, processactivity.MemoryUnknown, fmt.Errorf("no readable address space for live thread group")
+			if allDead && seen == sample.stat.Threads {
+				return true, nil
+			}
+			return false, fmt.Errorf("no readable address space for live thread group")
 		}
 		if readErr != nil {
-			return 0, processactivity.MemoryUnknown, fmt.Errorf("enumerate threads: %w", readErr)
+			return false, fmt.Errorf("enumerate threads: %w", readErr)
 		}
 	}
 }

@@ -112,6 +112,10 @@ The table reads the values again by itself, normally every 30 seconds. ResMan me
 of a user between two looks at the processes. On the first look, and after a time in which nobody
 looked, it is therefore "unknown". It normally appears at the next refresh.
 
+Memory is "unknown" when any process of the user lacks a usable memory sample. The I/O
+counters are "unknown" when any current counter read fails. They return on the next complete
+read, even though measuring an I/O rate still requires two consecutive successful reads.
+
 If ResMan does not answer, the table says so. The history that is already on the page stays until
 its own refresh, every 5 minutes for the last 24 hours.
 
