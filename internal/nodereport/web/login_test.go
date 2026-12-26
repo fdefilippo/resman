@@ -344,7 +344,7 @@ func TestRefusalTime(t *testing.T) {
 		{"missing group", check{authcheck.OutcomeRefused, 0}, "anna", 5 * time.Second},
 		{"wrong password", check{authcheck.OutcomeRefused, 2 * time.Second}, "anna", 5 * time.Second},
 		{"slow refusal", check{authcheck.OutcomeRefused, 7 * time.Second}, "anna", 7 * time.Second},
-		{"empty name", check{authcheck.OutcomeAccepted, 0}, "", 5 * time.Second},
+		{"empty name", check{authcheck.OutcomeAccepted, 0}, "", 0}, // It reveals nothing.
 		{"accepted", check{authcheck.OutcomeAccepted, time.Second}, "anna", time.Second},
 		{"unavailable", check{authcheck.OutcomeUnavailable, time.Second}, "anna", time.Second},
 	} {
@@ -380,10 +380,13 @@ func TestRefusalTime(t *testing.T) {
 			}()
 			synctest.Wait()
 			// The failure is counted and logged, and the slot is free.
+			other := f.browser()
+			other.remote = "198.51.100.9:50000"
+			f.handler.refusalTime = 0
 			for range 4 {
-				f.handler.Throttle.Failed("anna", testRemote)
+				other.signInAs("anna")
 			}
-			if f.handler.Throttle.Delay("anna", testRemote) == 0 || !strings.Contains(f.logged(), "Sign-in refused") || len(f.handler.signInSlots) != 0 {
+			if answer := other.signInAs("anna"); answer.Code != http.StatusTooManyRequests || !strings.Contains(f.logged(), "Sign-in refused") || len(f.handler.signInSlots) != 0 {
 				t.Errorf("slots = %d, log = %s", len(f.handler.signInSlots), f.logged())
 			}
 			leave()
@@ -393,6 +396,110 @@ func TestRefusalTime(t *testing.T) {
 			}
 		})
 	})
+}
+
+// TestRefusalHidesTheCheckTime compares everything that a browser can see of a wrong
+// password, which PAM delays, and of a right one without the group.
+func TestRefusalHidesTheCheckTime(t *testing.T) {
+	type answer struct {
+		code       int
+		retryAfter string
+		body       string
+		after      time.Duration
+	}
+	observe := func(t *testing.T, takes time.Duration) (seen []answer) {
+		synctest.Test(t, func(t *testing.T) {
+			f := newFixture(t)
+			f.realTime = true // That of the bubble, so it passes during a check.
+			f.handler.refusalTime = refusalTime
+			f.answerWith(func(context.Context, authcheck.Request) (authcheck.Response, error) {
+				<-time.After(takes)
+				return authcheck.Response{Outcome: authcheck.OutcomeRefused}, nil
+			})
+			signIn := func(b *browser) answer {
+				token := b.token(b.get("/login"))
+				start := time.Now()
+				got := b.post("/login", url.Values{"csrf": {token}, "username": {"anna"}, "password": {testPassword}})
+				return answer{got.Code, got.Header().Get("Retry-After"), strings.ReplaceAll(got.Body.String(), token, "TOKEN"), time.Since(start)}
+			}
+			b, other := f.browser(), f.browser()
+			other.remote = "198.51.100.9:50000"
+			for range 12 {
+				during := make(chan answer)
+				go func() {
+					<-time.After(500 * time.Millisecond) // The slow check is still running.
+					during <- signIn(other)
+				}()
+				refused := signIn(b)
+				seen = append(seen, refused, <-during, signIn(b))
+				<-time.After(time.Minute)
+			}
+		})
+		return seen
+	}
+	slow, fast := observe(t, 2*time.Second), observe(t, 10*time.Millisecond)
+	throttled := 0
+	for i := range slow {
+		if slow[i] != fast[i] {
+			t.Errorf("answer %d: slow check %d, %q, %v; fast check %d, %q, %v; same body = %v", i, slow[i].code, slow[i].retryAfter, slow[i].after,
+				fast[i].code, fast[i].retryAfter, fast[i].after, slow[i].body == fast[i].body)
+		}
+		if slow[i].code == http.StatusTooManyRequests {
+			throttled++
+		}
+	}
+	if throttled < 10 {
+		t.Errorf("only %d answers were throttled", throttled)
+	}
+}
+
+func TestRunningCheckCounts(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		outcome authcheck.Outcome
+		code    int
+		next    int // Status of the next refusal, then of the attempt after it.
+		after   int
+	}{
+		{"refused", authcheck.OutcomeRefused, http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusTooManyRequests},
+		{"unavailable", authcheck.OutcomeUnavailable, http.StatusServiceUnavailable, http.StatusUnauthorized, http.StatusTooManyRequests},
+		{"accepted", authcheck.OutcomeAccepted, http.StatusSeeOther, http.StatusUnauthorized, http.StatusUnauthorized},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.answer(authcheck.OutcomeRefused, nil)
+			b := f.browser()
+			for range 4 {
+				b.signInAs("anna")
+			}
+			started, release := make(chan struct{}), make(chan struct{})
+			f.answerWith(func(context.Context, authcheck.Request) (authcheck.Response, error) {
+				if len(f.checks()) > 5 {
+					return authcheck.Response{Outcome: authcheck.OutcomeRefused}, nil // It should have waited.
+				}
+				started <- struct{}{}
+				<-release
+				return authcheck.Response{Outcome: tt.outcome, Username: "anna", Generation: "g1"}, nil
+			})
+			finished := make(chan int)
+			go func() { finished <- f.browser().signInAs("anna").Code }()
+			<-started
+			// Without the running check this would be the fifth guess, not the sixth.
+			if answer := b.signInAs("anna"); answer.Code != http.StatusTooManyRequests || len(f.checks()) != 5 {
+				t.Errorf("parallel guess: status %d, %d checks", answer.Code, len(f.checks()))
+			}
+			close(release)
+			if code := <-finished; code != tt.code {
+				t.Errorf("status %d, want %d", code, tt.code)
+			}
+			f.answer(authcheck.OutcomeRefused, nil)
+			for i, want := range []int{tt.next, tt.after} {
+				if answer := b.signInAs("anna"); answer.Code != want {
+					t.Errorf("attempt %d after the check: status %d, want %d", i+1, answer.Code, want)
+				}
+			}
+		})
+	}
 }
 
 func TestEvictionIsLogged(t *testing.T) {

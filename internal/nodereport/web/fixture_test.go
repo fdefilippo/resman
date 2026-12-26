@@ -31,6 +31,7 @@ type fixture struct {
 
 	mu         sync.Mutex // Guards the fields below.
 	now        time.Time
+	realTime   bool // Ignore now, inside a synctest bubble.
 	generation string
 	statusErr  error
 	statuses   int           // Calls of Status.
@@ -102,6 +103,9 @@ func newFixture(t *testing.T) *fixture {
 func (f *fixture) clock() time.Time {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.realTime {
+		return time.Now()
+	}
 	return f.now
 }
 

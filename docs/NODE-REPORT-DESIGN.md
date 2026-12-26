@@ -203,14 +203,21 @@ separate enable flag: the group list plus the systemd unit state are sufficient.
   an SSH tunnel, so an address has more attempts. An IPv6 /64 network counts as one
   address, and so does 127.0.0.0/8; account names count without regard to case. A success
   clears the count of the account, not that of the address. When the state is full, an
-  entry that makes nobody wait leaves first. An empty or oversized field is refused
-  without counting.
+  entry that makes nobody wait leaves first. An attempt counts as a failure from the
+  moment its check begins, so guesses sent together do not pass together; the count is
+  taken back if the check is accepted or unavailable. Input that can never be checked,
+  such as an empty or oversized field, is refused at once and without counting: that
+  answer depends only on the input.
 - A refused sign-in is answered no earlier than 5 seconds after its check began. PAM
   delays a wrong password but nothing delays a missing group, so the speed of the answer
-  would tell that the password was right. A refusal that PAM itself takes longer for is
-  not covered. During an outage of the directory service, a right password can still be
-  told from a wrong one, because the group check then ends as unavailable; this is
-  accepted.
+  would tell that the password was right. Later waits do not depend on the duration of
+  the check either. Three cases are accepted, in which a right password can still be told
+  from a wrong one:
+  - PAM itself takes longer than 5 seconds for a refusal;
+  - during an outage of the directory service, the group check ends as unavailable;
+  - someone who occupies the other sign-in slots can see from the "unavailable" answers
+    when the slot of one check becomes free. This needs several sign-ins at a time, and
+    holding slots longer would make it easier to keep others from signing in.
 - The source address is the peer's. `X-Forwarded-For` and similar headers are ignored.
 - Content Security Policy allows only same-origin scripts and styles, without
   `unsafe-inline` or `unsafe-eval`; images may also be `data:`, which Tabler's CSS uses. Responses use `no-store`, `nosniff`, `frame-ancestors 'none'` and

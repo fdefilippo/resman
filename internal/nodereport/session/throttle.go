@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"crypto/sha256"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -11,7 +12,7 @@ import (
 
 const (
 	maxThrottled     = 1024
-	throttleLifetime = 15 * time.Minute // Since the last failure.
+	throttleLifetime = 15 * time.Minute // Since the latest attempt.
 	firstWait        = time.Second
 	longestWait      = time.Minute
 
@@ -29,7 +30,7 @@ type Throttle struct {
 
 	mu      sync.Mutex
 	entries map[throttleKey]*list.Element // Of *failures.
-	order   *list.List                    // Latest failure first.
+	order   *list.List                    // Latest attempt first.
 }
 
 // throttleKey holds a digest, because a name has any length and can be a password
@@ -46,9 +47,11 @@ func accountKey(username string) throttleKey {
 }
 
 // addressKey is the same for all addresses that one host can usually choose from:
-// an IPv6 /64 network and the loopback network of IPv4.
+// an IPv6 /64 network and the loopback network of IPv4. An IPv4 address written as
+// an IPv6 one is the same address.
 func addressKey(remote string) throttleKey {
 	if address, err := netip.ParseAddr(remote); err == nil {
+		address = address.Unmap()
 		bits := address.BitLen()
 		switch {
 		case address.Is6():
@@ -63,22 +66,46 @@ func addressKey(remote string) throttleKey {
 	return throttleKey{sha256.Sum256([]byte(remote)), addressFailures - 1}
 }
 
-type failures struct {
-	key   throttleKey
-	count int
-	last  time.Time
+// Attempt is one sign-in that Begin has counted.
+type Attempt struct {
+	account, address throttleKey
+	began            time.Time
 }
+
+// failures counts one key. An attempt counts as a failure from its beginning, so
+// that neither its duration nor its result shows in the waits.
+type failures struct {
+	key     throttleKey
+	settled int        // Attempts known to have failed.
+	last    time.Time  // Latest beginning of those.
+	running []*Attempt // Attempts without a result.
+}
+
+func (f *failures) count() int { return f.settled + len(f.running) }
+
+// latest returns when the latest attempt began.
+func (f *failures) latest() time.Time {
+	latest := f.last
+	for _, attempt := range f.running {
+		if attempt.began.After(latest) {
+			latest = attempt.began
+		}
+	}
+	return latest
+}
+
+func (f *failures) expired(now time.Time) bool { return now.Sub(f.latest()) >= throttleLifetime }
 
 // wait returns the rest of the wait that the failures cause.
 func (f *failures) wait(now time.Time) time.Duration {
-	if f.expired(now) || f.count <= f.key.tolerated {
+	if f.expired(now) || f.count() <= f.key.tolerated {
 		return 0
 	}
 	wait := firstWait
-	for doubled := f.key.tolerated + 1; doubled < f.count && wait < longestWait; doubled++ {
+	for doubled := f.key.tolerated + 1; doubled < f.count() && wait < longestWait; doubled++ {
 		wait *= 2
 	}
-	return max(0, min(wait, longestWait)-now.Sub(f.last))
+	return max(0, min(wait, longestWait)-now.Sub(f.latest()))
 }
 
 // NewThrottle returns an empty throttle that reads the time from now.
@@ -86,33 +113,54 @@ func NewThrottle(now func() time.Time) *Throttle {
 	return &Throttle{now: now, entries: make(map[throttleKey]*list.Element), order: list.New()}
 }
 
-// Delay returns how long a sign-in must still wait, 0 when it is allowed. Asking
-// does not extend the wait.
-func (t *Throttle) Delay(username, remote string) time.Duration {
+// Begin counts a sign-in as failed, unless it must still wait: then it returns the
+// wait and no attempt, and the wait does not grow. The caller ends the attempt with
+// Failed, Succeeded or Undo once the result is known. Until then it counts, so
+// parallel guesses do not pass together.
+func (t *Throttle) Begin(username, remote string) (*Attempt, time.Duration) {
 	now := t.now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return max(t.wait(accountKey(username), now), t.wait(addressKey(remote), now))
+	attempt := &Attempt{account: accountKey(username), address: addressKey(remote), began: now}
+	if wait := max(t.wait(attempt.account, now), t.wait(attempt.address, now)); wait > 0 {
+		return nil, wait
+	}
+	t.start(attempt)
+	return attempt, 0
 }
 
-// Failed counts a refused sign-in.
-func (t *Throttle) Failed(username, remote string) {
-	now := t.now()
+// Failed ends an attempt that was refused. It goes on counting from its beginning.
+func (t *Throttle) Failed(attempt *Attempt) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.count(accountKey(username), now)
-	t.count(addressKey(remote), now)
+	for _, key := range []throttleKey{attempt.account, attempt.address} {
+		t.end(key, attempt, func(entry *failures) {
+			entry.settled++
+			if attempt.began.After(entry.last) {
+				entry.last = attempt.began
+			}
+		})
+	}
 }
 
-// Succeeded forgets the failures of the account. Those of the address remain:
+// Undo ends an attempt without a result, as if it had never begun.
+func (t *Throttle) Undo(attempt *Attempt) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, key := range []throttleKey{attempt.account, attempt.address} {
+		t.end(key, attempt, func(*failures) {})
+	}
+}
+
+// Succeeded ends an accepted attempt and forgets the failures of the account, but
+// not other attempts that are still running. The failures of the address remain:
 // otherwise the owner of one account could sign in between two guesses and try the
 // passwords of others without ever waiting.
-func (t *Throttle) Succeeded(username, _ string) {
+func (t *Throttle) Succeeded(attempt *Attempt) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if element, found := t.entries[accountKey(username)]; found {
-		t.remove(element)
-	}
+	t.end(attempt.account, attempt, func(entry *failures) { entry.settled, entry.last = 0, time.Time{} })
+	t.end(attempt.address, attempt, func(*failures) {})
 }
 
 // wait returns the rest of one key's wait. The caller holds mu.
@@ -124,23 +172,50 @@ func (t *Throttle) wait(key throttleKey, now time.Time) time.Duration {
 	return element.Value.(*failures).wait(now)
 }
 
-// count adds a failure to one key. The caller holds mu.
-func (t *Throttle) count(key throttleKey, now time.Time) {
+// start counts an attempt for both of its keys. The caller holds mu.
+func (t *Throttle) start(attempt *Attempt) {
+	now := attempt.began
 	for oldest := t.order.Back(); oldest != nil && oldest.Value.(*failures).expired(now); oldest = t.order.Back() {
 		t.remove(oldest)
 	}
+	for _, key := range []throttleKey{attempt.account, attempt.address} {
+		element, found := t.entries[key]
+		if !found {
+			if len(t.entries) >= maxThrottled {
+				t.remove(t.leastUseful(now))
+			}
+			element = t.order.PushFront(&failures{key: key})
+			t.entries[key] = element
+		}
+		entry := element.Value.(*failures)
+		entry.running = append(entry.running, attempt)
+		t.order.MoveToFront(element)
+	}
+}
+
+// end takes a running attempt out of one key and applies its result there. An entry
+// that was dropped in the meantime, even if a new one has its place, does not hold
+// the attempt and stays as it is. The caller holds mu.
+func (t *Throttle) end(key throttleKey, attempt *Attempt, apply func(*failures)) {
 	element, found := t.entries[key]
 	if !found {
-		if len(t.entries) >= maxThrottled {
-			t.remove(t.leastUseful(now))
-		}
-		element = t.order.PushFront(&failures{key: key})
-		t.entries[key] = element
+		return
 	}
 	entry := element.Value.(*failures)
-	entry.count++
-	entry.last = now
-	t.order.MoveToFront(element)
+	index := slices.Index(entry.running, attempt)
+	if index < 0 {
+		return
+	}
+	entry.running = slices.Delete(entry.running, index, index+1)
+	apply(entry)
+	if entry.count() == 0 {
+		t.remove(element)
+		return
+	}
+	// The latest attempt may now be an older one: restore the order.
+	for next := element.Next(); next != nil && next.Value.(*failures).latest().After(entry.latest()); next = element.Next() {
+		t.order.MoveAfter(element, next)
+	}
 }
 
 // leastUseful returns the oldest entry that makes nobody wait now, or the oldest of
@@ -159,5 +234,3 @@ func (t *Throttle) remove(element *list.Element) {
 	delete(t.entries, element.Value.(*failures).key)
 	t.order.Remove(element)
 }
-
-func (f *failures) expired(now time.Time) bool { return now.Sub(f.last) >= throttleLifetime }

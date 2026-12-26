@@ -72,7 +72,18 @@ func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
 	username := r.PostForm.Get("username")
 	log := s.Log.With("account", authcheck.LoggedName(username), "remote", remote)
 
-	if wait := s.Throttle.Delay(username, remote); wait > 0 {
+	request := authcheck.Request{
+		Operation: authcheck.OperationLogin, Username: username, Password: r.PostForm.Get("password"), RemoteAddress: remote,
+	}
+	if !request.Checkable() {
+		// This depends only on the input and tells nothing about the host, so the
+		// answer neither waits nor counts as a failure.
+		log.Warn("Sign-in refused", "reason", "a field is empty, too long or malformed")
+		s.renderLogin(w, r, http.StatusUnauthorized, messageRefused)
+		return
+	}
+	attempt, wait := s.Throttle.Begin(username, remote)
+	if wait > 0 {
 		seconds := int64((wait + time.Second - 1) / time.Second)
 		log.Warn("Sign-in throttled", "wait", wait)
 		w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
@@ -80,33 +91,26 @@ func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("Too many sign-ins have failed. Wait %d seconds, then try again.", seconds))
 		return
 	}
-	request := authcheck.Request{
-		Operation: authcheck.OperationLogin, Username: username, Password: r.PostForm.Get("password"), RemoteAddress: remote,
-	}
 	began := time.Now()
-	if !request.Checkable() {
-		// It guesses no password, so the throttle does not count it.
-		log.Warn("Sign-in refused", "reason", "a field is empty, too long or malformed")
-		s.refuse(w, r, began)
-		return
-	}
 	response, err := s.askPassword(r.Context(), request)
 	switch {
 	case err == nil && response.Outcome == authcheck.OutcomeAccepted:
-		s.Throttle.Succeeded(username, remote)
+		s.Throttle.Succeeded(attempt)
 		s.startSession(w, r, remote, response)
 	case err == nil && response.Outcome == authcheck.OutcomeRefused:
-		s.Throttle.Failed(username, remote)
+		s.Throttle.Failed(attempt)
 		log.Warn("Sign-in refused")
 		s.refuse(w, r, began)
 	default:
+		s.Throttle.Undo(attempt)
 		log.Error("Sign-in unavailable", "error", err)
 		s.renderLogin(w, r, http.StatusServiceUnavailable, messageUnavailable)
 	}
 }
 
 // refuse answers a refused sign-in, but not before refusalTime has passed since the
-// check began. The failure is already counted, and no slot is held.
+// check began. The failure counts from that time too, so neither this answer nor a
+// later wait shows how long the check took. No slot is held.
 func (s *server) refuse(w http.ResponseWriter, r *http.Request, began time.Time) {
 	timer := time.NewTimer(time.Until(began.Add(s.refusalTime)))
 	defer timer.Stop()
@@ -117,8 +121,7 @@ func (s *server) refuse(w http.ResponseWriter, r *http.Request, began time.Time)
 	}
 }
 
-// askPassword checks a sign-in unless too many others are being checked. The slots
-// also bound how many guesses can start before the first failure is counted.
+// askPassword checks a sign-in unless too many others are being checked.
 //
 // A browser that leaves must not free its slot, because the service goes on with
 // the check, nor hide a wrong password from the throttle.
