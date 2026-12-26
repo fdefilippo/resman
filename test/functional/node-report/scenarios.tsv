@@ -1,0 +1,30 @@
+installation	A fresh installation enables and starts nothing
+enforcement	The guest applies real CPU and memory limits to one user
+upgrade	An upgrade with active services restarts all three units by itself
+start-without-daemon	Daemon stopped before the start: status 75, and systemd tries again
+start-without-group	Daemon without a configured group: still status 75; the report starts once a group is set
+sockets	Modes and owners of the sockets, and an ordinary user refused on both
+local-sign-in	Local account signs in
+directory-sign-in	SSSD account from an LDAP server signs in, a wrong password does not
+wrong-password	Wrong password refused, not before 5 seconds
+empty-password	Empty password, and an account without a password, refused
+locked-sign-in	Sign-in refused after usermod -L
+expired-sign-in	Sign-in refused after chage -E 0
+no-group-sign-in	Account in no allowed group refused; the journal names a group that the host does not know
+throttle	Repeated failures lead to a wait, also for the right password; it ends by itself
+kill-helper	kill -9 of an access check: sign-in unavailable, the web service goes on
+daemon-stopped-in-session	Daemon stopped during a session: pages say so, sign-in unavailable, the session survives
+first-visit-host-cpu	Host CPU of the last control cycle on a first visit after a pause, then the live value
+session-before-recheck	All sessions still live shortly before the repeated check
+session-kept	Sessions of an unchanged and of a directory account pass the repeated check
+session-locked	Session goes on after usermod -L
+session-expired	Session ends at the repeated check after chage -E 0
+session-group-removed	Session ends at the repeated check after removal from the group
+sssd-stopped-sign-in	SSSD stopped: the directory account cannot sign in, the local one can
+sssd-stopped-session	SSSD stopped: a repeated check that cannot be completed does not end the session
+kill-web	kill -9 of the web service: it comes back, its sessions do not
+kill-daemon	kill -9 of the daemon: it comes back, limits stay in force, the session survives
+policy-change	A group taken out of REPORT_ALLOWED_GROUPS ends the sessions of its members at once
+account-lockout	pam_faillock locks the account through the packaged services, and a reset unlocks it
+no-secrets	No generated password in the journal or in a log
+undisturbed	Limits and cadence of control cycles over the whole run, outside intended stops of the daemon
