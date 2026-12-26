@@ -1,0 +1,10 @@
+{{define "message"}}<div class="alert {{if .Problem}}alert-warning{{else}}alert-info{{end}}"{{if .Problem}} role="alert"{{end}}>
+<div class="alert-icon">{{if .Problem}}{{template "icon-problem"}}{{else}}{{template "icon-info"}}{{end}}</div>
+<div>
+{{with .Title}}<h4 class="alert-heading">{{.}}</h4>
+{{end}}<div class="alert-description">{{.Text}}</div>
+</div>
+</div>
+{{end}}
+{{define "icon-problem"}}<svg class="icon alert-icon" aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0"/><path d="M12 16h.01"/></svg>{{end}}
+{{define "icon-info"}}<svg class="icon alert-icon" aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M12 9h.01"/><path d="M11 12h1v4h1"/></svg>{{end}}

@@ -1,0 +1,22 @@
+{{define "chart"}}<div class="card">
+<div class="card-header"><h3 class="card-title">{{.Title}}</h3>
+<div class="card-actions text-secondary">a break in the lines: no known sample</div></div>
+<div class="card-body">
+<div class="chart" data-chart="{{.ID}}-data" role="img" aria-label="Line chart: {{.Title}}. The table below has the figures."></div>
+<script type="application/json" id="{{.ID}}-data">{{.Options}}</script>
+<noscript><p class="text-secondary">The chart needs JavaScript. The table below has the same figures.</p></noscript>
+<details id="{{.ID}}-figures">
+<summary id="{{.ID}}-summary">Figures of the chart</summary>
+<div class="table-scroll" tabindex="0" role="region" aria-labelledby="{{.ID}}-summary">
+<table class="table table-sm chart-figures">
+<caption>{{.Title}}: average of each interval, which starts at the given time in {{.Zone}}.</caption>
+<thead><tr><th scope="col">Start</th>{{range .Names}}<th class="text-end" scope="col">{{.}}</th>{{end}}</tr></thead>
+<tbody>
+{{range .Rows}}<tr><th scope="row">{{.Time}}</th>{{range .Values}}<td class="text-end">{{.}}</td>{{end}}</tr>
+{{end}}</tbody>
+</table>
+</div>
+</details>
+</div>
+</div>
+{{end}}

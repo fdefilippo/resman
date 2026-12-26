@@ -36,6 +36,12 @@ The periodic report records scanner output even when vulnerabilities are found,
 so it is an inspection artifact rather than a pass/fail gate. Use `deps-audit`
 when a failing vulnerability gate is required.
 
+## Browser files
+
+The node report embeds files from npm packages, which these commands do not cover.
+`internal/nodereport/web/assets/THIRD-PARTY.md` lists them with their versions, licences
+and checksums, and describes an update.
+
 ## Controlled updates
 
 Update one module from clean module files:

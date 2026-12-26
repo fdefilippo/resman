@@ -3,11 +3,13 @@ package web
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -40,6 +42,13 @@ type fixture struct {
 	check      func(context.Context, authcheck.Request) (authcheck.Response, error)
 	log        bytes.Buffer
 	secrets    []string
+
+	status    reportapi.Status // Host and PolicyGeneration are filled in.
+	usage     reportapi.Usage
+	decisions reportapi.Decisions
+	history   map[string]error // What each history call returns, by its name.
+	calls     []string         // History calls.
+	reading   bool             // A history call is running.
 }
 
 // Write implements io.Writer for the log.
@@ -62,7 +71,53 @@ func (a fakeAPI) Status(context.Context) (reportapi.Status, error) {
 	if a.statusErr != nil {
 		return reportapi.Status{}, a.statusErr
 	}
-	return reportapi.Status{Host: "host01", PolicyGeneration: a.generation}, nil
+	status := a.status
+	status.Host, status.PolicyGeneration = "host01", a.generation
+	return status, nil
+}
+
+// read records a history call and reports one that overlaps another.
+func (a fakeAPI) read(name string) error {
+	a.mu.Lock()
+	overlaps := a.reading
+	a.reading = true
+	a.calls = append(a.calls, name)
+	err := a.history[name]
+	a.mu.Unlock()
+	if overlaps {
+		a.t.Errorf("%s runs together with another history request", name)
+	}
+	runtime.Gosched()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.reading = false
+	return err
+}
+
+func (a fakeAPI) Usage(_ context.Context, start, end time.Time) (reportapi.Usage, error) {
+	err := a.read("usage")
+	usage := a.usage
+	usage.Range = reportapi.Range{Start: start.Truncate(time.Minute), End: end.Truncate(time.Minute)}
+	return usage, err
+}
+
+func (a fakeAPI) UserSeries(_ context.Context, uids []int, metric reportapi.SeriesMetric, start, end time.Time) (reportapi.UserSeries, error) {
+	err := a.read(fmt.Sprintf("series %s %v", metric, uids))
+	if err == nil {
+		err = a.history["series"]
+	}
+	result := reportapi.UserSeries{Range: reportapi.Range{Start: start, End: end}, Users: map[int]reportapi.Series{}}
+	for _, uid := range uids {
+		result.Users[uid] = reportapi.Series{Bucket: time.Hour, Points: []reportapi.Point{{Start: end.Add(-2 * time.Hour), Value: known(250)}}}
+	}
+	return result, err
+}
+
+func (a fakeAPI) Decisions(_ context.Context, start, end time.Time, limit int) (reportapi.Decisions, error) {
+	err := a.read("decisions")
+	decisions := a.decisions
+	decisions.Range = reportapi.Range{Start: start, End: end}
+	return decisions, err
 }
 
 type fakeAuth struct{ *fixture }

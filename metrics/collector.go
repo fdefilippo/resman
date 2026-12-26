@@ -492,12 +492,14 @@ func (c *Collector) GetObservationHostCPUUsage() HostCPUUsageSample {
 		return value.(HostCPUUsageSample)
 	}
 
-	sample := c.readHostCPUUsageSample(&c.observationHostCPU, c.observationCPUSampleMaxGap())
+	sample := c.readHostCPUUsageSample(&c.observationHostCPU, c.ObservationMaxGap())
 	c.setInCache(cacheKey, sample, c.metricsCacheTTL())
 	return sample
 }
 
-func (c *Collector) observationCPUSampleMaxGap() time.Duration {
+// ObservationMaxGap is the longest time between two observations from which a CPU
+// rate is still derived. After a longer one the rate is unknown.
+func (c *Collector) ObservationMaxGap() time.Duration {
 	cacheTTL := c.metricsCacheTTL()
 	refreshInterval := time.Duration(c.getConfig().GetMetricsRefreshInterval()) * time.Second
 	if refreshInterval < cacheTTL {
@@ -1344,7 +1346,7 @@ func (c *Collector) collectProcessMetrics(state *userMetricsSamplingState, procs
 	// meaning for every consumer; only its availability is withdrawn.
 	var cpuMaxGap time.Duration
 	if state == c.observationState {
-		cpuMaxGap = c.observationCPUSampleMaxGap()
+		cpuMaxGap = c.ObservationMaxGap()
 	}
 
 	seenPIDs := make(map[int32]struct{}, len(procs))

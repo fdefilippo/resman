@@ -49,6 +49,7 @@ type reportCollector struct {
 
 func (c *reportCollector) GetObservationMetrics() metrics.ObservationMetrics { return c.observation }
 func (c *reportCollector) GetAllUserMetrics() map[int]*metrics.UserMetrics   { return c.users }
+func (*reportCollector) ObservationMaxGap() time.Duration                    { return 90 * time.Second }
 func (c *reportCollector) GetDecisionHostCPUUsage() metrics.HostCPUUsageSample {
 	c.decisions++
 	return metrics.HostCPUUsageSample{Available: true, UsagePercent: float64(c.decisions)}
@@ -243,6 +244,7 @@ func TestReportSourceKeepsUnknownDistinctFromZero(t *testing.T) {
 	}
 	if status.DaemonVersion != "1.2.3" || status.Host == "" || status.TimeZone == "" || status.TotalCores != 4 || status.ObservedUsers != 2 ||
 		!status.SampledAt.Equal(sampledAt) || status.History != reportapi.HistoryDisabled || status.EnforcementReason != "test" ||
+		status.ObservationMaxGapSeconds != 90 ||
 		status.RawRetentionDays != cfg.MetricsDBRetentionDays || status.RollupRetentionDays != cfg.GetMetricsDBRollupRetentionDays() {
 		t.Errorf("Status() = %+v", status)
 	}

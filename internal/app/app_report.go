@@ -87,6 +87,7 @@ func (a *App) stopReportServer() error {
 type reportCollectorSource interface {
 	GetObservationMetrics() metrics.ObservationMetrics
 	GetAllUserMetrics() map[int]*metrics.UserMetrics
+	ObservationMaxGap() time.Duration
 }
 
 type reportStateSource interface {
@@ -126,6 +127,8 @@ func (s *reportSource) Status(ctx context.Context) (reportapi.Status, error) {
 		TimeZone:      s.timeZone,
 		Now:           time.Now(),
 		SampledAt:     observed.SampledAt,
+
+		ObservationMaxGapSeconds: int(s.collector.ObservationMaxGap() / time.Second),
 
 		EnforcementMode:   string(enforcement.EnforcementMode),
 		EnforcementReason: enforcement.EnforcementReason,

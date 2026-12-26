@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -284,7 +283,7 @@ func TestStatusCache(t *testing.T) {
 	if f.statuses != 1 {
 		t.Fatalf("%d status requests, want one for all sessions", f.statuses)
 	}
-	f.daemon("g1", errors.New("stopped"))
+	f.daemon("g1", reportapi.ErrUnreachable)
 	for range 3 { // An outage is remembered too, and logged when it begins and ends.
 		f.advance(5 * time.Second)
 		for range 2 {

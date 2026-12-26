@@ -1,0 +1,63 @@
+{{define "content"}}<div class="report-title">
+<h2 class="page-title">Overview</h2>
+{{template "period" .Period}}</div>
+{{template "live" .Live}}
+{{template "period-form" .Period}}
+{{if not .Period.Message}}{{template "history" .History}}{{end}}
+{{end}}
+{{define "live"}}<section id="live" aria-label="State now" hx-get="/overview/live" hx-trigger="every {{.Refresh}}s" hx-swap="outerHTML" hx-headers='{"Resman-Report-Refresh":"true"}' hx-status:4xx="swap:none" hx-status:5xx="swap:none">
+{{with .Message}}{{template "message" .}}{{else}}<p class="report-state">
+{{range .Limits}}<span class="badge bg-orange-lt">{{.}}</span>
+{{else}}<span class="badge bg-secondary-lt">No limits active</span>
+{{end}}<span class="text-secondary">Mode {{.Mode}} · {{.Sample}} · times in {{.Zone}}</span>
+</p>
+{{with .Reason}}<p class="text-secondary">ResMan only observes this host and applies no limits. Reason: {{.}}.</p>
+{{end}}<div class="row row-cards mb-3">
+<div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="subheader">Host CPU</div>
+<div class="kpi">{{.CPU}}</div>
+<div class="text-secondary">{{.Cores}}</div></div></div></div>
+<div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="subheader">Host memory</div>
+<div class="kpi">{{.Memory}}</div>
+<div class="text-secondary">{{.MemoryShare}}</div></div></div></div>
+<div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="subheader">Users observed</div>
+<div class="kpi">{{.ObservedUsers}}</div>
+<div class="text-secondary">now</div></div></div></div>
+<div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="subheader">Users with active limits</div>
+<div class="kpi">{{.LimitedUsers}}</div>
+<div class="text-secondary">{{.LimitedBy}}</div></div></div></div>
+</div>
+{{end}}</section>
+{{end}}
+{{define "history"}}<section id="history" aria-label="History"{{if .Refresh}} hx-get="{{.URL}}" hx-trigger="every {{.Refresh}}s" hx-swap="outerHTML" hx-headers='{"Resman-Report-Refresh":"true"}' hx-status:4xx="swap:none" hx-status:5xx="swap:none"{{end}}>
+{{with .Message}}{{template "message" .}}{{else}}{{if .Range}}<p class="text-secondary">{{.Range}}. {{.Read}}</p>
+{{with .Chart}}<div class="mb-3">{{template "chart" .}}</div>
+{{end}}{{with .ChartMessage}}{{template "message" .}}{{end}}
+<div class="row row-cards">
+<div class="col-xl-7"><div class="card">
+<div class="card-header"><h3 class="card-title" id="users-title">Users, {{.Title}}</h3></div>
+{{with .UsersMessage}}<div class="card-body">{{template "message" .}}</div>
+{{end}}{{if .Users}}<div class="table-scroll" tabindex="0" role="region" aria-labelledby="users-title">
+<table class="table table-vcenter card-table">
+<thead><tr><th scope="col">User</th><th class="text-end" scope="col">CPU avg, cores</th><th class="text-end" scope="col">CPU max</th><th class="text-end" scope="col">Memory avg</th><th class="text-end" scope="col">CPU limit active</th><th class="text-end" scope="col">Known samples</th></tr></thead>
+<tbody>
+{{range .Users}}<tr><th scope="row">{{.Name}}</th><td class="text-end">{{.CPUAverage}}</td><td class="text-end">{{.CPUMaximum}}</td><td class="text-end">{{.Memory}}</td><td class="text-end">{{.CPULimit}}</td><td class="text-end">{{.Samples}}</td></tr>
+{{end}}</tbody>
+</table>
+</div>
+<div class="card-footer text-secondary">CPU limit active: share of the samples with a limit in force. Known samples: those with a CPU value, of all recorded.{{range .UserNotes}} {{.}}{{end}}</div>
+{{end}}</div></div>
+<div class="col-xl-5"><div class="card">
+<div class="card-header"><h3 class="card-title">Latest decisions</h3></div>
+{{with .DecisionsMessage}}<div class="card-body">{{template "message" .}}</div>
+{{else}}{{range .Decisions}}<div class="decision">
+<div class="decision-time">{{.Time}}</div>
+<div><span class="badge {{if .Activates}}bg-orange-lt{{else if .Releases}}bg-green-lt{{else}}bg-secondary-lt{{end}}">{{.Decision}}</span>{{with .Failure}} <span class="badge bg-red-lt">{{.}}</span>{{end}}
+<div>{{.Reason}}</div>
+<div class="text-secondary">Requested: {{or .Requested "unknown"}}. Applied: {{or .Applied "unknown"}}{{with .BlockReason}} ({{.}}){{end}}.</div></div>
+</div>
+{{else}}<div class="card-body text-secondary">No recorded control cycle activated or released limits, or failed.</div>
+{{end}}{{end}}{{with .DecisionNotes}}<div class="card-footer text-secondary">{{range .}}{{.}} {{end}}</div>
+{{end}}</div></div>
+</div>
+{{end}}{{end}}</section>
+{{end}}

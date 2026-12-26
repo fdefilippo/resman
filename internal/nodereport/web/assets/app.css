@@ -1,0 +1,115 @@
+/* Additions to Tabler for the ResMan report. */
+
+/* Charts draw on a canvas, which cannot use the colours of Tabler directly. */
+:root {
+  --report-chart-text: #4b5563;
+  --report-chart-line: #e2e5ea;
+  --report-chart-surface: #ffffff;
+}
+
+[data-bs-theme="dark"] {
+  --report-chart-text: #bdbdbd;
+  --report-chart-line: #404040;
+  --report-chart-surface: #2b2b2b;
+}
+
+.report-header,
+.report-title,
+.report-state,
+.report-account,
+.period-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.navbar .report-header {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.report-header > .navbar-brand {
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.report-account {
+  margin-left: auto;
+}
+
+/* A narrow screen has the pages in a second row. */
+@media (max-width: 767.98px) {
+  .report-header > nav {
+    order: 1;
+    width: 100%;
+    overflow-x: auto;
+  }
+}
+
+.report-title {
+  justify-content: space-between;
+  margin-bottom: 0.75rem;
+}
+
+.period-form {
+  align-items: flex-end;
+}
+
+.kpi {
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.chart {
+  height: 18rem;
+}
+
+.table-scroll {
+  max-height: 30rem;
+  overflow: auto;
+}
+
+.table-scroll td {
+  white-space: nowrap;
+}
+
+.table-scroll tbody th {
+  font-weight: inherit;
+}
+
+.table-scroll thead th {
+  position: sticky;
+  top: 0;
+  white-space: normal;
+}
+
+/* The case of an account name matters. */
+.chart-figures thead th {
+  text-transform: none;
+}
+
+.decision {
+  display: grid;
+  grid-template-columns: 5rem 1fr;
+  gap: 0.5rem;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--tblr-border-color);
+}
+
+.card-header + .decision {
+  border-top: 0;
+}
+
+/* A user name or a reason can be long and have no spaces. */
+.decision > div,
+.report-host {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.table-scroll tbody th {
+  min-width: 8rem;
+  overflow-wrap: anywhere;
+}

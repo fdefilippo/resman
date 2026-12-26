@@ -1103,8 +1103,8 @@ func TestObservationHostCPUMaxGapUsesTheSlowerCacheOrRefreshCadence(t *testing.T
 			cfg.MetricsCacheTTL = tt.cacheTTL
 			cfg.MetricsRefreshInterval = tt.refreshInterval
 			collector := &Collector{cfg: cfg}
-			if got := collector.observationCPUSampleMaxGap(); got != tt.want {
-				t.Fatalf("observationCPUSampleMaxGap() = %s, want %s", got, tt.want)
+			if got := collector.ObservationMaxGap(); got != tt.want {
+				t.Fatalf("ObservationMaxGap() = %s, want %s", got, tt.want)
 			}
 		})
 	}

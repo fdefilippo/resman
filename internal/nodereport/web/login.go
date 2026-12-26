@@ -25,7 +25,10 @@ const (
 // answer would tell that the password was right.
 const refusalTime = 5 * time.Second
 
-type loginView struct{ Message, CSRF string }
+type loginView struct {
+	Message *message // Nil on the first visit.
+	CSRF    string
+}
 
 func (s *server) loginPage(w http.ResponseWriter, r *http.Request) {
 	if _, live := s.Sessions.Get(cookieValue(r, sessionCookie), false); live {
@@ -38,7 +41,7 @@ func (s *server) loginPage(w http.ResponseWriter, r *http.Request) {
 // renderLogin shows the sign-in form. There is no session yet, so its token is
 // compared with a cookie. A token that the browser already has is kept, because
 // the form can be open in another tab.
-func (s *server) renderLogin(w http.ResponseWriter, r *http.Request, code int, message string) {
+func (s *server) renderLogin(w http.ResponseWriter, r *http.Request, code int, explanation string) {
 	token, err := session.NewToken()
 	if err != nil {
 		s.internalError(w, "Create a form token", err)
@@ -49,7 +52,11 @@ func (s *server) renderLogin(w http.ResponseWriter, r *http.Request, code int, m
 	} else {
 		setCookie(w, loginCookie, token)
 	}
-	s.render(w, code, "login.html", loginView{Message: message, CSRF: token})
+	view := loginView{CSRF: token}
+	if explanation != "" {
+		view.Message = &message{Problem: true, Text: explanation}
+	}
+	s.render(w, code, "login.html", "login.html", view)
 }
 
 func validToken(r *http.Request, expected string) bool {
@@ -57,7 +64,7 @@ func validToken(r *http.Request, expected string) bool {
 }
 
 func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
-	if !s.readForm(w, r) {
+	if !readForm(w, r) {
 		return
 	}
 	if !validToken(r, cookieValue(r, loginCookie)) {
@@ -154,7 +161,7 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, remote str
 
 // signOut does not check the account again: leaving must always work.
 func (s *server) signOut(w http.ResponseWriter, r *http.Request) {
-	if !s.readForm(w, r) {
+	if !readForm(w, r) {
 		return
 	}
 	if current, live := s.Sessions.Get(cookieValue(r, sessionCookie), false); live {

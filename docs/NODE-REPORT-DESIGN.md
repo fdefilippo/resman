@@ -2,8 +2,8 @@
 
 Status: approved by the maintainer on 2026-12-26. The daemon serves the live state and
 the history on its report socket, `resman-report authenticate` checks one sign-in, and
-`resman-report serve` offers sign-in and sign-out over HTTPS; the report pages, the units
-and the packages do not exist yet.
+`resman-report serve` offers sign-in, sign-out and the Overview page over HTTPS; the other
+pages, the units and the packages do not exist yet.
 
 Statements marked **[proposal]** are design calls made by the author of this document and
 accepted with it, not requirements the maintainer stated first.
@@ -254,6 +254,17 @@ page names. Periods are 24 hours, 7 days, 30 days, 12 months and a custom range.
 +----------------------------------------------------------------------+
 ```
 
+The Overview reads the live state again every 30 seconds, or at half the longest gap from
+which the daemon derives CPU use (`observation_max_gap_seconds` in its status) when that is
+shorter, but never more often than every 5 seconds. The history needs long queries, so only
+a page about the last 24 hours reads it again, every 5 minutes. For other periods it is as
+old as the page, which ends with the session after 15 minutes without activity. The history
+requests of a page run one after another and share one limit of 40 seconds. An automatic
+refresh that finds the session ended sends the whole page to the sign-in form.
+
+The latest decisions come from at most 1000 control cycles. Cycles that kept the limits as
+they were, and cycles that repeat the previous one, are left out.
+
 | Page | Content |
 |---|---|
 | Overview | Enforcement mode, active limits, host CPU and memory, top users, latest decisions |
@@ -307,10 +318,12 @@ data before the upgrade, and is a separate piece of work **[proposal]**.
 
 ## Interface assets
 
-- `@tabler/core` 1.8.6 CSS and JavaScript (MIT), the Tabler icons used (MIT) and
-  `htmx.org` 4.0.2 (Zero-Clause BSD) are committed with origin, version, checksum and
-  licence, then embedded in the binary. There is no CDN request and no Node.js build
-  step.
+- `@tabler/core` 1.8.6 CSS (MIT), the Tabler icons used (MIT) and `htmx.org` 4.0.2
+  (Zero-Clause BSD) are committed with origin, version, checksum and licence, then
+  embedded in the binary. There is no CDN request and no Node.js build step. The
+  JavaScript of Tabler is left out: no page uses a component that needs it. The files
+  are served without a session, at an address that contains their checksum, and are the
+  only answers that a browser may store.
 - Tabler's customary chart library, ApexCharts, is not used. Its current licence depends
   on the size of the organisation using it, and restricts sublicensing, which does not
   fit a GPL package.

@@ -98,10 +98,11 @@ func TestSlowForms(t *testing.T) {
 	for _, http2 := range []bool{false, true} {
 		t.Run(fmt.Sprintf("HTTP/2=%v", http2), func(t *testing.T) {
 			f := newFixture(t)
-			f.handler.formTime = 250 * time.Millisecond
+			const readTime = 250 * time.Millisecond
 			site := httptest.NewUnstartedServer(f.handler)
 			site.EnableHTTP2 = http2
 			site.Config = NewServer(f.handler, nil, slog.New(slog.DiscardHandler))
+			site.Config.ReadTimeout = readTime
 			site.StartTLS()
 			defer site.Close()
 			post := func(body io.Reader) *http.Response {
@@ -130,9 +131,9 @@ func TestSlowForms(t *testing.T) {
 				t.Errorf("unfinished form: status %d", response.StatusCode)
 			}
 
-			// The deadline of the form must not end the request that follows it.
+			// The time to read a form must not end the answer that follows it.
 			f.answer(authcheck.OutcomeRefused, nil)
-			f.handler.refusalTime = 3 * f.handler.formTime
+			f.handler.refusalTime = 3 * readTime
 			if response := post(strings.NewReader("csrf=token&username=anna&password=x")); response.StatusCode != http.StatusUnauthorized {
 				t.Errorf("slow answer: status %d", response.StatusCode)
 			}
@@ -148,7 +149,7 @@ func TestServerTimeouts(t *testing.T) {
 	if server.WriteTimeout <= slowest {
 		t.Errorf("write timeout %v, want more than %v", server.WriteTimeout, slowest)
 	}
-	if server.ReadTimeout <= 0 || formTime > 10*time.Second || server.ReadHeaderTimeout <= 0 || server.ReadHeaderTimeout > 10*time.Second || server.IdleTimeout <= 0 || server.MaxHeaderBytes <= 0 {
+	if server.ReadTimeout <= 0 || server.ReadTimeout > 10*time.Second || server.ReadHeaderTimeout <= 0 || server.ReadHeaderTimeout > 10*time.Second || server.IdleTimeout <= 0 || server.MaxHeaderBytes <= 0 {
 		t.Errorf("unbounded server: %+v", server)
 	}
 	if !server.DisableGeneralOptionsHandler {

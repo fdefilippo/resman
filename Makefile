@@ -48,6 +48,7 @@ DEPS_CORE_MODULES = \
 	github.com/cilium/ebpf \
 	github.com/coreos/go-systemd/v22 \
 	github.com/fsnotify/fsnotify \
+	github.com/go-echarts/go-echarts/v2 \
 	github.com/godbus/dbus/v5 \
 	github.com/golang-jwt/jwt/v5 \
 	github.com/mattn/go-sqlite3 \

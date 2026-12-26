@@ -9,7 +9,6 @@ import (
 	"crypto/tls"
 	"embed"
 	"errors"
-	"fmt"
 	"html/template"
 	"log/slog"
 	"net/http"
@@ -21,10 +20,12 @@ import (
 )
 
 const (
-	headerTimeout = 10 * time.Second
+	// readTimeout bounds the arrival of a request with its body. It does not end the
+	// answer that follows.
+	readTimeout = 10 * time.Second
 	// answerTimeout bounds one request from its headers to the end of its answer.
 	// The slowest one waits for the daemon's status (10 s), for a turn to check the
-	// account (queueTime), for that check (30 s) and for the history of its page
+	// account (queueTime), for that check (30 s) and for all the history of its page
 	// (reportapi.HistoryTimeout).
 	answerTimeout  = 2 * time.Minute
 	idleTimeout    = time.Minute
@@ -72,14 +73,14 @@ type server struct {
 	Options
 	now       func() time.Time
 	mux       *http.ServeMux
-	templates *template.Template
+	assets    *assets
+	templates map[string]*template.Template // By file name of the page.
 	status    *statusCache
 
 	// Each slot is one check in progress.
 	signInSlots  chan struct{}
 	recheckSlots chan struct{}
 	queueTime    time.Duration
-	formTime     time.Duration
 	refusalTime  time.Duration
 	rechecks     flights[string, struct{}] // By session identifier.
 }
@@ -97,20 +98,24 @@ func newServer(options Options, now func() time.Time) (*server, error) {
 	if options.API == nil || options.Auth == nil || options.Sessions == nil || options.Throttle == nil || options.Log == nil {
 		return nil, errors.New("the report handler needs an API, an authenticator, sessions, a throttle and a log")
 	}
-	templates, err := template.ParseFS(templateFiles, "templates/*.html")
+	files, err := loadAssets(assetFiles)
 	if err != nil {
-		return nil, fmt.Errorf("parse the report templates: %w", err)
+		return nil, err
+	}
+	templates, err := parseTemplates(templateFiles, files.url)
+	if err != nil {
+		return nil, err
 	}
 	s := &server{
 		Options:      options,
 		now:          now,
 		mux:          http.NewServeMux(),
+		assets:       files,
 		templates:    templates,
 		status:       &statusCache{api: options.API, log: options.Log, now: now},
 		signInSlots:  make(chan struct{}, signInSlots),
 		recheckSlots: make(chan struct{}, recheckSlots),
 		queueTime:    queueTime,
-		formTime:     formTime,
 		refusalTime:  refusalTime,
 	}
 	for _, route := range s.routes() {
@@ -124,14 +129,18 @@ type route struct {
 	handler http.HandlerFunc
 }
 
-// routes lists the whole site. Every page goes through signedIn; signing in and
-// out are the only routes that accept POST.
+// routes lists the whole site. Every page goes through signedIn, and only the assets
+// and the sign-in page do without a session; signing in and out are the only routes
+// that accept POST.
 func (s *server) routes() []route {
 	return []route{
 		{"GET /login", s.loginPage},
 		{"POST /login", s.signIn},
 		{"POST /logout", s.signOut},
-		{"GET /{$}", s.signedIn(s.home)},
+		{"GET /assets/{checksum}/{name}", s.assets.serve},
+		{"GET /{$}", s.signedIn(s.overview)},
+		{"GET /overview/live", s.signedIn(s.overviewLive)},
+		{"GET /overview/history", s.signedIn(s.overviewHistory)},
 	}
 }
 
@@ -145,8 +154,8 @@ func NewServer(handler http.Handler, tlsConfig *tls.Config, log *slog.Logger) *h
 	return &http.Server{
 		Handler:           handler,
 		TLSConfig:         tlsConfig,
-		ReadHeaderTimeout: headerTimeout,
-		ReadTimeout:       answerTimeout, // A form has less time: see formTime.
+		ReadHeaderTimeout: readTimeout,
+		ReadTimeout:       readTimeout,
 		WriteTimeout:      answerTimeout,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
@@ -156,29 +165,17 @@ func NewServer(handler http.Handler, tlsConfig *tls.Config, log *slog.Logger) *h
 	}
 }
 
-type homeView struct {
-	Reachable           bool
-	Host, Account, CSRF string
-}
-
-// home is a placeholder for the overview page.
-func (s *server) home(w http.ResponseWriter, r *http.Request, current session.Session) {
-	latest := s.status.get(r.Context())
-	s.render(w, http.StatusOK, "home.html", homeView{
-		Reachable: latest.err == nil, Host: latest.status.Host, Account: current.Username, CSRF: current.CSRF,
-	})
-}
-
-// render writes a page. It renders to memory first, so a failure is a clean error.
-func (s *server) render(w http.ResponseWriter, code int, name string, data any) {
-	var page bytes.Buffer
-	if err := s.templates.ExecuteTemplate(&page, name, data); err != nil {
+// render writes a template of a page's set: "layout" for the whole page, or the name of
+// a part of it. It renders to memory first, so a failure is a clean error.
+func (s *server) render(w http.ResponseWriter, code int, page, name string, data any) {
+	var content bytes.Buffer
+	if err := s.templates[page].ExecuteTemplate(&content, name, data); err != nil {
 		s.internalError(w, "Render a page", err)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
-	_, _ = w.Write(page.Bytes()) // It fails only when the browser has left.
+	_, _ = w.Write(content.Bytes()) // It fails only when the browser has left.
 }
 
 func (s *server) internalError(w http.ResponseWriter, action string, err error) {

@@ -70,6 +70,9 @@ type Status struct {
 	Now      time.Time `json:"now"`
 	// SampledAt is when the observed users were last measured.
 	SampledAt time.Time `json:"sampled_at"`
+	// ObservationMaxGapSeconds is the longest time between two observations that
+	// still gives CPU use. A client that asks less often reads unknown values.
+	ObservationMaxGapSeconds int `json:"observation_max_gap_seconds"`
 
 	EnforcementMode   string `json:"enforcement_mode"`
 	EnforcementReason string `json:"enforcement_reason"`

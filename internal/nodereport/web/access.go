@@ -56,6 +56,13 @@ func (s *server) signedIn(next sessionHandler) http.HandlerFunc {
 			if id != "" {
 				clearCookie(w, sessionCookie)
 			}
+			if r.Header.Get("HX-Request") != "" {
+				// htmx would follow a redirection and put the form inside the page. This
+				// header makes it leave the page instead.
+				w.Header().Set("HX-Redirect", "/login")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}

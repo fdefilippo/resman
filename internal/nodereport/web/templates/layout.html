@@ -1,0 +1,44 @@
+{{define "head"}}<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.}} - ResMan report</title>
+<link rel="icon" href="{{asset "favicon.svg"}}" type="image/svg+xml">
+<link rel="stylesheet" href="{{asset "tabler.min.css"}}">
+<link rel="stylesheet" href="{{asset "app.css"}}">
+<script src="{{asset "app.js"}}"></script>
+{{end}}
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+{{template "head" .Title}}<meta name="htmx-config" content='{"mode":"same-origin","implicitInheritance":false,"includeIndicatorCSS":false,"history":false}'>
+<script src="{{asset "htmx.min.js"}}" defer></script>
+<script src="{{asset "echarts.common.min.js"}}" defer></script>
+</head>
+<body>
+<div class="page">
+<header class="navbar navbar-expand">
+<div class="container-xl report-header">
+<span class="navbar-brand">ResMan</span>
+{{with .Host}}<span class="report-host text-secondary">{{.}}</span>
+{{end}}<nav aria-label="Pages">
+<ul class="navbar-nav">
+{{$path := .Path}}{{range .Navigation}}<li class="nav-item{{if eq .Path $path}} active{{end}}"><a class="nav-link" href="{{.Path}}"{{if eq .Path $path}} aria-current="page"{{end}}>{{.Label}}</a></li>
+{{end}}</ul>
+</nav>
+<form class="report-account" method="post" action="/logout">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<span class="text-secondary">{{.Account}}</span>
+<button class="btn btn-sm" type="submit">Sign out</button>
+</form>
+</div>
+</header>
+<main class="page-wrapper">
+<div class="page-body">
+<div class="container-xl">
+<div id="refresh-failed" hidden>{{template "message" .RefreshFailed}}</div>
+{{template "content" .}}</div>
+</div>
+</main>
+</div>
+</body>
+</html>
+{{end}}

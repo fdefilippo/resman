@@ -4,3 +4,6 @@ test/functional/io-device-weight/attribution-evidence/** -text whitespace=-trail
 test/functional/io-device-weight-effect/evidence/** -text whitespace=-trailing-space
 test/functional/cpu-delegation/evidence/** -text whitespace=-trailing-space
 test/functional/early-boot/evidence/** -text whitespace=-trailing-space
+# Keep the vendored browser files identical to their origin; THIRD-PARTY.md has their checksums.
+internal/nodereport/web/assets/*.min.* -text -whitespace linguist-vendored
+internal/nodereport/web/assets/licenses/** -text -whitespace linguist-vendored

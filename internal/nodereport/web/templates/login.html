@@ -1,22 +1,23 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in - ResMan report</title>
-</head>
+{{template "head" "Sign in"}}</head>
 <body>
-<main>
-<h1>ResMan report</h1>
-{{with .Message}}<p role="alert">{{.}}</p>
-{{end}}<form method="post" action="/login">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-<p><label for="username">Account</label>
-<input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></p>
-<p><label for="password">Password</label>
-<input id="password" name="password" type="password" autocomplete="current-password" required></p>
-<p><button type="submit">Sign in</button></p>
+<main class="page page-center">
+<div class="container container-tight py-4">
+<h1 class="text-center mb-4">ResMan report</h1>
+<form class="card card-md" method="post" action="/login">
+<div class="card-body">
+<h2 class="h2 text-center mb-4">Sign in with an account of this host</h2>
+{{with .Message}}{{template "message" .}}{{end}}<input type="hidden" name="csrf" value="{{.CSRF}}">
+<div class="mb-3"><label class="form-label" for="username">Account</label>
+<input class="form-control" id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></div>
+<div class="mb-3"><label class="form-label" for="password">Password</label>
+<input class="form-control" id="password" name="password" type="password" autocomplete="current-password" required></div>
+<div class="form-footer"><button class="btn btn-primary w-100" type="submit">Sign in</button></div>
+</div>
 </form>
+</div>
 </main>
 </body>
 </html>
