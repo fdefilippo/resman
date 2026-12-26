@@ -130,6 +130,25 @@ func compactMetricRows(tx *sql.Tx, cutoff time.Time) error {
 	return nil
 }
 
+// parseSampleTimestamp decodes the text form of a raw sample timestamp.
+func parseSampleTimestamp(text string) (time.Time, error) {
+	at, err := time.Parse("2006-01-02 15:04:05.999999999Z07:00", text)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("decode sample timestamp: %w", err)
+	}
+	return at.UTC(), nil
+}
+
+// rollupHourBounds returns the first hour_start of the UTC hours that overlap
+// [start, end), and the exclusive upper bound of their hour_start.
+func rollupHourBounds(start, end time.Time) (string, string) {
+	endExclusive := end.UTC().Truncate(time.Hour)
+	if !endExclusive.Equal(end) {
+		endExclusive = endExclusive.Add(time.Hour)
+	}
+	return start.UTC().Truncate(time.Hour).Format(time.RFC3339), endExclusive.Format(time.RFC3339)
+}
+
 // GetMetricRollups returns retained compacted observations; raw rows are not implicitly mixed in.
 func (m *DatabaseManager) GetMetricRollups(ctx context.Context, q metricrollup.Query) ([]metricrollup.Entry, error) {
 	if q.Scope != metricrollup.User && q.Scope != metricrollup.System {
@@ -146,12 +165,9 @@ func (m *DatabaseManager) GetMetricRollups(ctx context.Context, q metricrollup.Q
 		return nil, fmt.Errorf("enter metric rollup query: %w", err)
 	}
 	defer leave()
+	firstHour, endHour := rollupHourBounds(q.Start, q.End)
 	query := `SELECT hour_start,scope,uid,username,enforcement_mode,denominator_state,total_cores,metric,samples,known_samples,value_sum,value_min,value_max,first_sample_at,last_sample_at FROM metric_rollups WHERE scope=? AND hour_start>=? AND hour_start<?`
-	endExclusive := q.End.UTC().Truncate(time.Hour)
-	if !endExclusive.Equal(q.End.UTC()) {
-		endExclusive = endExclusive.Add(time.Hour)
-	}
-	args := []any{q.Scope, q.Start.UTC().Truncate(time.Hour).Format(time.RFC3339), endExclusive.Format(time.RFC3339)}
+	args := []any{q.Scope, firstHour, endHour}
 	if q.UID != nil {
 		query += " AND uid=?"
 		args = append(args, *q.UID)
@@ -171,11 +187,11 @@ func (m *DatabaseManager) GetMetricRollups(ctx context.Context, q metricrollup.Q
 			return nil, fmt.Errorf("scan metric rollup: %w", err)
 		}
 		for _, timestamp := range []*string{&e.FirstSampleAt, &e.LastSampleAt} {
-			at, parseErr := time.Parse("2006-01-02 15:04:05.999999999Z07:00", *timestamp)
+			at, parseErr := parseSampleTimestamp(*timestamp)
 			if parseErr != nil {
-				return nil, fmt.Errorf("decode rollup sample timestamp: %w", parseErr)
+				return nil, parseErr
 			}
-			*timestamp = at.UTC().Format(time.RFC3339Nano)
+			*timestamp = at.Format(time.RFC3339Nano)
 		}
 		e.UnknownSamples = e.Samples - e.KnownSamples
 		if sum.Valid {

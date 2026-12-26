@@ -81,7 +81,12 @@ func (m *DatabaseManager) ReadControlHistory(ctx context.Context, limit int) ([]
 		return nil, fmt.Errorf("enter control history read: %w", err)
 	}
 	defer leave()
-	rows, err := m.db.QueryContext(ctx, `SELECT session_id,cycle_id,payload FROM control_history ORDER BY finished_at DESC, session_id DESC, cycle_id DESC LIMIT ?`, controlhistory.QueryLimit(limit))
+	return queryControlHistory(ctx, m.db, "", nil, limit)
+}
+
+// queryControlHistory returns the latest entries that match the fixed SQL condition.
+func queryControlHistory(ctx context.Context, q rowQuerier, where string, args []any, limit int) ([]controlhistory.Entry, error) {
+	rows, err := q.QueryContext(ctx, `SELECT session_id,cycle_id,payload FROM control_history `+where+` ORDER BY finished_at DESC, session_id DESC, cycle_id DESC LIMIT ?`, append(args, controlhistory.QueryLimit(limit))...)
 	if err != nil {
 		return nil, fmt.Errorf("query control history: %w", err)
 	}

@@ -104,6 +104,11 @@ func (m *DatabaseManager) QueryProcessActivity(ctx context.Context, q processact
 		return nil, fmt.Errorf("enter process activity query: %w", err)
 	}
 	defer leave()
+	// The caller overlays live entries on these, so it needs a margin beyond its limit.
+	return queryProcessActivity(ctx, m.db, q, q.BoundedLimit()+processactivity.MaxEntries)
+}
+
+func queryProcessActivity(ctx context.Context, querier rowQuerier, q processactivity.Query, limit int) ([]processactivity.Entry, error) {
 	sqlQuery := `SELECT boot_id,pid,start_ticks,payload FROM process_activity WHERE runtime_seconds >= ? AND cpu_covered_seconds >= ? AND (? = 0 OR (cpu_covered_seconds > 0 AND average_cpu_percent >= ?))`
 	args := []any{q.MinRuntimeSeconds, q.MinCoveredSeconds, q.MinAverageCPUPercent, q.MinAverageCPUPercent}
 	if q.UID != nil {
@@ -111,8 +116,8 @@ func (m *DatabaseManager) QueryProcessActivity(ctx context.Context, q processact
 		args = append(args, *q.UID)
 	}
 	sqlQuery += " ORDER BY last_seen_at DESC,boot_id,pid,start_ticks LIMIT ?"
-	args = append(args, q.BoundedLimit()+processactivity.MaxEntries)
-	rows, err := m.db.QueryContext(ctx, sqlQuery, args...)
+	args = append(args, limit)
+	rows, err := querier.QueryContext(ctx, sqlQuery, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query process activity: %w", err)
 	}

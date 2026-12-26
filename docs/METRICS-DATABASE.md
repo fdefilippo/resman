@@ -232,6 +232,35 @@ prevent interpreting either value as a percentage of elapsed time. New rollups
 also state their sample-weighted meaning
 explicitly and do not claim uninterrupted enforcement between samples.
 
+## Node report queries
+
+The node report reads aggregates through `database.ReportReader`, never through the
+connection that persists samples. For a file database the reader opens a second,
+read-only SQLite connection pool (`mode=ro` and `query_only`) with at most two concurrent
+queries. Each query has a five-second deadline that includes the wait for a connection.
+WAL mode lets these queries run beside the writer, and they do not take the manager's
+operation gate. The reader never creates, migrates or writes the database; a missing file
+or another schema version is an error. An in-memory database has a single connection, so
+its report queries keep the existing serialized path.
+
+- Ranges include their start, exclude their end, and span at most 366 days.
+- User aggregates combine raw rows and hourly rollups from one consistent snapshot by
+  adding counts and sums, never by averaging averages. An hour that contains the
+  retention cutoff uses both sources; compaction never leaves a sample in both.
+- A rollup hour that overlaps the range is included whole, so samples up to one hour
+  outside the range can contribute at either edge.
+- A series has at most 300 buckets. Their width is a multiple of one minute, or of one
+  hour when the range begins before the oldest raw row or overlaps a rollup. Buckets are
+  aligned to a whole minute or hour, and a bucket without samples is absent.
+- `Samples` counts recorded rows and `Known` those with a value. Averages are weighted by
+  sample and are unknown when no value is known.
+- Host CPU comes from `control_history`, where a cycle without a host CPU measurement is
+  an unknown sample. Host CPU, decisions and process activity are not rolled up and end
+  with `METRICS_DB_RETENTION_DAYS`.
+
+Long ranges sort in SQLite temporary files, which the packaged service keeps in its
+private `/var/tmp`.
+
 ## Direct inspection
 
 Current metrics schema: 12.
