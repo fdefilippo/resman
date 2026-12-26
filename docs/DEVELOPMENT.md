@@ -991,7 +991,7 @@ the bounded identity-based pruning required by this rule.
 
 ---
 
-## Rule 22 — The daemon exports a client-neutral contract, not a console
+## Rule 22 — The daemon exports a client-neutral contract, not a console **[checkable]**
 
 - ResMan **MUST** remain fully operable without an external operator console.
 - Public configuration editing **MUST** remain daemon-owned: safe source reads,
@@ -1001,9 +1001,13 @@ the bounded identity-based pruning required by this rule.
   Versioned schemas and compatibility fixtures intended for independent clients
   **MUST** contain no daemon implementation logic and carry an explicit permissive
   licence.
-- This repository and its RPM, DEB and privileged container image **MUST NOT**
-  contain a console executable, PAM service, HTML template, browser runtime,
-  proprietary entitlement check or package-owned console state.
+- This repository **MUST NOT** contain a multi-host or configuration-editing console, a
+  proprietary entitlement check or console-owned state. The only browser interface it
+  may ship is the optional read-only report of the local host. That report **MUST** run
+  outside the daemon process, **MUST NOT** expose any operation that changes
+  configuration, limits or history, and **MUST** be packaged separately. The daemon
+  binary, the `resman` RPM and DEB and the privileged container image **MUST NOT**
+  contain an HTML template, browser asset or PAM dependency.
 - The least-privilege editor credential **MUST** be distinct from the operator
   credential and guarded by a positive tool allowlist. It cannot acquire a future
   tool merely because that tool was registered.
@@ -1012,7 +1016,9 @@ the bounded identity-based pruning required by this rule.
 operator application. Keeping policy authority in ResMan preserves one enforcement
 contract, while keeping presentation, browser authentication and commercial
 entitlements outside this repository prevents the core daemon from becoming coupled
-to one client or licence model.
+to one client or licence model. The local report is admitted because it only reads one
+host's data from a separate process and package, so it takes no policy authority and
+adds nothing to the daemon.
 
 *Finding: resman-5nx*
 
@@ -1081,9 +1087,11 @@ class. A branch name alone never determines the version.
       each decision consumes one authoritative sample (Rule 20).
 - [ ] Rates from cumulative counters are differenced at their stable identity before
       aggregation; resets, reuse, and disappearance are isolated (Rule 21).
-- [ ] Public client contracts remain typed and client-neutral; no console executable,
-      PAM/browser stack, proprietary check, or console-owned state entered the core
-      repository or packages (Rule 22).
+- [ ] Public client contracts remain typed and client-neutral; no multi-host or
+      configuration-editing console, proprietary check, or console-owned state entered
+      the repository; the only browser interface is the separately packaged read-only
+      report of the local host, and no HTML template, browser asset or PAM dependency
+      entered the daemon, the `resman` packages or the container image (Rule 22).
 - [ ] Any operator-visible discontinuity introduced by this change has its entry in the
       upgrade notes, in this commit (Rule 1, `resman-4pw.32`).
 
@@ -1122,6 +1130,7 @@ archive without Git metadata, every file below the declared shipped paths is sca
 | Every production named struct declaring `sync.Mutex`, `sync.RWMutex`, or `operationgate.Gate` is recorded exactly once in the lock-boundary inventory | 15 | AST field/import scan matched to machine-readable inventory identifiers; test and generated files excluded; no call-graph proof |
 | systemd-owned user slices are mutated only through the runtime-only D-Bus adapter, except for its exact durable `IODeviceWeight` `MAJ:MIN default` completion; other raw user-slice cgroup paths and general unit lifecycle methods are forbidden | 14, 15 | AST scan of production literals, client imports, raw D-Bus members, control-group-path consumers and mutation calls; the adapter permits read-only cgroup verification, its guarded unit-file cleanup and one pinned device-weight reset writer |
 | PID relocation, origin/recovery state and the retired enforcement vocabulary cannot return | 3, 5, 16 | Repository-wide production-Go AST scan rejects direct, concatenated, variable-aliased and `fmt.Sprintf`-constructed `cgroup.procs` or `migration_enabled` strings plus the retired placement API identifiers |
+| PAM, `html/template`, go-echarts and `internal/nodereport` are imported only below `cmd/resman-report` and `internal/nodereport`; those trees import from this module only `internal/reportapi`, `internal/nodereport`, `internal/tlsconfig`, `internal/httpsecurity` and `internal/sdnotify`; `internal/reportapi` imports no package of this module | 22 | AST scan of direct imports in production Go files; package contents are not inspected |
 | go-sdk is at least v1.7.0; HTTP sets `Stateless: true`; no `MCPGODEBUG`, session storage, or pre-2026-07-28 revision | 11 | module and AST scan, with exact rejection literals allowlisted |
 | Shipped assets contain no stale port/namespace | 13 | scan ports `9100`/`9101` and case-insensitive obsolete product/namespace forms in shipped assets and production Go identifiers/string literals/comments, excluding historical RPM `%changelog` entries and checker fixtures |
 | Production comments, user-facing strings, build help, and current shipped documentation use English | 17 | conservative Italian-language lexical scan of production Go comments/string literals, the Makefile, and shipped assets, excluding test/checker fixtures and historical RPM/DEB changelogs |
