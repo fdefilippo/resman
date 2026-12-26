@@ -1,0 +1,29 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ] || [ "$1" = "abort-upgrade" ] ||
+    [ "$1" = "abort-deconfigure" ] || [ "$1" = "abort-remove" ]; then
+    systemd-sysusers resman-report.conf
+
+    # The archive cannot name a group that exists only now. The service reads the
+    # private key as a member of this group.
+    chown root:resman-report /etc/resman-report/tls
+    chmod 0750 /etc/resman-report/tls
+
+    # As dh_installsystemd does with --no-enable.
+    for unit in resman-report-auth.socket resman-report.service; do
+        deb-systemd-helper unmask "$unit" >/dev/null || true
+        deb-systemd-helper update-state "$unit" >/dev/null || true
+    done
+
+    if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload >/dev/null || true
+
+        # Keep fresh installations stopped; restart only units that are active.
+        if [ "$1" = "configure" ] && [ -n "${2:-}" ]; then
+            deb-systemd-invoke try-restart resman-report-auth.socket resman-report.service >/dev/null || true
+        fi
+    fi
+fi
+
+exit 0

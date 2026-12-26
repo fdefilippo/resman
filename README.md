@@ -84,7 +84,7 @@ the [latest release](https://github.com/fdefilippo/resman/releases/latest) and
 install it:
 
 ```bash
-sudo dnf install ./resman-*.rpm      # or: sudo apt install ./resman_*.deb
+sudo dnf install ./resman-[0-9]*.rpm      # or: sudo apt install ./resman_*.deb
 ```
 
 The package does not start the service. Make users eligible and, optionally, give

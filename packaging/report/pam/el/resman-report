@@ -1,0 +1,4 @@
+#%PAM-1.0
+# Sign-in to the ResMan node report: the rules of this host for remote services.
+auth       include      password-auth
+account    include      password-auth

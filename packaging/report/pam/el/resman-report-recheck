@@ -1,0 +1,13 @@
+#%PAM-1.0
+# Repeated check of an account that is signed in to the ResMan node report. It asks for
+# no password.
+#
+# Do not include password-auth here. That stack can contain the module that locks accounts
+# after failed sign-ins, and this check would clear its count every few minutes.
+# If password-auth has further account modules on this host, such as pam_access.so, add
+# their lines before the first one. Without them, their rules decide only at sign-in.
+account    required                                                           pam_unix.so
+account    sufficient                                                         pam_localuser.so
+-account   [default=bad success=ok user_unknown=ignore module_unknown=ignore] pam_sss.so
+-account   [default=bad success=ok user_unknown=ignore module_unknown=ignore] pam_winbind.so
+account    required                                                           pam_permit.so

@@ -13,6 +13,8 @@ between releases are in [UPGRADING.md](UPGRADING.md).
 - Go 1.27.1 or later, with CGO enabled for LDAP/NIS username resolution, to build
   from source
 - Debian package tools (`dpkg-dev`) when building `.deb` packages
+- PAM development headers (`pam-devel` or `libpam0g-dev`) when building packages, for
+  the optional `resman-report`
 
 ## Build
 
@@ -20,12 +22,13 @@ between releases are in [UPGRADING.md](UPGRADING.md).
 # Development build
 make build
 
-# RPM package
+# RPM packages: resman and the optional resman-report
 make rpm
 
-# Native Debian/Ubuntu package (amd64 or arm64)
+# Native Debian/Ubuntu packages (amd64 or arm64)
 make deb
 # Creates build/deb/resman_1.43.0-1_<architecture>.deb
+# and build/deb/resman-report_1.43.0-1_<architecture>.deb
 
 # All packages
 make all-with-packages
@@ -68,7 +71,7 @@ substitutes for another.
 
 ```bash
 # From packages
-sudo rpm -ivh resman-*.rpm
+sudo rpm -ivh resman-[0-9]*.rpm
 # or
 sudo apt install ./resman_*.deb
 

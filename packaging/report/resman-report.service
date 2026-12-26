@@ -1,0 +1,63 @@
+[Unit]
+Description=ResMan node report - read-only web report of this host
+Documentation=man:resman-report(8)
+# Only an order: this unit must never start, stop or hold up the daemon. The daemon
+# supplies the listener settings and creates /run/resman-report. Until it answers, the
+# program ends with status 75 and systemd starts it again, without a limit.
+After=resman.service resman-report-auth.socket
+Wants=resman-report-auth.socket
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=resman-report
+Group=resman-report
+ExecStart=/usr/bin/resman-report serve
+Restart=on-failure
+RestartSec=10
+# 78: the TLS certificate or key cannot be used. Only the operator can correct that.
+RestartPreventExitStatus=78
+# The program gives requests in progress 10 seconds to end.
+TimeoutStopSec=20s
+StandardOutput=journal
+StandardError=journal
+
+# The program does not limit its connections, so this does: one descriptor each. The 256
+# sessions that it holds need about 1500, at six connections for each browser. Beyond the
+# limit new connections wait until others end; idle ones end after a minute.
+LimitNOFILE=4096
+# A memory image could contain a password.
+LimitCORE=0
+UMask=0077
+
+# The program needs no privilege. It reads its certificate and key as a member of the
+# resman-report group, and everything else through two sockets below /run, which a
+# read-only file system does not block.
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/etc/resman -/var/lib/resman
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

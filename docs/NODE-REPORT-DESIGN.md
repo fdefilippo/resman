@@ -3,7 +3,7 @@
 Status: approved by the maintainer on 2026-12-26. The daemon serves the live state and
 the history on its report socket, `resman-report authenticate` checks one sign-in, and
 `resman-report serve` offers sign-in, sign-out and all pages with their CSV files over
-HTTPS; the units and the packages do not exist yet.
+HTTPS. The `resman-report` RPM and DEB carry both, with their units and PAM files.
 
 Statements marked **[proposal]** are design calls made by the author of this document and
 accepted with it, not requirements the maintainer stated first.
@@ -127,7 +127,10 @@ password. Both operations pass the address to PAM, so a rule based on the origin
 alike in both. The recheck repeats the account and group steps for an existing session.
 It uses its own PAM service, `resman-report-recheck`, whose account stack omits
 `pam_faillock`: that module can clear its failure count when called for account
-management, and a periodic recheck must not do that.
+management, and a periodic recheck must not do that. The recheck therefore names its
+modules instead of including the stack of the distribution, to which an administrator or
+`authselect` may add `pam_faillock`. Any other account module added there, such as
+`pam_access`, applies at sign-in only, unless it is added to the recheck file too.
 
 The answer is accepted, refused or unavailable. Unavailable means the check could not be
 completed, for example because the daemon or directory service did not answer, or a PAM
@@ -137,10 +140,11 @@ password is refused, so interactive second factors are unsupported in this versi
 **[proposal]**. A sign-in for which PAM never asked for the password is refused too.
 UID 0 cannot sign in **[proposal]**.
 
-The capability set of this unit is fixed by functional evidence on each supported
-distribution, starting from `CAP_DAC_READ_SEARCH` and `CAP_AUDIT_WRITE`. Account lockout
-through `pam_faillock` writes per-user files and may also need `CAP_DAC_OVERRIDE`; the
-lockout test decides. Each retained capability names the call that needs it (Rule 12).
+The capability set of this unit is fixed by functional evidence. `CAP_DAC_OVERRIDE` reads
+`/etc/shadow` on Enterprise Linux and writes the per-user files of `pam_faillock`; with
+`CAP_DAC_READ_SEARCH` in its place, failures were lost from the count without a message.
+`CAP_CHOWN` lets `pam_faillock` give a new count to its user, and `CAP_AUDIT_WRITE` lets
+libpam report to the audit system. The unit names the call that needs each (Rule 12).
 
 ## Configuration
 
@@ -432,6 +436,8 @@ today; this work adds one for the daemon's imports and for package contents.
 - A new `resman-report` RPM and DEB, built from the same source with the same
   `VERSION-RELEASE`, requires the identical `resman` version. The `resman` package gains
   no dependency.
+- The RPM creates the group before it unpacks its files. On Enterprise Linux 10, rpm
+  itself would create it afterwards, and the TLS directory would belong to root.
 - It ships the binary, three systemd units, the `resman-report` system user, PAM service
   files suited to Enterprise Linux and Debian, `/etc/resman-report/tls`, a manual page
   and third-party notices.

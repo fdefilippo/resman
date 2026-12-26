@@ -1,0 +1,144 @@
+.TH RESMAN-REPORT 8 "December 2026" "v1.43.0" "System Administration"
+.SH NAME
+resman-report \- read-only web report of one ResMan host
+.SH SYNOPSIS
+.B resman-report serve
+.br
+.B resman-report authenticate
+.SH DESCRIPTION
+.B resman-report
+shows in a browser what
+.BR resman (8)
+observed and decided on this host: users, processes, limits and decisions, with their
+history. It changes neither the configuration nor the limits nor the history.
+.PP
+Users sign in with their system account. PAM checks the account, which must also belong
+to a group that
+.B REPORT_ALLOWED_GROUPS
+names. Root cannot sign in.
+.PP
+systemd starts both commands. They take no option.
+.TP
+.B serve
+Runs the HTTPS service, as the unprivileged user
+.IR resman-report .
+It asks the
+.B resman
+daemon for its address, port and certificate, and cannot start until the daemon answers.
+.TP
+.B authenticate
+Checks one account, as root, for the connection on its standard input. It ends after
+that check.
+.SH CONFIGURATION
+All keys are in
+.IR /etc/resman/resman.conf .
+.TP
+.B REPORT_ALLOWED_GROUPS
+Exact names of the groups whose members may sign in, separated by commas. While it is
+empty, which is the default, the report cannot start. A change takes effect without a
+restart.
+.TP
+.BR REPORT_BIND_HOST ", " REPORT_BIND_PORT
+Address and port of the service. The default is 127.0.0.1, port 1975.
+.TP
+.BR REPORT_TLS_CERT_FILE ", " REPORT_TLS_KEY_FILE
+Certificate chain and private key. The package supplies neither. The group
+.I resman-report
+must be able to read both.
+.PP
+After a change of an address, port or file name, restart
+.B resman
+and then
+.BR resman-report .
+After a new certificate in the same files, restart only
+.BR resman-report .
+.SH UNITS
+The installation enables and starts no unit.
+.TP
+.I resman-report.service
+The HTTPS service. It also starts
+.IR resman-report-auth.socket .
+It never starts or stops
+.IR resman.service .
+While the daemon does not answer, systemd starts the service again every 10 seconds.
+.TP
+.I resman-report-auth.socket
+Accepts the requests to check an account, from the user
+.I resman-report
+only.
+.TP
+.I resman-report-auth@.service
+One check. systemd ends it after 30 seconds.
+.PP
+To start the report now and at every boot:
+.sp
+.nf
+systemctl enable \-\-now resman-report-auth.socket resman-report.service
+.fi
+.SH EXIT STATUS
+.TP
+.B 0
+.BR serve :
+stopped by a signal.
+.BR authenticate :
+the check has an answer, which can be a refusal.
+.TP
+.B 1
+.BR serve :
+the listener cannot be opened, or the service failed.
+.BR authenticate :
+the answer could not be sent.
+.TP
+.B 2
+Wrong command.
+.TP
+.B 75
+.BR serve :
+the daemon does not answer. Check that
+.B resman
+runs and that
+.B REPORT_ALLOWED_GROUPS
+is set.
+.TP
+.B 78
+.BR serve :
+the TLS certificate or key cannot be used. systemd does not start the service again
+until the operator does.
+.PP
+The journal has the reason:
+.BR "journalctl \-u resman-report.service \-u \(aqresman-report-auth@*\(aq" .
+.SH FILES
+.TP
+.I /etc/pam.d/resman-report
+PAM rules for signing in. They include the common rules of the distribution.
+.TP
+.I /etc/pam.d/resman-report-recheck
+PAM rules for the repeated check of an account that is signed in. They must not use
+.BR pam_faillock (8),
+whose count of failures this check would clear.
+.TP
+.I /etc/resman-report/tls/server.crt
+Certificate chain.
+.TP
+.I /etc/resman-report/tls/server.key
+Private key.
+.TP
+.I /run/resman-report/daemon.sock
+Socket of the
+.B resman
+daemon, which creates it.
+.TP
+.I /run/resman-report-auth.sock
+Socket of the account checks.
+.SH AUTHOR
+Francesco Defilippo <francesco@defilippo.org>
+.SH "SEE ALSO"
+.BR resman (8),
+.BR pam (8),
+.BR systemd.service (5)
+.SH BUGS
+Report bugs at: https://github.com/fdefilippo/resman/issues
+.SH LICENSE
+Distributed under the GNU General Public License v3.0 (GPL-3.0).
+.br
+See <https://www.gnu.org/licenses/gpl-3.0.html> for details.

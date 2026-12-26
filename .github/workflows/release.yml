@@ -66,18 +66,32 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes build-essential dpkg-dev libpam0g-dev
 
-      - name: Build Debian package
+      - name: Build Debian packages
         run: make deb
 
-      - name: Verify Debian package
+      - name: Verify Debian packages
         shell: bash
         run: |
           set -euo pipefail
-          package=$(find build/deb -maxdepth 1 -type f -name 'resman_*.deb' -print -quit)
-          test -n "$package"
-          dpkg-deb --info "$package"
-          dpkg-deb --contents "$package"
-          packaging/layout/verify-package-layout.sh "$package"
+          shopt -s nullglob
+          packages=(build/deb/*.deb)
+          daemon_packages=(build/deb/resman_*.deb)
+          report_packages=(build/deb/resman-report_*.deb)
+          if (( ${#packages[@]} != 2 || ${#daemon_packages[@]} != 1 || ${#report_packages[@]} != 1 )); then
+            echo "expected one resman and one resman-report DEB, found: ${packages[*]}" >&2
+            exit 1
+          fi
+          package=${daemon_packages[0]}
+          report_package=${report_packages[0]}
+          if [[ ${package##*/resman_} != "${report_package##*/resman-report_}" ]]; then
+            echo "$package and $report_package do not have the same version" >&2
+            exit 1
+          fi
+          for built in "$package" "$report_package"; do
+            dpkg-deb --info "$built"
+            dpkg-deb --contents "$built"
+            packaging/layout/verify-package-layout.sh "$built"
+          done
 
           # Prove every legacy-member rejection against a real mutated DEB.
           mutation_dir=$(mktemp -d /tmp/resman-deb-layout.XXXXXX)
@@ -147,7 +161,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: deb-package
-          path: build/deb/resman_*.deb
+          path: |
+            build/deb/resman_*.deb
+            build/deb/resman-report_*.deb
           if-no-files-found: error
 
   rpm:
@@ -219,28 +235,35 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Build RPM package
+      - name: Build RPM packages
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           test ! -e "$RPMBUILD_DIR"
           make RPMBUILD_DIR="$RPMBUILD_DIR" rpm
 
-      - name: Collect and verify RPM package
+      - name: Collect and verify RPM packages
         shell: bash
         run: |
           set -euo pipefail
           bash packaging/rpm/collect-release-artifacts.sh "$RPMBUILD_DIR" build/release
-          binary_package=$(find build/release -maxdepth 1 -type f -name 'resman-*.rpm' ! -name '*.src.rpm' -print -quit)
-          source_package=$(find build/release -maxdepth 1 -type f -name 'resman-*.src.rpm' -print -quit)
+          binary_package=$(find build/release -maxdepth 1 -type f -name 'resman-[0-9]*.rpm' ! -name '*.src.rpm' -print -quit)
+          report_package=$(find build/release -maxdepth 1 -type f -name 'resman-report-[0-9]*.rpm' -print -quit)
+          source_package=$(find build/release -maxdepth 1 -type f -name 'resman-[0-9]*.src.rpm' -print -quit)
           test -n "$binary_package"
+          test -n "$report_package"
           test -n "$source_package"
 
           version=$(awk '$1 == "VERSION" && $2 == "=" { print $3; exit }' Makefile)
           release=$(awk '$1 == "RELEASE" && $2 == "=" { print $3; exit }' Makefile)
           expected_binary="resman-${version}-${release}.${EXPECTED_DIST}.x86_64.rpm"
+          expected_report="resman-report-${version}-${release}.${EXPECTED_DIST}.x86_64.rpm"
           expected_source="resman-${version}-${release}.${EXPECTED_DIST}.src.rpm"
           if [[ $(basename "$binary_package") != "$expected_binary" ]]; then
             echo "expected binary RPM $expected_binary, found $(basename "$binary_package")" >&2
+            exit 1
+          fi
+          if [[ $(basename "$report_package") != "$expected_report" ]]; then
+            echo "expected report RPM $expected_report, found $(basename "$report_package")" >&2
             exit 1
           fi
           if [[ $(basename "$source_package") != "$expected_source" ]]; then
@@ -248,21 +271,23 @@ jobs:
             exit 1
           fi
 
-          rpm --checksig "$binary_package" "$source_package"
-          rpm --query --package --info "$binary_package" "$source_package"
-          rpm --query --package --list "$binary_package"
-          packaging/layout/verify-package-layout.sh "$binary_package"
+          rpm --checksig "$binary_package" "$report_package" "$source_package"
+          rpm --query --package --info "$binary_package" "$report_package" "$source_package"
+          for package in "$binary_package" "$report_package"; do
+            rpm --query --package --list "$package"
+            packaging/layout/verify-package-layout.sh "$package"
 
-          glibc_versions=$(
-            rpm --query --package --requires "$binary_package" |
-              sed -n 's/.*GLIBC_\([0-9][0-9.]*\).*/\1/p'
-          )
-          test -n "$glibc_versions"
-          max_glibc=$(printf '%s\n' "$glibc_versions" | sort --version-sort | tail -n 1)
-          if [[ "$(printf '%s\n' "$MAX_GLIBC" "$max_glibc" | sort --version-sort | tail -n 1)" != "$MAX_GLIBC" ]]; then
-            echo "RPM requires GLIBC_$max_glibc, newer than the $EXPECTED_DIST baseline GLIBC_$MAX_GLIBC" >&2
-            exit 1
-          fi
+            glibc_versions=$(
+              rpm --query --package --requires "$package" |
+                sed -n 's/.*GLIBC_\([0-9][0-9.]*\).*/\1/p'
+            )
+            test -n "$glibc_versions"
+            max_glibc=$(printf '%s\n' "$glibc_versions" | sort --version-sort | tail -n 1)
+            if [[ "$(printf '%s\n' "$MAX_GLIBC" "$max_glibc" | sort --version-sort | tail -n 1)" != "$MAX_GLIBC" ]]; then
+              echo "$package requires GLIBC_$max_glibc, newer than the $EXPECTED_DIST baseline GLIBC_$MAX_GLIBC" >&2
+              exit 1
+            fi
+          done
 
       - name: Upload RPM package
         uses: actions/upload-artifact@v4
@@ -289,7 +314,7 @@ jobs:
 
       - name: Generate checksums
         working-directory: release-assets
-        run: sha256sum resman_*.deb resman-*.rpm > SHA256SUMS
+        run: sha256sum resman_*.deb resman-report_*.deb resman-*.rpm > SHA256SUMS
 
       - name: Create or update GitHub release
         env:
@@ -299,32 +324,39 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
 
-          deb_assets=(release-assets/resman_*.deb)
-          rpm_assets=(release-assets/resman-*.rpm)
-          if (( ${#deb_assets[@]} != 1 || ${#rpm_assets[@]} != 6 )); then
-            echo "expected one DEB, three binary RPMs and three source RPMs, found ${#deb_assets[@]} DEB and ${#rpm_assets[@]} RPM assets" >&2
+          daemon_debs=(release-assets/resman_*.deb)
+          report_debs=(release-assets/resman-report_*.deb)
+          if (( ${#daemon_debs[@]} != 1 || ${#report_debs[@]} != 1 )); then
+            echo "expected one resman and one resman-report DEB, found ${#daemon_debs[@]} and ${#report_debs[@]}" >&2
+            exit 1
+          fi
+          deb_assets=(release-assets/*.deb)
+          rpm_assets=(release-assets/*.rpm)
+          if (( ${#deb_assets[@]} != 2 || ${#rpm_assets[@]} != 9 )); then
+            echo "expected two DEBs, six binary RPMs and three source RPMs, found ${#deb_assets[@]} DEB and ${#rpm_assets[@]} RPM assets" >&2
             exit 1
           fi
 
           for dist in el8 el9 el10; do
-            binary_assets=(release-assets/resman-*."$dist".x86_64.rpm)
-            source_assets=(release-assets/resman-*."$dist".src.rpm)
-            if (( ${#binary_assets[@]} != 1 || ${#source_assets[@]} != 1 )); then
-              echo "expected one binary and one source RPM for $dist, found ${#binary_assets[@]} binary and ${#source_assets[@]} source RPMs" >&2
+            binary_assets=(release-assets/resman-[0-9]*."$dist".x86_64.rpm)
+            report_assets=(release-assets/resman-report-[0-9]*."$dist".x86_64.rpm)
+            source_assets=(release-assets/resman-[0-9]*."$dist".src.rpm)
+            if (( ${#binary_assets[@]} != 1 || ${#report_assets[@]} != 1 || ${#source_assets[@]} != 1 )); then
+              echo "expected one resman, one resman-report and one source RPM for $dist, found ${#binary_assets[@]}, ${#report_assets[@]} and ${#source_assets[@]}" >&2
               exit 1
             fi
           done
 
           assets=("${deb_assets[@]}" "${rpm_assets[@]}" release-assets/SHA256SUMS)
-          if (( ${#assets[@]} != 8 )); then
-            echo "expected one DEB, six RPMs and SHA256SUMS, found ${#assets[@]} assets" >&2
+          if (( ${#assets[@]} != 12 )); then
+            echo "expected two DEBs, nine RPMs and SHA256SUMS, found ${#assets[@]} assets" >&2
             exit 1
           fi
 
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             while IFS= read -r existing; do
               case "$existing" in
-                resman-*.rpm|resman_*.deb)
+                resman-*.rpm|resman_*.deb|resman-report_*.deb)
                   keep=false
                   for asset in "${assets[@]}"; do
                     if [[ "$(basename "$asset")" == "$existing" ]]; then

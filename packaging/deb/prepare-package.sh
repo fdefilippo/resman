@@ -15,32 +15,10 @@ package_dir=$5
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 project_dir=$(CDPATH='' cd -- "$script_dir/../.." && pwd)
 
-case "$arch" in
-    amd64|arm64) ;;
-    *)
-        echo "unsupported Debian architecture: $arch" >&2
-        exit 1
-        ;;
-esac
+# shellcheck source=packaging/deb/package-lib.sh
+. "$script_dir/package-lib.sh"
 
-if [ ! -x "$binary" ]; then
-    echo "resman binary not found or not executable: $binary" >&2
-    exit 1
-fi
-
-case "$package_dir" in
-    ""|"/")
-        echo "refusing unsafe package directory: $package_dir" >&2
-        exit 1
-        ;;
-esac
-
-mkdir -p "$(dirname -- "$package_dir")"
-package_parent=$(CDPATH='' cd -- "$(dirname -- "$package_dir")" && pwd)
-package_dir="$package_parent/$(basename -- "$package_dir")"
-shlibdeps_dir="${package_dir}.shlibdeps"
-
-rm -rf -- "$package_dir" "$shlibdeps_dir"
+open_package "$binary" "$arch" "$package_dir"
 
 install -d -m 0755 \
     "$package_dir/DEBIAN" \
@@ -113,52 +91,5 @@ install -m 0755 "$script_dir/postinst" "$package_dir/DEBIAN/postinst"
 install -m 0755 "$script_dir/prerm" "$package_dir/DEBIAN/prerm"
 install -m 0755 "$script_dir/postrm" "$package_dir/DEBIAN/postrm"
 
-mkdir -p "$shlibdeps_dir/debian"
-cat >"$shlibdeps_dir/debian/control" <<EOF
-Source: resman
-Section: admin
-Priority: optional
-Maintainer: Francesco Defilippo <francesco@defilippo.org>
-Standards-Version: 4.6.2
-
-Package: resman
-Architecture: any
-Description: resman dependency calculation
-EOF
-
-shlibs=$(
-    cd "$shlibdeps_dir"
-    dpkg-shlibdeps -O -S"$package_dir" -e"$package_dir/usr/bin/resman"
-)
-rm -rf -- "$shlibdeps_dir"
-depends=${shlibs#shlibs:Depends=}
-if [ -z "$depends" ] || [ "$depends" = "$shlibs" ]; then
-    echo "unable to determine shared library dependencies" >&2
-    exit 1
-fi
-
-installed_size=$(du -sk "$package_dir" | awk '{print $1}')
-sed \
-    -e "s/@VERSION@/$version-$release/" \
-    -e "s/@ARCH@/$arch/" \
-    -e "s/@INSTALLED_SIZE@/$installed_size/" \
-    -e "s/@DEPENDS@/$depends, coreutils, procps, systemd/" \
-    "$script_dir/control.in" >"$package_dir/DEBIAN/control"
-
-(
-    cd "$package_dir"
-    find . -type f ! -path './DEBIAN/*' -printf '%P\0' |
-        sort -z |
-        xargs -0 md5sum >DEBIAN/md5sums
-)
-
-if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
-    case "$SOURCE_DATE_EPOCH" in
-        *[!0-9]*)
-            echo "SOURCE_DATE_EPOCH must be an integer" >&2
-            exit 1
-            ;;
-    esac
-    find "$package_dir" -print0 |
-        xargs -0 touch --no-dereference --date="@$SOURCE_DATE_EPOCH"
-fi
+depends=$(library_depends resman)
+close_package "$script_dir/control.in" "$version-$release" "$arch" "$depends, coreutils, procps, systemd"

@@ -1,0 +1,53 @@
+[Unit]
+Description=ResMan node report - one access check
+Documentation=man:resman-report(8)
+# Otherwise each failed check would stay loaded until "systemctl reset-failed".
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/bin/resman-report authenticate
+# The connection is standard input, and the answer goes there too. Standard output is
+# the journal, because a PAM module may print.
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+# The program answers after 25 seconds at the latest, also when a PAM module hangs.
+RuntimeMaxSec=30
+TimeoutStopSec=5s
+# A memory image could contain a password.
+LimitCORE=0
+
+# The program runs as root because PAM modules check other accounts, but without most of
+# root's privileges:
+#   CAP_DAC_OVERRIDE  pam_unix and its helper unix_chkpwd read /etc/shadow, which has mode
+#                     000 on Enterprise Linux; pam_faillock opens the failure count of an
+#                     account, which belongs to that user, for writing. Permission to read
+#                     alone would lose failures without a message
+#   CAP_CHOWN         pam_faillock gives a new failure count to the user, as in every other
+#                     service, so that programs of this user see the same count
+#   CAP_AUDIT_WRITE   libpam reports each check to the audit system, which refuses the record
+#                     of a program without this capability
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_CHOWN CAP_AUDIT_WRITE
+NoNewPrivileges=yes
+
+# Not "strict": pam_faillock writes below /run, or where dir= in faillock.conf says, often
+# below /var. If it cannot, it counts no failure and never locks an account.
+ProtectSystem=full
+ProtectHome=yes
+InaccessiblePaths=-/etc/resman -/var/lib/resman -/etc/resman-report/tls
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+# AF_NETLINK is for the audit system, AF_INET and AF_INET6 for modules that ask a
+# directory server themselves.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native

@@ -115,8 +115,8 @@ func TestWorkflowsInstallPAMHeaders(t *testing.T) {
 	}{
 		{workflow: "quality.yml", job: "quality", before: "Run shared quality gates", required: "libpam0g-dev"},
 		{workflow: "fuzz.yml", job: "fuzz", before: "Generate fuzz inputs", required: "libpam0g-dev"},
-		{workflow: "release.yml", job: "deb", before: "Build Debian package", required: "libpam0g-dev"},
-		{workflow: "release.yml", job: "rpm", before: "Build RPM package", required: "pam-devel"},
+		{workflow: "release.yml", job: "deb", before: "Build Debian packages", required: "libpam0g-dev"},
+		{workflow: "release.yml", job: "rpm", before: "Build RPM packages", required: "pam-devel"},
 	} {
 		t.Run(tt.workflow+" "+tt.job, func(t *testing.T) {
 			var document releaseWorkflowDocument
@@ -141,13 +141,25 @@ func TestWorkflowsInstallPAMHeaders(t *testing.T) {
 // ignore every directory service.
 func TestReportBuildContract(t *testing.T) {
 	root := repositoryRoot(t)
-	output, err := runMakeTarget(root, root, "build-report", "--dry-run")
-	if err != nil {
-		t.Fatalf("make --dry-run build-report: %v\n%s", err, output)
+	builds := map[string]string{"packaging/rpm/resman.spec": readFile(t, filepath.Join(root, "packaging/rpm/resman.spec"))}
+	for _, target := range []string{"build-report", "deb-report-binary"} {
+		output, err := runMakeTarget(root, root, target, "--dry-run")
+		if err != nil {
+			t.Fatalf("make --dry-run %s: %v\n%s", target, err, output)
+		}
+		builds[target] = output
 	}
-	assertContains(t, output, "-D_GNU_SOURCE")
-	assertContains(t, output, "./cmd/resman-report")
-	assertNotContains(t, output, "osusergo")
+	for name, build := range builds {
+		t.Run(name, func(t *testing.T) {
+			assertContains(t, build, "-D_GNU_SOURCE")
+			assertContains(t, build, "./cmd/resman-report")
+			assertNotContains(t, build, "osusergo")
+		})
+	}
+	// The hardening of the resman binary applies to the report too.
+	for _, flag := range []string{"-D_FORTIFY_SOURCE=2", "-fstack-protector-strong", "-buildmode=pie", "-Wl,-z,relro,-z,now"} {
+		assertContains(t, builds["deb-report-binary"], flag)
+	}
 }
 
 func TestWorkflowGateStepsCannotIgnoreFailures(t *testing.T) {
@@ -227,7 +239,7 @@ func TestReleaseRPMWorkflowUsesOneFreshAuthoritativeDirectory(t *testing.T) {
 		`test ! -e "$RPMBUILD_DIR"`,
 		`make RPMBUILD_DIR="$RPMBUILD_DIR" rpm`,
 		`bash packaging/rpm/collect-release-artifacts.sh "$RPMBUILD_DIR" build/release`,
-		"expected one DEB, six RPMs and SHA256SUMS",
+		"expected two DEBs, nine RPMs and SHA256SUMS",
 	} {
 		assertContains(t, releaseWorkflow, required)
 	}
@@ -272,8 +284,12 @@ func TestReleaseRPMWorkflowContractRejectsIncompleteOrDivergentMatrices(t *testi
 		},
 		{
 			name: "obsolete asset count",
-			old:  `${#rpm_assets[@]} != 6`,
-			new:  `${#rpm_assets[@]} != 2`,
+			old:  `${#rpm_assets[@]} != 9`,
+			new:  `${#rpm_assets[@]} != 6`,
+		},
+		{
+			name: "report package unchecked",
+			old:  `expected_report="resman-report-${version}-${release}.${EXPECTED_DIST}.x86_64.rpm"`,
 		},
 	}
 
@@ -294,24 +310,63 @@ func TestRPMArtifactCollectionRejectsDivergentOrStaleTrees(t *testing.T) {
 	root := repositoryRoot(t)
 	script := filepath.Join(root, "packaging/rpm/collect-release-artifacts.sh")
 
-	t.Run("collects one current binary and source package", func(t *testing.T) {
+	t.Run("collects both current binary packages and the source package", func(t *testing.T) {
 		buildDir := t.TempDir()
 		binary := filepath.Join(buildDir, "RPMS/x86_64/resman-1.33.0-1.el8.x86_64.rpm")
+		report := filepath.Join(buildDir, "RPMS/x86_64/resman-report-1.33.0-1.el8.x86_64.rpm")
 		source := filepath.Join(buildDir, "SRPMS/resman-1.33.0-1.el8.src.rpm")
 		writeFixtureFile(t, binary)
+		writeFixtureFile(t, report)
 		writeFixtureFile(t, source)
 		outputDir := filepath.Join(t.TempDir(), "release")
 
 		output, err := runRPMArtifactCollector(script, buildDir, outputDir, "")
 		if err != nil {
-			t.Fatalf("collector rejected current RPM pair: %v\n%s", err, output)
+			t.Fatalf("collector rejected the current RPMs: %v\n%s", err, output)
 		}
-		for _, name := range []string{filepath.Base(binary), filepath.Base(source)} {
+		for _, name := range []string{filepath.Base(binary), filepath.Base(report), filepath.Base(source)} {
 			if _, err := os.Stat(filepath.Join(outputDir, name)); err != nil {
 				t.Errorf("collected artifact %s: %v", name, err)
 			}
 		}
 	})
+
+	// Each package is counted on its own, and a package that nobody expects is refused.
+	for _, tt := range []struct {
+		name     string
+		packages []string
+		want     string
+	}{
+		{name: "report package is missing", packages: []string{"resman-1.33.0-1.el8.x86_64.rpm"},
+			want: "found 1 resman, 0 resman-report and 0 other"},
+		{name: "daemon package is missing", packages: []string{"resman-report-1.33.0-1.el8.x86_64.rpm"},
+			want: "found 0 resman, 1 resman-report and 0 other"},
+		{name: "two report packages", packages: []string{"resman-1.33.0-1.el8.x86_64.rpm",
+			"resman-report-1.33.0-1.el8.x86_64.rpm", "resman-report-1.32.0-1.el8.x86_64.rpm"},
+			want: "found 1 resman, 2 resman-report and 0 other"},
+		{name: "unexpected package", packages: []string{"resman-1.33.0-1.el8.x86_64.rpm",
+			"resman-report-1.33.0-1.el8.x86_64.rpm", "resman-debuginfo-1.33.0-1.el8.x86_64.rpm"},
+			want: "found 1 resman, 1 resman-report and 1 other"},
+		{name: "packages of different versions", packages: []string{"resman-1.33.0-1.el8.x86_64.rpm",
+			"resman-report-1.33.0-2.el8.x86_64.rpm"},
+			want: "do not have the same version"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			buildDir := t.TempDir()
+			for _, name := range tt.packages {
+				writeFixtureFile(t, filepath.Join(buildDir, "RPMS/x86_64", name))
+			}
+			writeFixtureFile(t, filepath.Join(buildDir, "SRPMS/resman-1.33.0-1.el8.src.rpm"))
+			outputDir := filepath.Join(t.TempDir(), "release")
+			output, err := runRPMArtifactCollector(script, buildDir, outputDir, "")
+			if err == nil || !strings.Contains(output, tt.want) {
+				t.Fatalf("error = %v, want one that says %q; output: %s", err, tt.want, output)
+			}
+			if _, statErr := os.Stat(outputDir); !os.IsNotExist(statErr) {
+				t.Fatalf("the collector created output: stat error=%v", statErr)
+			}
+		})
+	}
 
 	t.Run("stale default tree cannot satisfy missing current build", func(t *testing.T) {
 		home := t.TempDir()
@@ -331,6 +386,7 @@ func TestRPMArtifactCollectionRejectsDivergentOrStaleTrees(t *testing.T) {
 	t.Run("packages split across trees are rejected", func(t *testing.T) {
 		buildDir := t.TempDir()
 		writeFixtureFile(t, filepath.Join(buildDir, "RPMS/x86_64/resman-1.33.0-1.el8.x86_64.rpm"))
+		writeFixtureFile(t, filepath.Join(buildDir, "RPMS/x86_64/resman-report-1.33.0-1.el8.x86_64.rpm"))
 		if err := os.MkdirAll(filepath.Join(buildDir, "SRPMS"), 0700); err != nil {
 			t.Fatalf("create empty current SRPM directory: %v", err)
 		}
@@ -342,7 +398,7 @@ func TestRPMArtifactCollectionRejectsDivergentOrStaleTrees(t *testing.T) {
 		if err == nil {
 			t.Fatalf("collector joined packages from divergent trees: %s", output)
 		}
-		if !strings.Contains(output, "found 1 binary and 0 source packages") {
+		if !strings.Contains(output, "found 1 resman, 1 resman-report and 0 other binary RPMs, and 0 source RPMs") {
 			t.Fatalf("collector failure did not identify incomplete current tree: %s", output)
 		}
 	})
@@ -350,6 +406,7 @@ func TestRPMArtifactCollectionRejectsDivergentOrStaleTrees(t *testing.T) {
 	t.Run("pre-existing release output is rejected", func(t *testing.T) {
 		buildDir := t.TempDir()
 		writeFixtureFile(t, filepath.Join(buildDir, "RPMS/x86_64/resman-1.33.0-1.el8.x86_64.rpm"))
+		writeFixtureFile(t, filepath.Join(buildDir, "RPMS/x86_64/resman-report-1.33.0-1.el8.x86_64.rpm"))
 		writeFixtureFile(t, filepath.Join(buildDir, "SRPMS/resman-1.33.0-1.el8.src.rpm"))
 		outputDir := filepath.Join(t.TempDir(), "release")
 		writeFixtureFile(t, filepath.Join(outputDir, "resman-1.24.0-1.el8.x86_64.rpm"))
@@ -617,13 +674,15 @@ func validateReleaseRPMWorkflow(content string) error {
 	if !ok || upload.With["name"] != `${{ matrix.artifact }}` {
 		return fmt.Errorf("RPM artifact upload is not bound to the matrix artifact name")
 	}
-	verify, ok := findReleaseWorkflowStep(rpmJob.Steps, "Collect and verify RPM package")
+	verify, ok := findReleaseWorkflowStep(rpmJob.Steps, "Collect and verify RPM packages")
 	if !ok {
 		return fmt.Errorf("RPM verification step is missing")
 	}
 	for _, required := range []string{
 		`expected_binary="resman-${version}-${release}.${EXPECTED_DIST}.x86_64.rpm"`,
+		`expected_report="resman-report-${version}-${release}.${EXPECTED_DIST}.x86_64.rpm"`,
 		`expected_source="resman-${version}-${release}.${EXPECTED_DIST}.src.rpm"`,
+		`packaging/layout/verify-package-layout.sh "$package"`,
 		`"$MAX_GLIBC" "$max_glibc"`,
 	} {
 		if !strings.Contains(verify.Run, required) {
@@ -644,9 +703,10 @@ func validateReleaseRPMWorkflow(content string) error {
 		return fmt.Errorf("release publication step is missing")
 	}
 	for _, required := range []string{
-		`${#deb_assets[@]} != 1 || ${#rpm_assets[@]} != 6`,
+		`${#deb_assets[@]} != 2 || ${#rpm_assets[@]} != 9`,
 		`for dist in el8 el9 el10`,
-		`${#assets[@]} != 8`,
+		`release-assets/resman-report-[0-9]*."$dist".x86_64.rpm`,
+		`${#assets[@]} != 12`,
 	} {
 		if !strings.Contains(publish.Run, required) {
 			return fmt.Errorf("release publication guard is missing %q", required)

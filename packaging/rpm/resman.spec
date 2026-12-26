@@ -1,7 +1,8 @@
 # ResMan RPM spec file
 # Build with: rpmbuild -ba resman.spec
 #
-# This spec creates one RPM package containing:
+# This spec creates two RPM packages. resman-report is the optional web report of one
+# host; its sections are marked "-n resman-report". resman contains:
 # - Binary
 # - Configuration file
 # - systemd service
@@ -42,6 +43,7 @@ Provides:  cpu-manager-go = %{version}
 BuildRequires:  systemd
 BuildRequires:  groff-base
 BuildRequires:  openssl
+BuildRequires:  pam-devel
 Requires:       systemd
 Requires:       openssl
 Requires:       coreutils
@@ -131,6 +133,26 @@ Current listener defaults:
 - Added SERVER_ROLE configuration for server identification
 - Enhanced documentation with log level descriptions
 
+%package -n resman-report
+Summary: Optional read-only web report of one ResMan host
+# Both programs come from one source and share a private protocol.
+Requires: %{name} = %{version}-%{release}
+Requires: pam
+Requires: systemd
+Requires(post): systemd
+Requires(preun): systemd
+Requires(postun): systemd
+Requires(pre): shadow-utils
+
+%description -n resman-report
+This package adds an HTTPS service that shows what ResMan observed and decided on this
+host: users, processes, limits and decisions, with their history. Users sign in with
+their system account and must belong to a group that REPORT_ALLOWED_GROUPS in
+/etc/resman/resman.conf names. The report changes nothing.
+
+The service runs without privileges, apart from the resman daemon. It is neither enabled
+nor started by the installation. See resman-report(8).
+
 %prep
 %setup -q
 
@@ -147,10 +169,16 @@ GO=go PROJECT_ROOT="$(pwd)" ./scripts/prepare-go-worktree.sh
 # Build binario principale
 go build -v -ldflags="-s -w -X 'main.version=%{version}-%{release}'" -o %{name}
 
-# Prepare the man page.
+# Build the optional report. The PAM binding uses RTLD_NEXT, which glibc on Enterprise
+# Linux 8 and 9 declares only for _GNU_SOURCE.
+CGO_CFLAGS="${CGO_CFLAGS:--O2} -D_GNU_SOURCE" \
+    go build -v -ldflags="-s -w" -o resman-report ./cmd/resman-report
+sh packaging/report/collect-notices.sh third-party
+
+# Prepare the man pages.
 mkdir -p %{_builddir}/%{name}-%{version}/man
-cp docs/resman.8 %{_builddir}/%{name}-%{version}/man/
-gzip -9 %{_builddir}/%{name}-%{version}/man/resman.8
+cp docs/resman.8 docs/resman-report.8 %{_builddir}/%{name}-%{version}/man/
+gzip -9 %{_builddir}/%{name}-%{version}/man/resman.8 %{_builddir}/%{name}-%{version}/man/resman-report.8
 
 %install
 # Create package directories.
@@ -218,6 +246,18 @@ install -d -m 700 %{buildroot}/%{_sharedstatedir}/resman
 # Create the TLS certificate directory; the administrator populates it later.
 install -d -m 700 %{buildroot}/%{_sysconfdir}/resman/tls
 
+# Install the optional report.
+install -m 755 resman-report %{buildroot}/%{_bindir}/resman-report
+install -m 644 packaging/report/resman-report.service packaging/report/resman-report-auth.socket \
+    packaging/report/resman-report-auth@.service %{buildroot}/%{_unitdir}/
+install -D -m 644 packaging/report/resman-report.sysusers %{buildroot}%{_sysusersdir}/resman-report.conf
+install -d %{buildroot}%{_sysconfdir}/pam.d
+install -m 644 packaging/report/pam/el/resman-report packaging/report/pam/el/resman-report-recheck \
+    %{buildroot}%{_sysconfdir}/pam.d/
+install -d -m 755 %{buildroot}%{_sysconfdir}/resman-report
+install -d -m 750 %{buildroot}%{_sysconfdir}/resman-report/tls
+install -m 644 %{_builddir}/%{name}-%{version}/man/resman-report.8.gz %{buildroot}/%{_mandir}/man8/
+
 %pre
 # Pre-install script
 if [ $1 -eq 1 ]; then
@@ -284,6 +324,22 @@ echo "Please review /etc/resman/resman.conf before starting the service."
 # Update the man-page database.
 %{_bindir}/mandb -q 2>/dev/null || true
 
+# The group must exist before rpm unpacks the TLS directory, or that directory belongs to
+# root. Enterprise Linux 10 creates the accounts of a sysusers file only afterwards.
+%pre -n resman-report
+getent group resman-report >/dev/null || groupadd -r resman-report
+getent passwd resman-report >/dev/null ||
+    useradd -r -M -g resman-report -d / -s /sbin/nologin -c "ResMan report service" resman-report
+
+%post -n resman-report
+%systemd_post resman-report-auth.socket resman-report.service
+
+%preun -n resman-report
+%systemd_preun resman-report-auth.socket resman-report.service
+
+%postun -n resman-report
+%systemd_postun_with_restart resman-report-auth.socket resman-report.service
+
 %files
 %license LICENSE
 %{_bindir}/%{name}
@@ -318,6 +374,20 @@ echo "Please review /etc/resman/resman.conf before starting the service."
 %doc %{_docdir}/%{name}/alerting-rules.yml
 %doc %{_docdir}/%{name}/dashboard-grafana-operations.json
 %doc %{_docdir}/%{name}/scripts/
+
+%files -n resman-report
+%license LICENSE
+%license third-party
+%{_bindir}/resman-report
+%{_unitdir}/resman-report.service
+%{_unitdir}/resman-report-auth.socket
+%{_unitdir}/resman-report-auth@.service
+%{_sysusersdir}/resman-report.conf
+%config(noreplace) %{_sysconfdir}/pam.d/resman-report
+%config(noreplace) %{_sysconfdir}/pam.d/resman-report-recheck
+%dir %{_sysconfdir}/resman-report
+%dir %attr(0750,root,resman-report) %{_sysconfdir}/resman-report/tls
+%{_mandir}/man8/resman-report.8.gz
 
 %changelog
 * Mon Nov 09 2026 Francesco Defilippo <francesco@defilippo.org> - 1.43.0-1

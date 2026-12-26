@@ -1,0 +1,3 @@
+# Sign-in to the ResMan node report: the rules of this host for all services.
+@include common-auth
+@include common-account

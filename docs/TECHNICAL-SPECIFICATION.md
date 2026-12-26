@@ -1607,18 +1607,21 @@ go build -v -ldflags="-s -w -X 'main.version=1.43.0-1'" -o resman .
 **Build RPM:**
 ```bash
 make rpm
-# Creates: ~/rpmbuild/RPMS/*/resman-*.rpm
+# Creates: ~/rpmbuild/RPMS/*/resman-<version>-<release>.<architecture>.rpm
+#          ~/rpmbuild/RPMS/*/resman-report-<version>-<release>.<architecture>.rpm
 ```
 
 **Build Debian:**
 ```bash
 make deb
 # Creates: build/deb/resman_<version>-<release>_<architecture>.deb
+#          build/deb/resman-report_<version>-<release>_<architecture>.deb
 ```
 
 The Debian build is native because CGO is required for NSS, LDAP, NIS and SSSD
 username resolution. Run it on the target architecture (`amd64` or `arm64`) with
-`dpkg-dev`, a C compiler and Go 1.27.1 or newer installed.
+`dpkg-dev`, `libpam0g-dev`, a C compiler and Go 1.27.1 or newer installed. The RPM build
+needs `pam-devel`. Only the optional `resman-report` package uses PAM.
 `dpkg-shlibdeps` derives the minimum runtime library versions from the resulting
 binary. Build release artifacts on the oldest supported distribution baseline
 when the same package must run across multiple Debian and Ubuntu releases.
@@ -1627,7 +1630,7 @@ when the same package must run across multiple Debian and Ubuntu releases.
 
 **RPM:**
 ```bash
-sudo rpm -ivh resman-*.rpm
+sudo rpm -ivh resman-[0-9]*.rpm
 sudo systemctl enable resman
 ```
 

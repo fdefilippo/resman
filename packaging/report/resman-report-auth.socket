@@ -1,0 +1,17 @@
+[Unit]
+Description=ResMan node report - socket of the access checks
+Documentation=man:resman-report(8)
+
+[Socket]
+ListenStream=/run/resman-report-auth.sock
+# One process for each check, at most eight at a time. The report asks for at most seven.
+Accept=yes
+MaxConnections=8
+SocketUser=resman-report
+SocketMode=0600
+# Many checks in a short time must not stop the socket for good, as the default limit
+# would. MaxConnections bounds the work, and the report delays repeated failures.
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=sockets.target

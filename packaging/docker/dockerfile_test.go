@@ -38,6 +38,19 @@ func TestShippedContainerPreservesRuntimePrivilegeContract(t *testing.T) {
 	}
 }
 
+// Rule 22: the image carries neither the node report nor PAM headers to build it.
+func TestShippedContainerLeavesTheReportOut(t *testing.T) {
+	data, err := os.ReadFile("Dockerfile")
+	if err != nil {
+		t.Fatalf("read shipped Dockerfile: %v", err)
+	}
+	for _, forbidden := range []string{"resman-report", "COPY cmd", "COPY . ", "packaging/report", "pam-devel"} {
+		if strings.Contains(string(data), forbidden) {
+			t.Errorf("Dockerfile contains %q", forbidden)
+		}
+	}
+}
+
 func TestContainerDocumentationPinsRootfulPodmanNamespacesAndMounts(t *testing.T) {
 	data, err := os.ReadFile("../../docs/CONTAINER.md")
 	if err != nil {

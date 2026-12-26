@@ -75,9 +75,14 @@ DEB_PACKAGE_VERSION = $(VERSION)-$(RELEASE)
 DEB_PACKAGE_DIR = $(DEB_BUILD_DIR)/$(PROJECT_NAME)_$(DEB_PACKAGE_VERSION)_$(DEB_ARCH)
 DEB_PACKAGE_FILE = $(DEB_BUILD_DIR)/$(PROJECT_NAME)_$(DEB_PACKAGE_VERSION)_$(DEB_ARCH).deb
 DEB_BINARY = $(DEB_BUILD_DIR)/$(PROJECT_NAME)
+DEB_REPORT_PACKAGE_DIR = $(DEB_BUILD_DIR)/$(REPORT_NAME)_$(DEB_PACKAGE_VERSION)_$(DEB_ARCH)
+DEB_REPORT_PACKAGE_FILE = $(DEB_REPORT_PACKAGE_DIR).deb
+DEB_REPORT_BINARY = $(DEB_BUILD_DIR)/$(REPORT_NAME)
 DEB_SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct)
+DEB_CGO_CFLAGS = $(CGO_CFLAGS) -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fPIE
 DEB_GO_FLAGS = -buildmode=pie
-DEB_GO_LDFLAGS = -ldflags="-s -w -linkmode=external -extldflags=-Wl,-z,relro,-z,now -X 'main.version=$(VERSION)-$(RELEASE)'"
+DEB_LINK_FLAGS = -s -w -linkmode=external -extldflags=-Wl,-z,relro,-z,now
+DEB_GO_LDFLAGS = -ldflags="$(DEB_LINK_FLAGS) -X 'main.version=$(VERSION)-$(RELEASE)'"
 
 # ============================================================================
 # PRIMARY TARGETS
@@ -491,7 +496,7 @@ rpm-source: rpm-check build rpm-dirs
 	@echo "Creating source tarball for RPM..."
 	mkdir -p $(PROJECT_NAME)-$(VERSION)
 	cp -r *.go go.mod go.sum \
-		config/ cgroup/ metrics/ state/ logging/ reloader/ mcp/ database/ internal/ \
+		cmd/ config/ cgroup/ metrics/ state/ logging/ reloader/ mcp/ database/ internal/ \
 		README.md LICENSE \
 		packaging/ docs/ \
 		$(PROJECT_NAME)-$(VERSION)/
@@ -509,12 +514,13 @@ rpm: rpm-source
 	@echo "Building RPM package..."
 	cp packaging/rpm/$(PROJECT_NAME).spec $(RPMBUILD_DIR)/SPECS/
 	$(RPMBUILD) --define "_topdir $(RPMBUILD_DIR)" -ba $(RPMBUILD_DIR)/SPECS/$(PROJECT_NAME).spec
-	@package=$(RPMBUILD_DIR)/RPMS/*/$(PROJECT_NAME)-$(VERSION)-$(RELEASE).*.rpm; \
-	set -- $$package; \
-	[ "$$#" -eq 1 ] && [ -f "$$1" ] || { echo "RPM build did not produce exactly one binary package"; exit 1; }; \
-	scripts="$$($(RPM) -qp --scripts "$$1")"; \
-	case "$$scripts" in *'%systemd_'*) echo "RPM contains an unresolved systemd scriptlet macro"; exit 1 ;; esac
-	@echo "RPM created: $(RPMBUILD_DIR)/RPMS/*/$(PROJECT_NAME)-$(VERSION)-$(RELEASE).*.rpm"
+	@for name in $(PROJECT_NAME) $(REPORT_NAME); do \
+		set -- $(RPMBUILD_DIR)/RPMS/*/$$name-$(VERSION)-$(RELEASE).*.rpm; \
+		[ "$$#" -eq 1 ] && [ -f "$$1" ] || { echo "RPM build did not produce exactly one $$name package"; exit 1; }; \
+		scripts="$$($(RPM) -qp --scripts "$$1")" || exit 1; \
+		case "$$scripts" in *'%systemd_'*) echo "$$name RPM contains an unresolved systemd scriptlet macro"; exit 1 ;; esac; \
+		echo "RPM created: $$1"; \
+	done
 
 # Install the RPM locally.
 rpm-install: rpm
@@ -544,25 +550,39 @@ deb-dirs:
 # Build the native Debian/Ubuntu binary with CGO/NSS support
 deb-binary: deps deb-check deb-dirs
 	@echo "Building native Debian binary for $(DEB_ARCH)..."
-	CGO_CFLAGS="$(CGO_CFLAGS) -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fPIE" \
+	CGO_CFLAGS="$(DEB_CGO_CFLAGS)" \
 		$(GO) build $(GO_FLAGS) $(DEB_GO_FLAGS) $(DEB_GO_LDFLAGS) $(GO_TAGS) -o $(DEB_BINARY)
 
-# Prepare the Debian package structure and metadata
-deb-prepare: deb-binary
-	@echo "Preparing Debian package structure..."
+# Build the optional node report for Debian/Ubuntu; see build-report.
+deb-report-binary: deps deb-check deb-dirs
+	@echo "Building native Debian $(REPORT_NAME) binary for $(DEB_ARCH)..."
+	CGO_CFLAGS="$(DEB_CGO_CFLAGS) -D_GNU_SOURCE" \
+		$(GO) build $(GO_FLAGS) $(DEB_GO_FLAGS) -ldflags="$(DEB_LINK_FLAGS)" $(GO_TAGS) -o $(DEB_REPORT_BINARY) ./cmd/$(REPORT_NAME)
+
+# Prepare the Debian package structures and metadata
+deb-prepare: deb-binary deb-report-binary
+	@echo "Preparing Debian package structures..."
 	SOURCE_DATE_EPOCH=$(DEB_SOURCE_DATE_EPOCH) packaging/deb/prepare-package.sh \
 		$(DEB_BINARY) \
 		$(VERSION) \
 		$(RELEASE) \
 		$(DEB_ARCH) \
 		$(DEB_PACKAGE_DIR)
+	SOURCE_DATE_EPOCH=$(DEB_SOURCE_DATE_EPOCH) GO="$(GO)" packaging/report/deb/prepare-package.sh \
+		$(DEB_REPORT_BINARY) \
+		$(VERSION) \
+		$(RELEASE) \
+		$(DEB_ARCH) \
+		$(DEB_REPORT_PACKAGE_DIR)
 
-# Build the Debian package
+# Build the Debian packages
 deb: deb-prepare
-	@echo "Building $(DEB_PACKAGE_FILE)..."
+	@echo "Building $(DEB_PACKAGE_FILE) and $(DEB_REPORT_PACKAGE_FILE)..."
 	SOURCE_DATE_EPOCH=$(DEB_SOURCE_DATE_EPOCH) \
 		dpkg-deb --build --root-owner-group $(DEB_PACKAGE_DIR) $(DEB_PACKAGE_FILE)
-	@echo "Debian package created: $(DEB_PACKAGE_FILE)"
+	SOURCE_DATE_EPOCH=$(DEB_SOURCE_DATE_EPOCH) \
+		dpkg-deb --build --root-owner-group $(DEB_REPORT_PACKAGE_DIR) $(DEB_REPORT_PACKAGE_FILE)
+	@echo "Debian packages created: $(DEB_PACKAGE_FILE) $(DEB_REPORT_PACKAGE_FILE)"
 
 # Install the Debian package and resolve dependencies
 deb-install: deb
@@ -747,10 +767,10 @@ help:
 	@echo "    uninstall-man - Uninstall only the man page"
 	@echo ""
 	@echo "  PACKAGING:"
-	@echo "    rpm          - Build the RPM"
-	@echo "    rpm-install  - Build and install the RPM"
-	@echo "    deb          - Build the Debian package"
-	@echo "    deb-install  - Build and install the Debian package"
+	@echo "    rpm          - Build the resman and resman-report RPMs (needs PAM headers)"
+	@echo "    rpm-install  - Build the RPMs and install resman"
+	@echo "    deb          - Build the resman and resman-report Debian packages (needs PAM headers)"
+	@echo "    deb-install  - Build the Debian packages and install resman"
 	@echo ""
 	@echo "  DOCUMENTATION:"
 	@echo "    man          - Generate the compressed man page"
