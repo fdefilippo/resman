@@ -23,8 +23,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -735,7 +737,8 @@ func (s *Server) handleUserAnalysisPrompt(ctx context.Context, req *mcp.GetPromp
 	text += "| UID | Username | CPU % | Memory (MB) | Processes | CPU Points class | Lifecycle | Coverage |\n"
 	text += "|-----|----------|-------|-------------|-----------|------------------|-----------|----------|\n"
 
-	for uid, metrics := range allMetrics {
+	for _, uid := range slices.Sorted(maps.Keys(allMetrics)) {
+		metrics := allMetrics[uid]
 		class, lifecycle, coverage := "unobserved", "unobserved", "unavailable"
 		if cpuPoints, ok := s.stateManager.GetCPUPointsUserStatus(uid); ok {
 			class = cpuPoints.ConfiguredClass

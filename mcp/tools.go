@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -420,7 +421,8 @@ func (s *Server) registerTools() {
 		var peakCPU float64
 		limitedCount := 0
 
-		for uid, userMetrics := range allUserMetrics {
+		for _, uid := range slices.Sorted(maps.Keys(allUserMetrics)) {
+			userMetrics := allUserMetrics[uid]
 			isLimited := s.stateManager.GetUserLimitState(uid, userMetrics.Username).CPULimitActive
 			if isLimited {
 				limitedCount++
@@ -545,7 +547,8 @@ CPU Points denominator state: %s
 		var peakMem uint64
 		limitedCount := 0
 
-		for uid, userMetrics := range allUserMetrics {
+		for _, uid := range slices.Sorted(maps.Keys(allUserMetrics)) {
+			userMetrics := allUserMetrics[uid]
 			limitState := s.stateManager.GetUserLimitState(uid, userMetrics.Username)
 			isLimited := limitState.RAMLimitActive
 			if isLimited {
@@ -994,7 +997,8 @@ func (s *Server) handleGetUserMetrics(ctx context.Context, req *mcp.CallToolRequ
 		Users: make([]UserMetric, 0),
 	}
 
-	for uid, metrics := range allMetrics {
+	for _, uid := range slices.Sorted(maps.Keys(allMetrics)) {
+		metrics := allMetrics[uid]
 		// Filter by UIDs if provided
 		if len(args.UIDs) > 0 {
 			found := false

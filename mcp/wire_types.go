@@ -10,6 +10,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"time"
 
@@ -211,7 +212,8 @@ func newActiveUsersPayload(hostname, serverRole string, activeUIDs []int, sample
 		ServerRole: serverRole,
 		Users:      make([]activeUserPayload, 0, len(activeUIDs)),
 	}
-	for _, uid := range activeUIDs {
+	// The collector lists UIDs in map order; clients get a stable one.
+	for _, uid := range slices.Sorted(slices.Values(activeUIDs)) {
 		username := ""
 		if sample, ok := samples[uid]; ok {
 			username = sample.Username
