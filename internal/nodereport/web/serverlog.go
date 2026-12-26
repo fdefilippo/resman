@@ -3,16 +3,27 @@ package web
 import (
 	"bytes"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 )
 
-// handshakeLogInterval is the time between two journal lines about failed handshakes.
-const handshakeLogInterval = time.Minute
+// clientLogInterval is the time between two journal lines that a client can cause.
+const clientLogInterval = time.Minute
+
+// clientErrors are the beginnings of the messages of net/http about a failed TLS
+// handshake and about data that is not valid HTTP/2.
+var clientErrors = [][]byte{
+	[]byte("http: TLS handshake error from "),
+	[]byte("http2: server: error reading preface from client "),
+	[]byte("http2: server connection error from "),
+	[]byte("http2: received GOAWAY "),
+	[]byte("timeout waiting for SETTINGS frames from "),
+}
 
 // serverErrors writes the messages of net/http to the journal. Anyone who can reach the
-// port can cause a failed handshake with each connection, so it reports only one of them
-// in each interval, with the number of the others.
+// port can cause one of clientErrors with each connection, so it reports only one of them
+// in each interval, with the number of the others. It reports every other message.
 type serverErrors struct {
 	log *slog.Logger
 	now func() time.Time
@@ -24,17 +35,17 @@ type serverErrors struct {
 
 func (e *serverErrors) Write(line []byte) (int, error) {
 	message := string(bytes.TrimSpace(line))
-	if !bytes.HasPrefix(line, []byte("http: TLS handshake error")) {
+	if !slices.ContainsFunc(clientErrors, func(start []byte) bool { return bytes.HasPrefix(line, start) }) {
 		e.log.Warn(message)
-	} else if omitted, due := e.handshakeLineDue(); due {
+	} else if omitted, due := e.clientLineDue(); due {
 		e.log.Warn(message, "omitted_since_last", omitted)
 	}
 	return len(line), nil
 }
 
-// handshakeLineDue counts a failed handshake. If its line is due, it returns how many
-// had none since the last line.
-func (e *serverErrors) handshakeLineDue() (omitted int, due bool) {
+// clientLineDue counts an error that a client caused. If its line is due, it returns how
+// many had none since the last line.
+func (e *serverErrors) clientLineDue() (omitted int, due bool) {
 	now := e.now()
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -43,6 +54,6 @@ func (e *serverErrors) handshakeLineDue() (omitted int, due bool) {
 		return 0, false
 	}
 	omitted = e.omitted
-	e.next, e.omitted = now.Add(handshakeLogInterval), 0
+	e.next, e.omitted = now.Add(clientLogInterval), 0
 	return omitted, true
 }

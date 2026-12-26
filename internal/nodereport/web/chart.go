@@ -55,7 +55,8 @@ type richTooltip struct {
 
 // LineChart returns the options of a chart as JSON that is safe inside a script
 // element. The result has data only: app.js parses it as JSON, so nothing in it can
-// become a function. A bucket without a known value interrupts the line.
+// become a function. A bucket without a known value interrupts the line. A known value
+// between two of them has no line, so it gets a mark in the colour of its series.
 //
 // The colours follow the keys of the series, not their order, so a user keeps the same
 // colour when the ranking changes: see seriesColours.
@@ -83,8 +84,13 @@ func LineChart(title, unit string, series []ChartSeries, bucket time.Duration, z
 		charts.WithYAxisOpts(opts.YAxis{Type: "value", Min: 0}),
 	)
 	line.SetXAxis(grid.labels(zone, func(clock, date string) string { return clock + "\n" + date }))
-	for _, one := range series {
-		line.AddSeries(one.Name, nil, charts.WithLineChartOpts(opts.LineChart{ShowSymbol: opts.Bool(false), ConnectNulls: opts.Bool(false)}))
+	for i, one := range series {
+		options := []charts.SeriesOpts{charts.WithLineChartOpts(opts.LineChart{ShowSymbol: opts.Bool(false), ConnectNulls: opts.Bool(false)})}
+		if marks := isolatedSamples(grid.values[i]); len(marks) > 0 {
+			options = append(options, charts.WithMarkPointNameCoordItemOpts(marks...),
+				charts.WithMarkPointStyleOpts(opts.MarkPointStyle{SymbolSize: 6, Label: &opts.Label{Show: opts.Bool(false)}}))
+		}
+		line.AddSeries(one.Name, nil, options...)
 	}
 	for i := range line.MultiSeries {
 		// opts.LineData leaves an unknown value out instead of writing null.
@@ -99,6 +105,19 @@ func LineChart(title, unit string, series []ChartSeries, bucket time.Duration, z
 		return "", fmt.Errorf("encode chart %q: %w", title, err)
 	}
 	return template.JS(encoded), nil
+}
+
+// isolatedSamples returns a mark for each known value without a known one beside it.
+// ECharts does not draw the symbol of a single value while showSymbol is false.
+func isolatedSamples(values []*float64) []opts.MarkPointNameCoordItem {
+	known := func(i int) bool { return i >= 0 && i < len(values) && values[i] != nil }
+	var marks []opts.MarkPointNameCoordItem
+	for i := range values {
+		if known(i) && !known(i-1) && !known(i+1) {
+			marks = append(marks, opts.MarkPointNameCoordItem{Coordinate: []any{i, *values[i]}, Symbol: "circle"})
+		}
+	}
+	return marks
 }
 
 // seriesColours gives each series the colour of its key modulo the number of colours.

@@ -36,6 +36,10 @@ const (
 	// (reportapi.HistoryTimeout).
 	answerTimeout  = 2 * time.Minute
 	maxHeaderBytes = 16 << 10
+	// maxStreams bounds the requests that one connection has in progress. Each can hold a
+	// socket to the daemon or to an access check, so all 16 connections together stay below
+	// LimitNOFILE of the unit. A page with its assets needs fewer than ten.
+	maxStreams = 24
 )
 
 // API reads the daemon. *reportapi.Client implements it.
@@ -172,6 +176,7 @@ func NewServer(handler http.Handler, tlsConfig *tls.Config, log *slog.Logger) *h
 		WriteTimeout:      answerTimeout,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
+		HTTP2:             &http.HTTP2Config{MaxConcurrentStreams: maxStreams},
 		ErrorLog:          stdlog.New(&serverErrors{log: log, now: time.Now}, "", 0),
 		// Otherwise net/http answers "OPTIONS *" itself, without our headers.
 		DisableGeneralOptionsHandler: true,

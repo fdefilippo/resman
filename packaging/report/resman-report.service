@@ -24,9 +24,9 @@ StandardOutput=journal
 StandardError=journal
 
 # The program accepts 16 connections at a time; further ones wait until others end. Each
-# request in progress also opens a socket to the daemon or to an access check. With 8
-# requests at once on every connection, a test counted 130 descriptors and 30 MiB, and with
-# 64 requests 124 MiB.
+# request in progress also opens a socket to the daemon or to an access check. A connection
+# has at most 24 requests in progress. With 24 on every connection, a test counted 407
+# descriptors. 64 on each, more than the program allows now, took 124 MiB.
 LimitNOFILE=512
 MemoryMax=256M
 # A memory image could contain a password.

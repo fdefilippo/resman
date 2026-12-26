@@ -35,6 +35,15 @@ type decodedChart struct {
 			Name         string     `json:"name"`
 			Data         []*float64 `json:"data"`
 			ConnectNulls *bool      `json:"connectNulls"`
+			MarkPoint    *struct {
+				Label struct {
+					Show *bool `json:"show"`
+				} `json:"label"`
+				Data []struct {
+					Coord  [2]float64 `json:"coord"`
+					Symbol string     `json:"symbol"`
+				} `json:"data"`
+			} `json:"markPoint"`
 		} `json:"series"`
 	} `json:"option"`
 }
@@ -101,6 +110,69 @@ func TestLineChart(t *testing.T) {
 	single, err := LineChart("CPU", "cores", series[:1], bucket, zone)
 	if err != nil || decodeChart(t, single).Option.Legend.Show {
 		t.Errorf("one series has a legend: %s, %v", single, err)
+	}
+}
+
+// A line needs two samples side by side, so a chart marks those without a neighbour.
+func TestLineChartMarksIsolatedSamples(t *testing.T) {
+	start := time.Date(2026, 12, 25, 14, 0, 0, 0, time.UTC)
+	for _, tt := range []struct {
+		name string
+		// samples has a line for each user: a digit is a known value, "-" an unknown one
+		// and " " a missing bucket.
+		samples []string
+		want    [][][2]float64 // By user: bucket and value.
+	}{
+		{"only one", []string{"-----3-----"}, [][][2]float64{{{5, 3}}}},
+		{"only one bucket", []string{"3"}, [][][2]float64{{{0, 3}}}},
+		{"at both ends", []string{"1-22-3"}, [][][2]float64{{{0, 1}, {5, 3}}}},
+		{"zero is a value", []string{"-0-"}, [][][2]float64{{{1, 0}}}},
+		{"between missing buckets", []string{"1 2 33"}, [][][2]float64{{{0, 1}, {2, 2}}}},
+		{"a run of two", []string{"-12-"}, [][][2]float64{nil}},
+		{"no gap", []string{"1234"}, [][][2]float64{nil}},
+		{"nothing known", []string{"---"}, [][][2]float64{nil}},
+		{"each user alone", []string{"-1--22", "3-44--"}, [][][2]float64{{{1, 1}}, {{0, 3}}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			series := make([]ChartSeries, len(tt.samples))
+			for i, samples := range tt.samples {
+				series[i] = ChartSeries{Name: fmt.Sprint(i), Key: i}
+				for bucket, sample := range samples {
+					point := reportapi.Point{Start: start.Add(time.Duration(bucket) * time.Minute), Value: reportapi.Aggregate{Samples: 1}}
+					if sample >= '0' {
+						point.Value = known(float64(sample - '0'))
+					}
+					if sample != ' ' {
+						series[i].Points = append(series[i].Points, point)
+					}
+				}
+			}
+			encoded, err := LineChart("CPU", "cores", series, time.Minute, time.UTC)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, one := range decodeChart(t, encoded).Option.Series {
+				if tt.want[i] == nil {
+					if one.MarkPoint != nil {
+						t.Errorf("series %d has marks: %+v", i, one.MarkPoint)
+					}
+					continue
+				}
+				if one.MarkPoint == nil || one.MarkPoint.Label.Show == nil || *one.MarkPoint.Label.Show {
+					t.Fatalf("series %d: marks = %+v, want some without a text", i, one.MarkPoint)
+				}
+				var got [][2]float64
+				for _, mark := range one.MarkPoint.Data {
+					got = append(got, mark.Coord)
+					if mark.Symbol != "circle" {
+						t.Errorf("series %d: symbol = %q", i, mark.Symbol)
+					}
+				}
+				if !slices.Equal(got, tt.want[i]) {
+					t.Errorf("series %d: marks at %v, want %v", i, got, tt.want[i])
+				}
+			}
+		})
 	}
 }
 
