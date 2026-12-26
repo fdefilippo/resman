@@ -472,13 +472,20 @@ failure and leaves the feature disabled.
   `observation_only`, no resource property is changed.
 
 **Procfs decision coverage:**
-- Executable identity and I/O decision inputs carry explicit per-scan coverage.
+- A missing `exe` does not prove process exit. The final `stat` read checks start
+  ticks and distinguishes a terminal zombie from a zombie leader with other
+  threads. CPU and I/O use the group counters once. If the leader has lost its
+  address space, one surviving thread can supply the shared PSS or RSS.
+- If no thread supplies memory, the process remains visible with unknown memory.
+  Known usage can prove activation. Missing memory for an enforceable RAM-eligible
+  process blocks global release while RAM control is enabled.
 - `ENOENT` after a process exits is discarded without an operator signal. Permission,
   parsing, and other persistent failures are aggregated by access type rather than
   logged once per PID.
-- Available I/O rates are a lower bound. They may prove that activation is required,
-  but incomplete coverage can never prove that pressure is below a threshold or that
-  active limits are safe to release.
+- An unreadable `io` for a surviving process invalidates the interval and the next
+  baseline-only interval. Available I/O rates are a lower bound. They may prove
+  that activation is required, but incomplete coverage can never prove that
+  pressure is below a threshold or that active limits are safe to release.
 - `resman_procfs_unavailable_processes{access=~"executable_identity|io_decision"}`
   publishes the current number of affected observed processes with a bounded label set.
 

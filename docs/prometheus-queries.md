@@ -342,8 +342,10 @@ resman_procfs_unavailable_processes > 0
 ```
 
 The bounded `access` label is `executable_identity` or `io_decision`. A non-zero
-value means process policy or I/O decisions are operating conservatively because
-the daemon cannot read a required foreign-process input.
+value means process policy or I/O decisions are operating conservatively.
+An executable can be unavailable after the main thread exits even when the
+remaining threads are active. A failed I/O read invalidates both the current
+interval and the next interval while the collector rebuilds its baseline.
 
 ### Error Rate by Component
 ```promql

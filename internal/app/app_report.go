@@ -218,7 +218,7 @@ func (s *reportSource) CurrentUsers(ctx context.Context) ([]reportapi.CurrentUse
 			// the user. Usage is unknown when no process has a current interval, as
 			// on the first read after the report was left closed.
 			CPUPercent:   knownIf(sample.CPUUnavailableProcesses < sample.ProcessCount, sample.CPUUsage),
-			MemoryBytes:  &sample.MemoryUsage,
+			MemoryBytes:  knownIf(sample.MemoryUnavailableProcesses == 0, sample.MemoryUsage),
 			Processes:    &sample.ProcessCount,
 			IOReadBytes:  knownIf(ioKnown, sample.IOReadBytes),
 			IOWriteBytes: knownIf(ioKnown, sample.IOWriteBytes),

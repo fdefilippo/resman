@@ -2,6 +2,8 @@ package metrics
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -26,6 +28,7 @@ type processScanSample struct {
 	sampledAt    time.Time
 	memoryBytes  uint64
 	memorySource processactivity.MemorySource
+	memoryErr    error
 	io           processIOCounters
 	ioErr        error
 	err          error
@@ -98,10 +101,13 @@ func (c *Collector) readProcessSample(pid int32, cfg *config.Config) processScan
 		return sample
 	}
 	sample.identity, sample.identityErr = processidentity.Read(root, int(pid))
-	if processidentity.Vanished(sample.identityErr) {
-		return sample
+	// A dead group leader loses exe and its address space while the group's
+	// CPU and I/O counters can still advance. Only the guard decides exit.
+	rssAvailable := sample.stat.State != 'Z'
+	sample.memoryBytes, sample.memorySource = c.getProcessMemorySample(int(pid), sample.stat.RSSBytes, rssAvailable)
+	if sample.memorySource == processactivity.MemoryUnknown {
+		sample.memoryBytes, sample.memorySource, sample.memoryErr = c.liveThreadMemory(int(pid))
 	}
-	sample.memoryBytes, sample.memorySource = c.getProcessMemorySample(int(pid), sample.stat.RSSBytes, true)
 	sample.io, sample.ioErr = c.getProcessIO(int(pid))
 	guard, err := c.readProcessStat(root, int(pid), c.processClockTicks)
 	if err != nil {
@@ -114,6 +120,44 @@ func (c *Collector) readProcessSample(pid int32, cfg *config.Config) processScan
 		sample.err = fmt.Errorf("process lifetime changed during authoritative sample")
 		return sample
 	}
+	if guard.State == 'Z' && guard.Threads <= 1 {
+		return sample
+	}
 	sample.valid = true
 	return sample
+}
+
+// liveThreadMemory samples the shared address space once. Resolve every TID
+// through the group's task directory, inside the two process lifetime reads.
+func (c *Collector) liveThreadMemory(pid int) (uint64, processactivity.MemorySource, error) {
+	root := filepath.Join(c.procRoot(), strconv.Itoa(pid), "task")
+	tasks, err := os.Open(root)
+	if err != nil {
+		return 0, processactivity.MemoryUnknown, fmt.Errorf("open thread directory: %w", err)
+	}
+	defer func() { _ = tasks.Close() }()
+	for {
+		names, readErr := tasks.Readdirnames(64)
+		for _, name := range names {
+			tid, err := strconv.Atoi(name)
+			if err != nil || tid <= 0 || tid == pid {
+				continue
+			}
+			stat, err := processactivity.ReadStat(root, tid, c.processClockTicks)
+			if err != nil || stat.State == 'Z' {
+				continue
+			}
+			// A thread exiting during the scan may have lost its mm too.
+			size, source := readProcessMemory(root, tid, stat.RSSBytes, stat.RSSBytes > 0)
+			if source != processactivity.MemoryUnknown {
+				return size, source, nil
+			}
+		}
+		if readErr == io.EOF {
+			return 0, processactivity.MemoryUnknown, fmt.Errorf("no readable address space for live thread group")
+		}
+		if readErr != nil {
+			return 0, processactivity.MemoryUnknown, fmt.Errorf("enumerate threads: %w", readErr)
+		}
+	}
 }

@@ -61,6 +61,7 @@ func (m *Manager) makeDecision(metrics *SystemMetrics) (string, string) {
 	cpuExceeded := cpuMeasurable && cpuHostPercent >= float64(cpuThreshold)
 
 	ramExceeded := false
+	ramCoverageIncomplete := cfg.RAMEnabled && metrics.RAMEligibleUnavailableProcesses > 0
 	if cfg.RAMEnabled && cfg.RAMThreshold > 0 && metrics.TotalMemoryMB > 0 {
 		limitedRAMMB := float64(metrics.RAMEligibleUsageBytes) / (1024 * 1024)
 		ramPercent := (limitedRAMMB / metrics.TotalMemoryMB) * 100
@@ -131,9 +132,12 @@ func (m *Manager) makeDecision(metrics *SystemMetrics) (string, string) {
 			return decisionMaintain, "Limits active, waiting for minimum activation time from the most recent enforcement epoch"
 		}
 
-		if ioCoverageIncomplete {
+		if ioCoverageIncomplete || ramCoverageIncomplete {
 			if m.stabilityTracker != nil {
 				m.stabilityTracker.Reset()
+			}
+			if ramCoverageIncomplete {
+				return decisionMaintain, ramCoverageReason(metrics, "current limits cannot be released safely")
 			}
 			return decisionMaintain, ioCoverageReason(metrics, blockIOPSCoverageIncomplete, "current limits cannot be released safely")
 		}
@@ -240,15 +244,15 @@ func (m *Manager) makeDecision(metrics *SystemMetrics) (string, string) {
 		)
 	}
 
-	if ioCoverageIncomplete {
-		m.thresholdTracker.Reset()
-		m.ioThresholdTracker.Reset()
-		return decisionMaintain, ioCoverageReason(metrics, blockIOPSCoverageIncomplete, "zero pressure is not established")
-	}
-
-	// No resource exceeds its threshold; reset activation tracking.
+	// No measured resource proves activation. Partial sums are lower bounds.
 	m.thresholdTracker.Reset()
 	m.ioThresholdTracker.Reset()
+	if ramCoverageIncomplete {
+		return decisionMaintain, ramCoverageReason(metrics, "zero pressure is not established")
+	}
+	if ioCoverageIncomplete {
+		return decisionMaintain, ioCoverageReason(metrics, blockIOPSCoverageIncomplete, "zero pressure is not established")
+	}
 	if !cpuMeasurable {
 		return decisionMaintain, cpuUnmeasurableReason
 	}
@@ -297,6 +301,10 @@ func measureCPULoadAttribution(metrics *SystemMetrics) cpuLoadAttribution {
 		measurable:    true,
 		eligibleShare: eligibleCPU / hostAggregate,
 	}
+}
+
+func ramCoverageReason(metrics *SystemMetrics, consequence string) string {
+	return fmt.Sprintf("RAM coverage incomplete for %d enforceable processes; %s", metrics.RAMEligibleUnavailableProcesses, consequence)
 }
 
 func ioCoverageReason(metrics *SystemMetrics, blockIOPSIncomplete bool, consequence string) string {
