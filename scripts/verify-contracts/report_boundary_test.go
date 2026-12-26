@@ -34,6 +34,13 @@ func TestReportBoundary(t *testing.T) {
 		{"allowed leaf in report API", "internal/reportapi/x.go", []string{module + "internal/tlsconfig"}, 1},
 		{"report tree in report API", "internal/reportapi/x.go", []string{module + "internal/nodereport"}, 1},
 		{"standard library in report API", "internal/reportapi/x.go", []string{"encoding/json", "time"}, 0},
+		{"enforcement code in TLS settings", "internal/tlsconfig/x.go", []string{module + "config"}, 1},
+		{"report API in HTTP security", "internal/httpsecurity/x.go", []string{module + "internal/reportapi"}, 1},
+		{"another leaf in service notification", "internal/sdnotify/x.go", []string{module + "internal/httpsecurity"}, 1},
+		{"logging below a leaf package", "internal/sdnotify/extra/x.go", []string{module + "logging"}, 1},
+		{"leaf name is not a prefix", "internal/sdnotifyx/x.go", []string{module + "logging"}, 0},
+		{"standard library in service notification", "internal/sdnotify/x.go", []string{"net", "os"}, 0},
+		{"service notification in daemon", "internal/app/x.go", []string{module + "internal/sdnotify"}, 0},
 		{"HTML and report API in report web", "internal/nodereport/web/x.go", []string{"html/template", module + "internal/reportapi"}, 0},
 		{"every allowed import in report command", "cmd/resman-report/main.go", []string{
 			"github.com/msteinert/pam/v2",

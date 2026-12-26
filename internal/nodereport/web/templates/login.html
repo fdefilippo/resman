@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in - ResMan report</title>
+</head>
+<body>
+<main>
+<h1>ResMan report</h1>
+{{with .Message}}<p role="alert">{{.}}</p>
+{{end}}<form method="post" action="/login">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<p><label for="username">Account</label>
+<input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></p>
+<p><label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required></p>
+<p><button type="submit">Sign in</button></p>
+</form>
+</main>
+</body>
+</html>

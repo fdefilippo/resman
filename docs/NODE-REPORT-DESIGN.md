@@ -1,8 +1,9 @@
 # Node report dashboard design
 
 Status: approved by the maintainer on 2026-12-26. The daemon serves the live state and
-the history on its report socket, and `resman-report authenticate` checks one sign-in; the
-web service, the units and the packages do not exist yet.
+the history on its report socket, `resman-report authenticate` checks one sign-in, and
+`resman-report serve` offers sign-in and sign-out over HTTPS; the report pages, the units
+and the packages do not exist yet.
 
 Statements marked **[proposal]** are design calls made by the author of this document and
 accepted with it, not requirements the maintainer stated first.
@@ -179,15 +180,31 @@ separate enable flag: the group list plus the systemd unit state are sufficient.
   change of `REPORT_ALLOWED_GROUPS`. A refused check ends the session. An unavailable
   check does not, until 30 minutes have passed since the last accepted one
   **[proposal]**. New sign-ins always need a completed check.
+- The web service learns of a changed `REPORT_ALLOWED_GROUPS` from the daemon's status,
+  which all sessions share for 5 seconds. The first request more than 5 seconds after the
+  change triggers the check, or later by the time the daemon takes to answer. While the
+  daemon does not answer, only the 5-minute check and the 30-minute limit apply. A check
+  that could not be completed is repeated after 30 seconds at the earliest.
+- At most 4 sign-ins and 3 repeated checks run at a time, below the 8 connections of the
+  authentication socket. A sign-in above that number is answered as unavailable.
 - Cookies use the `__Host-` prefix, `Secure`, `HttpOnly` and `SameSite=Strict`. Login
   and logout, the only `POST` routes, require a CSRF token and a same-origin request.
+  `Sec-Fetch-Site` must be `same-origin` when present, and `Origin` must match the `Host`
+  header. Because of `no-referrer`, browsers send `Origin: null` with these forms; it
+  counts only together with `Sec-Fetch-Site`. A client that sends neither header still
+  needs the token.
 - Failed logins are throttled per account and per source address in bounded, expiring
   state. There is no global lockout; host policy such as `pam_faillock` still applies.
+  The fifth failure causes a wait of 1 second, which doubles up to 60 seconds. A success
+  clears the count of the account, not that of the address.
+- The source address is the peer's. `X-Forwarded-For` and similar headers are ignored.
 - Content Security Policy allows only same-origin scripts and styles, without
   `unsafe-inline` or `unsafe-eval`; images may also be `data:`, which Tabler's CSS uses. Responses use `no-store`, `nosniff`, `frame-ancestors 'none'` and
   `no-referrer`.
 - Logins, refusals, logouts and CSV downloads are logged with the account and address.
-  Passwords, session identifiers and CSRF tokens are never logged.
+  Passwords, session identifiers and CSRF tokens are never logged. The web service logs
+  the typed name of a failed sign-in only if it looks like an account name, because it can
+  be a password typed in the wrong field.
 
 ## Pages
 

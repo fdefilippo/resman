@@ -2,6 +2,7 @@ package main
 
 import (
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -15,7 +16,7 @@ func checkReportBoundary(sources []goSource) checkResult {
 	for _, source := range productionGoFiles(sources) {
 		dir := path.Dir(source.path)
 		reportTree := withinTree(dir, "cmd/resman-report") || withinTree(dir, "internal/nodereport")
-		reportAPI := withinTree(dir, "internal/reportapi")
+		leaf, inLeaf := leafPackage(dir)
 		for _, spec := range source.file.Imports {
 			imported, err := strconv.Unquote(spec.Path.Value)
 			if err != nil {
@@ -24,9 +25,9 @@ func checkReportBoundary(sources []goSource) checkResult {
 			}
 			local, inModule := moduleImport(imported)
 			switch {
-			case reportAPI && inModule:
+			case inLeaf && inModule:
 				result.fail(source.path, sourceLine(source, spec.Pos()),
-					"internal/reportapi imports %q; it must not import another package of this module", imported)
+					"%s imports %q; it must not import another package of this module", leaf, imported)
 			case reportTree && inModule && !reportMayImport(local):
 				result.fail(source.path, sourceLine(source, spec.Pos()),
 					"report code imports %q, which is not an allowed module package", imported)
@@ -51,12 +52,22 @@ func moduleImport(imported string) (string, bool) {
 	return strings.CutPrefix(imported, modulePath+"/")
 }
 
-func reportMayImport(local string) bool {
-	switch local {
-	case "internal/reportapi", "internal/tlsconfig", "internal/httpsecurity", "internal/sdnotify":
-		return true
+// leafPackages are shared by the daemon and the report. None may import another
+// package of this module, so none can carry enforcement code into the report.
+var leafPackages = []string{"internal/reportapi", "internal/tlsconfig", "internal/httpsecurity", "internal/sdnotify"}
+
+// leafPackage returns the leaf package whose tree contains a directory.
+func leafPackage(dir string) (string, bool) {
+	for _, leaf := range leafPackages {
+		if withinTree(dir, leaf) {
+			return leaf, true
+		}
 	}
-	return withinTree(local, "internal/nodereport")
+	return "", false
+}
+
+func reportMayImport(local string) bool {
+	return slices.Contains(leafPackages, local) || withinTree(local, "internal/nodereport")
 }
 
 // reportOnlyImport reports whether an import brings in a dependency reserved

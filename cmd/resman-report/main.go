@@ -10,14 +10,20 @@ import (
 
 	"github.com/fdefilippo/resman/internal/nodereport/authcheck"
 	"github.com/fdefilippo/resman/internal/reportapi"
+	"github.com/fdefilippo/resman/internal/sdnotify"
 )
 
 func main() {
-	if len(os.Args) != 2 || os.Args[1] != "authenticate" {
-		_, _ = fmt.Fprintln(os.Stderr, "usage: resman-report authenticate")
-		os.Exit(2)
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "serve":
+			os.Exit(serve(context.Background(), reportapi.SocketPath, authcheck.SocketPath, os.Stderr, sdnotify.Notify))
+		case "authenticate":
+			os.Exit(authenticate(os.Stdin, os.Stderr))
+		}
 	}
-	os.Exit(authenticate(os.Stdin, os.Stderr))
+	_, _ = fmt.Fprintln(os.Stderr, "usage: resman-report serve | authenticate")
+	os.Exit(2)
 }
 
 // authenticate answers one check for systemd, which passes the accepted

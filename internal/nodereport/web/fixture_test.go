@@ -1,0 +1,235 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/fdefilippo/resman/internal/nodereport/authcheck"
+	"github.com/fdefilippo/resman/internal/nodereport/session"
+	"github.com/fdefilippo/resman/internal/reportapi"
+)
+
+const (
+	testHost     = "report.example:1975"
+	testPassword = "correct horse"
+	testRemote   = "192.0.2.7"
+)
+
+// fixture is a handler with a settable clock, daemon and authentication service.
+type fixture struct {
+	t       *testing.T
+	handler *server
+
+	mu         sync.Mutex // Guards the fields below.
+	now        time.Time
+	generation string
+	statusErr  error
+	statuses   int // Calls of Status.
+	requests   []authcheck.Request
+	check      func(context.Context, authcheck.Request) (authcheck.Response, error)
+	log        bytes.Buffer
+	secrets    []string
+}
+
+// Write implements io.Writer for the log.
+func (f *fixture) Write(line []byte) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.log.Write(line)
+}
+
+type fakeAPI struct {
+	API // Any other method panics.
+	*fixture
+}
+
+func (a fakeAPI) Status(context.Context) (reportapi.Status, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.statuses++
+	if a.statusErr != nil {
+		return reportapi.Status{}, a.statusErr
+	}
+	return reportapi.Status{Host: "host01", PolicyGeneration: a.generation}, nil
+}
+
+type fakeAuth struct{ *fixture }
+
+func (a fakeAuth) Check(ctx context.Context, request authcheck.Request) (authcheck.Response, error) {
+	a.mu.Lock()
+	a.requests = append(a.requests, request)
+	check := a.check
+	a.mu.Unlock()
+	return check(ctx, request)
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := &fixture{t: t, now: time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC), generation: "g1", secrets: []string{testPassword}}
+	f.answer(authcheck.OutcomeAccepted, nil)
+	handler, err := newServer(Options{
+		API: fakeAPI{fixture: f}, Auth: fakeAuth{f},
+		Sessions: session.NewStore(f.clock), Throttle: session.NewThrottle(f.clock),
+		Log: slog.New(slog.NewTextHandler(f, nil)),
+	}, f.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.handler = handler
+	t.Cleanup(func() {
+		logged := f.logged()
+		for _, secret := range f.secrets {
+			if strings.Contains(logged, secret) {
+				t.Errorf("the log contains the secret %q:\n%s", secret, logged)
+			}
+		}
+	})
+	return f
+}
+
+func (f *fixture) clock() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.now
+}
+
+func (f *fixture) advance(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.now = f.now.Add(d)
+}
+
+func (f *fixture) daemon(generation string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.generation, f.statusErr = generation, err
+}
+
+// answer makes the authentication service answer every check alike, for the
+// account "anna" and the policy that the daemon has at that time.
+func (f *fixture) answer(outcome authcheck.Outcome, err error) {
+	f.answerWith(func(context.Context, authcheck.Request) (authcheck.Response, error) {
+		response := authcheck.Response{Outcome: outcome}
+		if outcome == authcheck.OutcomeAccepted {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			response.Username, response.Generation = "anna", f.generation
+		}
+		return response, err
+	})
+}
+
+func (f *fixture) answerWith(check func(context.Context, authcheck.Request) (authcheck.Response, error)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.check = check
+}
+
+func (f *fixture) checks() []authcheck.Request {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]authcheck.Request(nil), f.requests...)
+}
+
+func (f *fixture) logged() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.log.String()
+}
+
+// browser keeps cookies as a browser does.
+type browser struct {
+	f       *fixture
+	remote  string
+	cookies map[string]string
+}
+
+func (f *fixture) browser() *browser {
+	return &browser{f: f, remote: testRemote + ":50000", cookies: map[string]string{}}
+}
+
+// request builds a request like a current browser's same-origin one. Headers are
+// name and value pairs; an empty value removes the header.
+func (b *browser) request(method, path string, form url.Values, headers ...string) *http.Request {
+	r := httptest.NewRequest(method, "https://"+testHost+path, strings.NewReader(form.Encode()))
+	r.RemoteAddr = b.remote
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	if form != nil {
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", "null") // The effect of "Referrer-Policy: no-referrer".
+	}
+	for i := 0; i < len(headers); i += 2 {
+		r.Header.Del(headers[i])
+		if headers[i+1] != "" {
+			r.Header.Set(headers[i], headers[i+1])
+		}
+	}
+	for name, value := range b.cookies {
+		r.AddCookie(&http.Cookie{Name: name, Value: value})
+	}
+	return r
+}
+
+func (b *browser) send(r *http.Request) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	b.f.handler.ServeHTTP(recorder, r)
+	for _, cookie := range recorder.Result().Cookies() {
+		if cookie.MaxAge < 0 {
+			delete(b.cookies, cookie.Name)
+			continue
+		}
+		b.cookies[cookie.Name] = cookie.Value
+		b.f.mu.Lock()
+		b.f.secrets = append(b.f.secrets, cookie.Value)
+		b.f.mu.Unlock()
+	}
+	return recorder
+}
+
+func (b *browser) get(path string, headers ...string) *httptest.ResponseRecorder {
+	return b.send(b.request(http.MethodGet, path, nil, headers...))
+}
+
+func (b *browser) post(path string, form url.Values, headers ...string) *httptest.ResponseRecorder {
+	return b.send(b.request(http.MethodPost, path, form, headers...))
+}
+
+var csrfField = regexp.MustCompile(`name="csrf" value="([^"]+)"`)
+
+// token returns the CSRF token in the form of a page.
+func (b *browser) token(page *httptest.ResponseRecorder) string {
+	b.f.t.Helper()
+	match := csrfField.FindStringSubmatch(page.Body.String())
+	if match == nil {
+		b.f.t.Fatalf("status %d: no form in %s", page.Code, page.Body)
+	}
+	b.f.mu.Lock()
+	b.f.secrets = append(b.f.secrets, match[1])
+	b.f.mu.Unlock()
+	return match[1]
+}
+
+func (b *browser) signInAs(username string, headers ...string) *httptest.ResponseRecorder {
+	b.f.t.Helper()
+	form := url.Values{"csrf": {b.token(b.get("/login"))}, "username": {username}, "password": {testPassword}}
+	return b.post("/login", form, headers...)
+}
+
+// signedIn returns a browser with a new session.
+func (f *fixture) signedIn() *browser {
+	f.t.Helper()
+	b := f.browser()
+	if answer := b.signInAs("anna"); answer.Code != http.StatusSeeOther || b.cookies[sessionCookie] == "" {
+		f.t.Fatalf("sign-in: status %d, %s", answer.Code, answer.Body)
+	}
+	return b
+}

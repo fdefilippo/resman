@@ -31,13 +31,13 @@ func helper(arguments string) *exec.Cmd {
 }
 
 func TestUsage(t *testing.T) {
-	for _, arguments := range []string{"", "unknown", "authenticate extra"} {
+	for _, arguments := range []string{"", "unknown", "authenticate extra", "serve extra"} {
 		t.Run(arguments, func(t *testing.T) {
 			command := helper(arguments)
 			var stdout, stderr bytes.Buffer
 			command.Stdout, command.Stderr = &stdout, &stderr
 			_ = command.Run()
-			if code := command.ProcessState.ExitCode(); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "usage: resman-report authenticate") {
+			if code := command.ProcessState.ExitCode(); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "usage: resman-report serve | authenticate") {
 				t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, &stdout, &stderr)
 			}
 		})

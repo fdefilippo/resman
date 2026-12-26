@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ResMan report</title>
+</head>
+<body>
+<main>
+<h1>ResMan report</h1>
+{{if .Reachable}}<p>Host: {{.Host}}</p>
+{{else}}<p role="alert">ResMan is not reachable.</p>
+{{end}}<p>Signed in as {{.Account}}</p>
+<form method="post" action="/logout">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<p><button type="submit">Sign out</button></p>
+</form>
+</main>
+</body>
+</html>
