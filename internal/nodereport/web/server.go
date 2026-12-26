@@ -141,6 +141,13 @@ func (s *server) routes() []route {
 		{"GET /{$}", s.signedIn(s.overview)},
 		{"GET /overview/live", s.signedIn(s.overviewLive)},
 		{"GET /overview/history", s.signedIn(s.overviewHistory)},
+		{"GET /users", s.signedIn(s.users)},
+		{"GET /users.csv", s.signedIn(s.usersCSV)},
+		{"GET /users/{uid}", s.signedIn(s.user)}, // And /users/{uid}.csv.
+		{"GET /decisions", s.signedIn(s.decisions)},
+		{"GET /decisions.csv", s.signedIn(s.decisionsCSV)},
+		{"GET /processes", s.signedIn(s.processes)},
+		{"GET /processes.csv", s.signedIn(s.processesCSV)},
 	}
 }
 

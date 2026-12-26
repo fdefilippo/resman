@@ -28,26 +28,28 @@
 </div>
 {{end}}</section>
 {{end}}
-{{define "history"}}<section id="history" aria-label="History"{{if .Refresh}} hx-get="{{.URL}}" hx-trigger="every {{.Refresh}}s" hx-swap="outerHTML" hx-headers='{"Resman-Report-Refresh":"true"}' hx-status:4xx="swap:none" hx-status:5xx="swap:none"{{end}}>
+{{define "history"}}<section id="history" aria-label="History"{{template "refresh" .}}>
 {{with .Message}}{{template "message" .}}{{else}}{{if .Range}}<p class="text-secondary">{{.Range}}. {{.Read}}</p>
 {{with .Chart}}<div class="mb-3">{{template "chart" .}}</div>
 {{end}}{{with .ChartMessage}}{{template "message" .}}{{end}}
 <div class="row row-cards">
 <div class="col-xl-7"><div class="card">
-<div class="card-header"><h2 class="card-title" id="users-title">Users, {{.Title}}</h2></div>
+<div class="card-header"><h2 class="card-title" id="users-title">Users, {{.Title}}</h2>
+<div class="card-actions"><a href="{{.AllUsers}}">All users</a></div></div>
 {{with .UsersMessage}}<div class="card-body">{{template "message" .}}</div>
 {{end}}{{if .Users}}<div class="table-scroll" id="users-scroll" tabindex="0" role="region" aria-labelledby="users-title">
 <table class="table table-vcenter card-table">
 <thead><tr><th scope="col">User</th><th class="text-end" scope="col">CPU avg, cores</th><th class="text-end" scope="col">CPU max</th><th class="text-end" scope="col">Memory avg</th><th class="text-end" scope="col">CPU limit active</th><th class="text-end" scope="col">Known samples</th></tr></thead>
 <tbody>
-{{range .Users}}<tr><th scope="row">{{.Name}}</th><td class="text-end">{{.CPUAverage}}</td><td class="text-end">{{.CPUMaximum}}</td><td class="text-end">{{.Memory}}</td><td class="text-end">{{.CPULimit}}</td><td class="text-end">{{.Samples}}</td></tr>
+{{range .Users}}<tr><th scope="row"><a href="{{.URL}}">{{.Name}}</a></th><td class="text-end">{{.CPUAverage}}</td><td class="text-end">{{.CPUMaximum}}</td><td class="text-end">{{.Memory}}</td><td class="text-end">{{.CPULimit}}</td><td class="text-end">{{.Samples}}</td></tr>
 {{end}}</tbody>
 </table>
 </div>
 {{end}}{{if or .Users .UserNotes}}<div class="card-footer text-secondary">{{if .Users}}CPU limit active: share of the samples with a limit in force. Known samples: those with a CPU value, of all recorded. {{end}}{{range .UserNotes}}{{.}} {{end}}</div>
 {{end}}</div></div>
 <div class="col-xl-5"><div class="card">
-<div class="card-header"><h2 class="card-title">Latest decisions</h2></div>
+<div class="card-header"><h2 class="card-title">Latest decisions</h2>
+<div class="card-actions"><a href="{{.AllCycles}}">All decisions</a></div></div>
 {{with .DecisionsMessage}}<div class="card-body">{{template "message" .}}</div>
 {{else}}{{range .Decisions}}<div class="decision">
 <div class="decision-time">{{.Time}}</div>

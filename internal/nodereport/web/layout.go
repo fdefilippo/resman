@@ -20,6 +20,9 @@ const unknown = "unknown"
 // navigation lists the pages, by path.
 var navigation = []navigationItem{
 	{Path: "/", Label: "Overview"},
+	{Path: "/users", Label: "Users"},
+	{Path: "/decisions", Label: "Decisions"},
+	{Path: "/processes", Label: "Processes"},
 }
 
 type navigationItem struct{ Path, Label string }
@@ -81,6 +84,8 @@ func errorMessage(err error) *message {
 	case errors.Is(err, reportapi.ErrProtocolMismatch):
 		return &message{Problem: true, Title: "ResMan has another version",
 			Text: "The resman service and this report do not understand each other, usually after an update. Restart resman-report, and update it if that does not help."}
+	case errors.Is(err, errDatabaseClosed):
+		return &message{Problem: true, Title: "The history cannot be read", Text: "The resman service could not open the metrics database when it started. Its log has the reason."}
 	case errors.Is(err, reportapi.ErrHistoryDisabled):
 		return &message{Title: "No history is recorded",
 			Text: "METRICS_DB_ENABLED was false when resman started. Set METRICS_DB_ENABLED=true and restart resman to record the history that this page shows."}
@@ -93,11 +98,6 @@ func errorMessage(err error) *message {
 	default:
 		return &message{Problem: true, Title: "ResMan could not answer", Text: "The log of resman-report has the reason."}
 	}
-}
-
-// databaseClosed explains a state that lasts until the daemon starts again.
-func databaseClosed() *message {
-	return &message{Problem: true, Title: "The history cannot be read", Text: "The resman service could not open the metrics database when it started. Its log has the reason."}
 }
 
 func formatUnknown(value *float64, format func(float64) string) string {
@@ -137,8 +137,8 @@ func formatBytes(bytes *float64) string {
 }
 
 // formatCount separates the thousands.
-func formatCount[T int | int64](count T) string {
-	digits := strconv.FormatInt(int64(count), 10)
+func formatCount[T int | int64 | uint64](count T) string {
+	digits := fmt.Sprint(count)
 	for i := len(digits) - 3; i > 0; i -= 3 {
 		digits = digits[:i] + "," + digits[i:]
 	}

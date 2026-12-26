@@ -1,0 +1,22 @@
+{{define "content"}}<div class="report-title">
+<h1 class="page-title">Users</h1>
+{{template "period" .Period}}</div>
+{{template "period-form" .Period}}
+{{if not .Period.Message}}{{template "history" .History}}{{end}}
+{{end}}
+{{define "history"}}<section id="history" aria-label="Users"{{template "refresh" .}}>
+{{template "read" .}}{{with .Message}}{{template "message" .}}{{end}}
+{{if .Rows}}<div class="card">
+<div class="card-header"><h2 class="card-title" id="users-title">Users, {{.Title}}</h2><div class="card-actions">{{template "download" .Download}}</div></div>
+<div class="table-scroll table-page" id="users-scroll" tabindex="0" role="region" aria-labelledby="users-title">
+<table class="table table-vcenter card-table">
+<thead><tr>{{range .Columns}}<th{{if .Numeric}} class="text-end"{{end}} scope="col"{{with .Sort}} aria-sort="{{.}}"{{end}}><a href="{{.URL}}">{{.Label}}</a>{{if .Sort}}<span aria-hidden="true">{{if eq .Sort "ascending"}} ▲{{else}} ▼{{end}}</span>{{end}}</th>{{end}}</tr></thead>
+<tbody>
+{{range .Rows}}<tr><th scope="row"><a href="{{.URL}}">{{.Name}}</a></th>{{range .Cells}}<td class="text-end">{{.}}</td>{{end}}</tr>
+{{end}}</tbody>
+</table>
+</div>
+<div class="card-footer text-secondary">Limit active: share of the known samples with that limit in force. Known samples: those with a CPU value, of all recorded. {{range .Notes}}{{.}} {{end}}</div>
+</div>
+{{else}}{{template "notes" .}}{{end}}</section>
+{{end}}

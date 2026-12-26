@@ -68,13 +68,17 @@ func LineChart(title, unit string, series []ChartSeries, bucket time.Duration, z
 	if err != nil {
 		return "", fmt.Errorf("chart %q: %w", title, err)
 	}
+	top := "40" // Below the legend.
+	if len(series) == 1 {
+		top = "12"
+	}
 	line := charts.NewLine()
 	line.SetGlobalOptions(
 		charts.WithAnimation(false),
 		charts.WithTitleOpts(opts.Title{Title: title + ", " + unit, Show: opts.Bool(false)}),
 		charts.WithLegendOpts(opts.Legend{Show: opts.Bool(len(series) > 1), Type: "scroll", Left: "0", Top: "0", Icon: "roundRect", ItemWidth: 14, ItemHeight: 4}),
 		charts.WithTooltipOpts(opts.Tooltip{Show: opts.Bool(true), Trigger: "axis"}),
-		charts.WithGridOpts(opts.Grid{Left: "8", Right: "8", Top: "40", Bottom: "8", ContainLabel: opts.Bool(true)}),
+		charts.WithGridOpts(opts.Grid{Left: "8", Right: "8", Top: top, Bottom: "8", ContainLabel: opts.Bool(true)}),
 		charts.WithXAxisOpts(opts.XAxis{Type: "category", BoundaryGap: opts.Bool(false), AxisLabel: &opts.AxisLabel{HideOverlap: opts.Bool(true)}}),
 		charts.WithYAxisOpts(opts.YAxis{Type: "value", Min: 0}),
 	)

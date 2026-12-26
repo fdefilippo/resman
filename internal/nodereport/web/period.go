@@ -1,7 +1,9 @@
 package web
 
 import (
+	"maps"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -118,6 +120,15 @@ func (p Period) query() url.Values {
 	return values
 }
 
+// name identifies a period in a file name and in the log.
+func (p Period) name() string {
+	if p.Key != customPeriod {
+		return p.Key
+	}
+	from, to := p.days()
+	return from + "_to_" + to
+}
+
 func (p Period) title() string {
 	for _, fixed := range periods {
 		if p.Key == fixed.key {
@@ -135,7 +146,10 @@ type periodView struct {
 	Custom           bool
 	From, To, Latest string // Date fields.
 	Message          string
+	Keep             []field // Of the page, sent with the form.
 }
+
+type field struct{ Name, Value string }
 
 type periodLink struct {
 	Label, URL string
@@ -143,13 +157,17 @@ type periodLink struct {
 }
 
 // newPeriodView returns the selector for the page at path. If err, from ParsePeriod,
-// is not nil, the form keeps the rejected input.
-func newPeriodView(path string, period Period, err error, query url.Values, now time.Time) periodView {
+// is not nil, the form keeps the rejected input. Links and form also send the parameters
+// in keep, with one value each.
+func newPeriodView(path string, period Period, err error, query url.Values, now time.Time, keep url.Values) periodView {
 	view := periodView{Path: path, Custom: err != nil || period.Key == customPeriod, Latest: now.Format(dateLayout)}
 	for _, fixed := range periods {
 		view.Links = append(view.Links, periodLink{
-			Label: fixed.label, URL: path + "?" + Period{Key: fixed.key}.query().Encode(), Active: period.Key == fixed.key,
+			Label: fixed.label, URL: address(path, Period{Key: fixed.key}.query(), keep), Active: period.Key == fixed.key,
 		})
+	}
+	for _, name := range slices.Sorted(maps.Keys(keep)) {
+		view.Keep = append(view.Keep, field{Name: name, Value: keep.Get(name)})
 	}
 	custom := Period{Key: customPeriod, Start: period.Start, End: period.End}
 	if err != nil {
@@ -158,7 +176,7 @@ func newPeriodView(path string, period Period, err error, query url.Values, now 
 	} else {
 		view.From, view.To = period.days()
 	}
-	view.Links = append(view.Links, periodLink{Label: "Custom", URL: path + "?" + custom.query().Encode(), Active: view.Custom})
+	view.Links = append(view.Links, periodLink{Label: "Custom", URL: address(path, custom.query(), keep), Active: view.Custom})
 	return view
 }
 

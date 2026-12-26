@@ -1,0 +1,48 @@
+{{define "content"}}<div class="report-title">
+<div><h1 class="page-title">{{.Name}}</h1>
+<div class="text-secondary">{{if .Named}}UID {{.UID}} · {{end}}<a href="{{.Back}}">All users</a></div></div>
+{{template "period" .Period}}</div>
+{{template "period-form" .Period}}
+{{if not .Period.Message}}{{template "history" .History}}{{end}}
+{{end}}
+{{define "history"}}<section id="history" aria-label="{{.Name}}"{{template "refresh" .}}>
+{{template "read" .}}{{with .Message}}{{template "message" .}}{{end}}
+{{if .Totals}}<div class="row row-cards mb-3">
+{{range .Totals}}<div class="col-6 col-lg-4"><div class="card card-sm"><div class="card-body"><div class="subheader">{{.Name}}</div>
+<div class="kpi">{{.Value}}</div>
+<div class="text-secondary">{{.Detail}}</div>
+<div class="text-secondary">{{.Samples}}</div></div></div></div>
+{{end}}</div>
+{{end}}{{template "notes" .}}{{if .Charts}}<div class="report-charts"><div class="report-title"><h2 class="mb-0">Over time</h2>{{template "download" .Download}}</div>
+<div class="row row-cards mb-3">
+{{range .Charts}}<div class="col-lg-6">{{template "chart" .}}</div>
+{{end}}</div>
+</div>
+{{end}}{{with .Now}}<div class="report-now"><h2>Now</h2>
+{{if .Observed}}<div class="row row-cards">
+<div class="col-lg-6"><div class="card">
+<div class="card-header"><h3 class="card-title">Limits</h3></div>
+<div class="card-body">CPU Points class <strong>{{.Class}}</strong></div>
+<table class="table card-table">
+<thead><tr><th scope="col">Limit</th><th scope="col">Eligible</th><th scope="col">Requested</th><th scope="col">Active</th></tr></thead>
+<tbody>
+{{range .Limits}}<tr><th scope="row">{{.Name}}</th><td>{{template "yes" .Eligible}}</td><td>{{template "yes" .Requested}}</td><td>{{template "yes" .Active}}</td></tr>
+{{end}}</tbody>
+</table>
+<div class="card-footer text-secondary">Eligible: the policy may limit the user. Requested: the last control cycle asked for the limit. Active: the limit is observed in force.</div>
+</div></div>
+<div class="col-lg-6"><div class="card">
+<div class="card-header"><h3 class="card-title">I/O of the processes running now</h3></div>
+<table class="table card-table">
+<tbody>
+{{range .IO}}<tr><th scope="row">{{.Name}}</th><td class="text-end">{{.Value}}</td></tr>
+{{end}}</tbody>
+</table>
+<div class="card-footer text-secondary">Totals since each of these processes started. Calls are read and write system calls. I/O history is not stored: only the share of samples with an active I/O limit is.</div>
+</div></div>
+</div>
+{{else}}<p class="text-secondary">No process of this user is observed now, so there are no current limits or I/O counters.</p>
+{{end}}</div>
+{{end}}</section>
+{{end}}
+{{define "yes"}}{{if .}}yes{{else}}no{{end}}{{end}}

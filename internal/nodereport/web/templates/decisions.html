@@ -1,0 +1,22 @@
+{{define "content"}}<div class="report-title">
+<h1 class="page-title">Decisions</h1>
+{{template "period" .Period}}</div>
+{{template "period-form" .Period}}
+{{if not .Period.Message}}{{template "history" .History}}{{end}}
+{{end}}
+{{define "history"}}<section id="history" aria-label="Decisions"{{template "refresh" .}}>
+{{template "read" .}}{{with .Message}}{{template "message" .}}{{end}}
+{{if .Rows}}<div class="card">
+<div class="card-header"><h2 class="card-title" id="decisions-title">Control cycles, {{.Title}}</h2><div class="card-actions">{{template "download" .Download}}</div></div>
+<div class="table-scroll table-page" id="decisions-scroll" tabindex="0" role="region" aria-labelledby="decisions-title">
+<table class="table table-vcenter card-table">
+<thead><tr><th scope="col">Finished</th><th scope="col">Decision</th><th scope="col">Reason</th><th scope="col">Outcome</th><th scope="col">Requested</th><th scope="col">Applied</th><th scope="col">Blocked by</th><th class="text-end" scope="col">Host CPU</th><th class="text-end" scope="col">Eligible CPU, cores</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr><td>{{.Date}}<div>{{.Time}}</div></td><td><span class="badge {{if .Activates}}bg-orange-lt{{else if .Releases}}bg-green-lt{{else}}bg-secondary-lt{{end}}">{{.Decision}}</span></td><td class="long-text">{{or .Reason "no reason recorded"}}</td><td>{{if .Outcome}}<span class="badge bg-{{.Colour}}-lt">{{.Outcome}}</span>{{else}}unknown{{end}}{{with .Stage}}<div class="text-secondary">at {{.}}</div>{{end}}</td><td>{{or .Requested "unknown"}}</td><td>{{or .Applied "unknown"}}</td><td class="block-reason">{{or .Block "unknown"}}</td><td class="text-end">{{.HostCPU}}</td><td class="text-end">{{.EligibleCPU}}</td></tr>
+{{end}}</tbody>
+</table>
+</div>
+<div class="card-footer text-secondary">Requested: what the decision asked for. Applied: what ResMan did. Eligible CPU: use of the users that the policy may limit. {{range .Notes}}{{.}} {{end}}</div>
+</div>
+{{else}}{{template "notes" .}}{{end}}</section>
+{{end}}

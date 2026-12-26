@@ -248,7 +248,8 @@ its report queries keep the existing serialized path, where five seconds cover b
 wait and the statements, because they hold back the writer. Opening the reader, and each
 wait for an SQLite lock, takes at most one second: a configuration reload waits for it.
 
-- Ranges include their start, exclude their end, and span at most 366 days.
+- Ranges include their start, exclude their end, and span at most 366 days plus one hour,
+  because one of the days can have 25 hours.
 - User aggregates combine raw rows and hourly rollups from one consistent snapshot by
   adding counts and sums, never by averaging averages. An hour that contains the
   retention cutoff uses both sources; compaction never leaves a sample in both.

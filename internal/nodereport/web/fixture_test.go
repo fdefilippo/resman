@@ -45,7 +45,10 @@ type fixture struct {
 
 	status    reportapi.Status // Host and PolicyGeneration are filled in.
 	usage     reportapi.Usage
+	current   []reportapi.CurrentUser
+	series    func(uid int, metric reportapi.SeriesMetric, start, end time.Time) reportapi.Series // Nil for one point.
 	decisions reportapi.Decisions
+	processes reportapi.Processes
 	history   map[string]error // What each history call returns, by its name.
 	calls     []string         // History calls.
 	reading   bool             // A history call is running.
@@ -108,6 +111,10 @@ func (a fakeAPI) UserSeries(_ context.Context, uids []int, metric reportapi.Seri
 	}
 	result := reportapi.UserSeries{Range: reportapi.Range{Start: start, End: end}, Users: map[int]reportapi.Series{}}
 	for _, uid := range uids {
+		if a.series != nil {
+			result.Users[uid] = a.series(uid, metric, start, end)
+			continue
+		}
 		result.Users[uid] = reportapi.Series{Bucket: time.Hour, Points: []reportapi.Point{{Start: end.Add(-2 * time.Hour), Value: known(250)}}}
 	}
 	return result, err
@@ -118,6 +125,19 @@ func (a fakeAPI) Decisions(_ context.Context, start, end time.Time, limit int) (
 	decisions := a.decisions
 	decisions.Range = reportapi.Range{Start: start, End: end}
 	return decisions, err
+}
+
+func (a fakeAPI) CurrentUsers(context.Context) ([]reportapi.CurrentUser, error) {
+	err := a.read("current users")
+	return a.current, err
+}
+
+func (a fakeAPI) Processes(_ context.Context, query reportapi.ProcessQuery) (reportapi.Processes, error) {
+	err := a.read(fmt.Sprintf("processes of %v, at least %v, %d rows", query.UID, query.MinRuntime, query.Limit))
+	if err == nil {
+		err = a.history["processes"]
+	}
+	return a.processes, err
 }
 
 type fakeAuth struct{ *fixture }

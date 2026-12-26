@@ -1,0 +1,6 @@
+{{define "refresh"}}{{if .Refresh}} hx-get="{{.URL}}" hx-trigger="every {{.Refresh}}s" hx-swap="outerHTML" hx-headers='{"Resman-Report-Refresh":"true"}' hx-status:4xx="swap:none" hx-status:5xx="swap:none"{{end}}{{end}}
+{{define "read"}}{{if .Range}}<p class="text-secondary">{{.Range}}. {{.Read}} Times in {{.Zone}}.</p>
+{{end}}{{end}}
+{{define "download"}}<a class="btn btn-sm report-download" href="{{.URL}}">Download CSV{{if .Incomplete}} (incomplete){{end}}</a>{{end}}
+{{define "notes"}}{{with .Notes}}<p class="text-secondary">{{range .}}{{.}} {{end}}</p>
+{{end}}{{end}}

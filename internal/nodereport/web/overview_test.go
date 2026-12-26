@@ -30,7 +30,7 @@ func (f *fixture) busyHost() {
 		History: reportapi.HistoryAvailable, RawRetentionDays: 30, RollupRetentionDays: 365, ObservationMaxGapSeconds: 60,
 	}
 	f.usage = reportapi.Usage{TotalUsers: 2, Users: []reportapi.UserUsage{
-		{UID: 1001, Username: "rossi", CPUPercent: many(2740, 2740, 2740*520, 870), MemoryBytes: many(2740, 2740, 2740*12.5*(1<<30), 1), CPULimited: many(2740, 2740, 2740*0.342, 1)},
+		{UID: 1001, Username: "rossi", CPUPercent: many(2740, 2740, 2740*520, 870), MemoryBytes: many(2740, 2740, 2740*12.5*(1<<30), 16*(1<<30)), CPULimited: many(2740, 2740, 2740*0.342, 1), Processes: many(2740, 2740, 2740*14.25, 20), RAMLimited: many(2740, 2740, 0, 0), IOLimited: many(2740, 2740, 2740*0.125, 1)},
 		{UID: 1002, Username: "bianchi", CPUPercent: many(2640, 2610, 2610*130, 300), MemoryBytes: reportapi.Aggregate{Samples: 2640}, CPULimited: many(2640, 2640, 0, 0)},
 	}}
 	cycle := func(age time.Duration, decision, requested, applied, reason string) reportapi.Decision {
@@ -45,6 +45,19 @@ func (f *fixture) busyHost() {
 	}}
 	f.decisions.Decisions[3].BlockReason = "operator_requested_observation"
 	f.decisions.Decisions[4].BlockReason = "operator_requested_observation"
+	f.current = []reportapi.CurrentUser{{
+		UID: 1001, Username: "rossi", IOReadBytes: pointer(uint64(5 << 30)), IOReadCalls: pointer(uint64(12345)), CPUPointsClass: "best_effort",
+		CPU: reportapi.LimitState{Eligible: true, Requested: true}, RAM: reportapi.LimitState{Eligible: true}, IO: reportapi.LimitState{Active: true},
+	}}
+	f.processes = reportapi.Processes{Processes: []reportapi.Process{
+		{
+			BootID: "boot", PID: 4242, StartTicks: "18446744073709551615", UID: 1001, Executable: pointer("/usr/bin/simulate"), ExecutableChanges: 1,
+			FirstObservedAt: f.now.Add(-25 * time.Hour), ActivitySince: f.now.Add(-24 * time.Hour), LastSeenAt: f.now, RuntimeSeconds: pointer(93784.0),
+			Samples: 250, GapCount: 3, AverageCPUPercent: pointer(250.0), CPUCoveredSeconds: 7500,
+			MemorySource: "pss", MemoryBytes: pointer(uint64(1 << 30)), AverageMemoryBytes: pointer(float64(512 << 20)), MemoryCoveredSeconds: 7200,
+		},
+		{BootID: "boot", PID: 77, StartTicks: "5", UID: 1009, FirstObservedAt: f.now.Add(-time.Hour), ActivitySince: f.now.Add(-time.Hour), LastSeenAt: f.now.Add(-time.Hour), Samples: 1, MemorySource: "unknown"},
+	}}
 }
 
 // text returns the words of a page without its markup.

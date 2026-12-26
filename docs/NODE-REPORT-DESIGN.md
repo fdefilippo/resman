@@ -2,8 +2,8 @@
 
 Status: approved by the maintainer on 2026-12-26. The daemon serves the live state and
 the history on its report socket, `resman-report authenticate` checks one sign-in, and
-`resman-report serve` offers sign-in, sign-out and the Overview page over HTTPS; the other
-pages, the units and the packages do not exist yet.
+`resman-report serve` offers sign-in, sign-out and all pages with their CSV files over
+HTTPS; the units and the packages do not exist yet.
 
 Statements marked **[proposal]** are design calls made by the author of this document and
 accepted with it, not requirements the maintainer stated first.
@@ -273,8 +273,38 @@ they were, and cycles that repeat the previous one, are left out.
 | Decisions | Terminal control cycles: decision, reason, outcome, block reason |
 | Processes | Sampled long-lived processes, with observed coverage and gaps |
 
-Each table offers a CSV download of the same rows. CSV cells that a spreadsheet would
-interpret as a formula are neutralised, because user and process names are untrusted.
+The Users table can be sorted by each column. Unknown values are last in both directions,
+and equal ones are in UID order. Links to another period keep the order, and the other way
+round. The other pages also refresh their history every 5 minutes for the last 24 hours,
+and only then; the current state of a user is read together with it.
+
+The Processes page lists processes that had run for at least one hour when last seen, and
+that were observed before the end of the period and after its start. Without that bound
+short processes would fill the answer, which has at most 1000 rows. Processes of unknown
+runtime are left out, and the page says so. The averages of a process cover all the time
+measured, because its summary cannot be divided by period.
+
+A UID that is not a number, or that has no process now and no sample in the longest period,
+gives status 404. A user without samples in the chosen period has a normal page that says so.
+
+Each table offers a CSV download of the same rows; the file of one user has the figures of
+the four charts, one row for each interval. Times have their UTC offset, and an unknown
+value is an empty cell.
+
+- CSV cells that a spreadsheet would interpret as a formula are neutralised with an
+  apostrophe, because user and process names are untrusted. The first visible character
+  decides, because some programs trim cells: white space, control and invisible characters
+  before `=`, `+`, `-` or `@` do not help. Plain numbers stay as they are.
+- When the daemon returned only a part of the rows, the page says so, the link reads
+  "Download CSV (incomplete)" and the file name ends in `_incomplete`. A remark inside the
+  file would make it unreadable for other programs, and the name stays with the file.
+- The rows are complete before the answer begins. After an error the browser receives a page
+  with an error status, never an empty or partial file. Without a session it goes to the
+  sign-in page; the links have no `download` attribute, with which a browser would save that
+  page as the file.
+
+In print, the navigation, the period selector and the buttons are hidden, the colours are
+those of the light theme and the tables are whole. Host, period and time zone stay.
 
 Requested, applied and eligible states stay separate columns (Rule 2). Gaps break a chart
 line.

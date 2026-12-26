@@ -98,6 +98,24 @@
   border-top: 1px solid var(--tblr-border-color);
 }
 
+/* On a page that is one long table, the table has most of the window. */
+.table-page {
+  max-height: max(20rem, 100vh - 14rem);
+}
+
+.table-scroll td.long-text {
+  min-width: 13rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.table-scroll td.user-name,
+.table-scroll td.block-reason {
+  min-width: 7rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .card-header + .decision {
   border-top: 0;
 }
@@ -112,4 +130,93 @@
 .table-scroll tbody th {
   min-width: 8rem;
   overflow-wrap: anywhere;
+}
+
+/* A printed page has the light colours, set by app.js, and whole tables. */
+@media print {
+  @page {
+    size: landscape;
+    margin: 1cm;
+  }
+
+  /* Tabler hides it, but it names the host. */
+  .navbar {
+    display: block;
+  }
+
+  .report-header > nav,
+  .report-account,
+  .report-periods,
+  .report-download,
+  .period-form,
+  details:not([open]) {
+    display: none;
+  }
+
+  .table-scroll {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .table-scroll thead th {
+    position: static;
+  }
+
+  .table-scroll th,
+  .table-scroll td {
+    padding: 0.25rem 0.4rem;
+    font-size: 0.7rem;
+  }
+
+  .table-scroll tbody th,
+  .table-scroll td.long-text,
+  .table-scroll td.user-name,
+  .table-scroll td.block-reason {
+    min-width: 0;
+  }
+
+  .table-scroll td.long-text {
+    width: 30%;
+  }
+
+  .report-charts .row > div {
+    width: 50%;
+  }
+
+  /* So the four charts of a user fit on one page. */
+  .report-charts .card-header {
+    min-height: 0;
+    padding: 0.25rem 1rem;
+  }
+
+  /* Tabler removes it. */
+  .report-now .card-body {
+    padding: 0.5rem 1rem;
+  }
+
+  tr,
+  .card-sm,
+  .report-charts,
+  .report-charts .card,
+  .report-now,
+  .decision {
+    break-inside: avoid;
+  }
+
+  .report-title,
+  .card-header {
+    break-after: avoid;
+  }
+
+  /* The canvas keeps the width that it has on the screen. */
+  .chart > div,
+  .chart canvas {
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+  }
+
+  .chart {
+    height: auto;
+  }
 }

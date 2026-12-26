@@ -1,11 +1,12 @@
-{{define "period"}}<nav class="btn-group" aria-label="Period">
+{{define "period"}}<nav class="btn-group report-periods" aria-label="Period">
 {{range .Links}}<a class="btn btn-sm{{if .Active}} active{{end}}" href="{{.URL}}"{{if .Active}} aria-current="true"{{end}}>{{.Label}}</a>
 {{end}}</nav>
 {{end}}
 {{define "period-form"}}{{if .Custom}}<form class="card card-sm mb-3" method="get" action="{{.Path}}">
 <div class="card-body period-form">
 <input type="hidden" name="period" value="custom">
-<div><label class="form-label" for="from">First day</label>
+{{range .Keep}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
+{{end}}<div><label class="form-label" for="from">First day</label>
 <input class="form-control{{if .Message}} is-invalid{{end}}" id="from" name="from" type="date" value="{{.From}}" max="{{.Latest}}" required></div>
 <div><label class="form-label" for="to">Last day</label>
 <input class="form-control{{if .Message}} is-invalid{{end}}" id="to" name="to" type="date" value="{{.To}}" max="{{.Latest}}" required></div>

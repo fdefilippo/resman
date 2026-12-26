@@ -6,8 +6,12 @@
   const root = document.documentElement;
   const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
 
+  // Paper is light.
+  let printing = false;
+  const isDark = () => prefersDark.matches && !printing;
+
   const applyTheme = () => {
-    root.setAttribute("data-bs-theme", prefersDark.matches ? "dark" : "light");
+    root.setAttribute("data-bs-theme", isDark() ? "dark" : "light");
   };
 
   // Text has the colour of text. Only the lines have the colours of the series.
@@ -26,7 +30,7 @@
     const withAxis = (one) => ({ ...one, ...axis, axisLabel: { ...one.axisLabel, ...axis.axisLabel } });
     return {
       ...option,
-      color: prefersDark.matches ? dark : option.color,
+      color: isDark() ? dark : option.color,
       textStyle: { color: text, fontFamily: font },
       legend: { ...option.legend, textStyle: { color: text }, pageTextStyle: { color: text }, pageIconColor: text },
       tooltip: {
@@ -63,6 +67,12 @@
     for (const element of chartElements(document)) {
       echarts.getInstanceByDom(element)?.resize();
     }
+  };
+
+  const print = (starts) => {
+    printing = starts;
+    applyTheme();
+    drawAllCharts();
   };
 
   // What the user did to an element that a refresh replaces, by the id of the element.
@@ -140,6 +150,8 @@
     drawAllCharts();
     prefersDark.addEventListener("change", drawAllCharts);
     window.addEventListener("resize", resizeCharts);
+    window.addEventListener("beforeprint", () => print(true));
+    window.addEventListener("afterprint", () => print(false));
     document.addEventListener("htmx:before:swap", beforeSwap);
     document.addEventListener("htmx:after:swap", afterSwap);
     document.addEventListener("htmx:after:request", ({ detail }) => {

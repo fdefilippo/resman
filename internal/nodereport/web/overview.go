@@ -38,7 +38,7 @@ func (s *server) overview(w http.ResponseWriter, r *http.Request, current sessio
 	period, periodErr := ParsePeriod(r.URL.Query(), now, zone)
 	view := overviewView{
 		layoutView: newLayoutView("/", "Overview", latest, current),
-		Period:     newPeriodView("/", period, periodErr, r.URL.Query(), now.In(zone)),
+		Period:     newPeriodView("/", period, periodErr, r.URL.Query(), now.In(zone), nil),
 		Live:       newLiveView(latest, now, zone),
 	}
 	code := http.StatusOK
@@ -149,13 +149,10 @@ func formatMemory(usedMB, totalMB *float64) (use, detail string) {
 
 // historyView is what the host recorded in a period.
 type historyView struct {
-	URL     string // Of this part alone.
-	Refresh int    // Seconds. Zero for no automatic refresh.
-	Message *message
-
-	Title string // Names the period.
-	Range string // What the answer covers.
-	Read  string
+	historyPart
+	Title     string // Names the period.
+	AllUsers  string // The address of the full list, like the next one.
+	AllCycles string
 
 	UsersMessage *message
 	Users        []usageRow
@@ -170,7 +167,7 @@ type historyView struct {
 }
 
 type usageRow struct {
-	Name                                     string
+	Name, URL                                string
 	CPUAverage, CPUMaximum, Memory, CPULimit string
 	Samples                                  string
 }
@@ -188,39 +185,24 @@ type decisionRow struct {
 // readHistory asks for the history of a period, one request after another: the daemon
 // serves only a few at a time, to all browsers together.
 func (s *server) readHistory(ctx context.Context, latest snapshot, period Period, now time.Time, zone *time.Location) historyView {
-	view := historyView{URL: "/overview/history?" + period.query().Encode(), Title: period.title()}
+	keep := period.query()
+	view := historyView{
+		historyPart: newHistoryPart(address("/overview/history", keep), latest, period, now, zone),
+		Title:       period.title(), AllUsers: address("/users", keep), AllCycles: address("/decisions", keep),
+	}
 	if latest.err != nil {
-		// The live part explains it. Asking again costs little until ResMan answers.
-		view.Refresh = liveInterval
+		view.Message = nil // The live part explains it.
+	}
+	if latest.historyError() != nil {
 		return view
 	}
-	switch latest.status.History {
-	case reportapi.HistoryAvailable:
-	case reportapi.HistoryUnavailable:
-		view.Message = databaseClosed()
-		return view
-	default:
-		view.Message = errorMessage(reportapi.ErrHistoryDisabled)
-		return view
-	}
-	if period.Key == defaultPeriod {
-		view.Refresh = historyInterval
-	}
-	view.Read = "Read at " + now.In(zone).Format("15:04") + "."
-	if view.Refresh > 0 {
-		view.Read = fmt.Sprintf("Read at %s, again every %d minutes.", now.In(zone).Format("15:04"), view.Refresh/60)
-	}
-	view.Range = formatRange(reportapi.Range{Start: period.Start, End: period.End}, zone)
 
 	ctx, cancel := context.WithTimeout(ctx, reportapi.HistoryTimeout)
 	defer cancel()
 	usage, err := s.API.Usage(ctx, period.Start, period.End)
 	switch {
-	case errors.Is(err, reportapi.ErrHistoryDisabled):
-		view.Message, view.Refresh = errorMessage(err), 0
-		return view
-	case errors.Is(err, reportapi.ErrUnreachable) && !errors.Is(err, context.DeadlineExceeded):
-		view.Message, view.Refresh = s.historyMessage("usage", err), liveInterval
+	case errors.Is(err, reportapi.ErrHistoryDisabled) || daemonAway(err):
+		view.fail(s.historyMessage("usage", err), err)
 		return view
 	case err != nil:
 		view.UsersMessage = s.historyMessage("usage", err)
@@ -236,9 +218,16 @@ func (s *server) readHistory(ctx context.Context, latest snapshot, period Period
 	}
 	s.addDecisions(ctx, &view, period, now, zone)
 	if beyond(period, now, latest.status.RawRetentionDays) {
-		view.DecisionNotes = append(view.DecisionNotes, fmt.Sprintf("Decisions older than %d days are not kept.", latest.status.RawRetentionDays))
+		view.DecisionNotes = append(view.DecisionNotes, fmt.Sprintf(decisionsRetention, latest.status.RawRetentionDays))
 	}
 	return view
+}
+
+const decisionsRetention = "Decisions older than %d days are not kept."
+
+// daemonAway reports that the daemon has stopped since its status, rather than being slow.
+func daemonAway(err error) bool {
+	return errors.Is(err, reportapi.ErrUnreachable) && !errors.Is(err, context.DeadlineExceeded)
 }
 
 // beyond reports whether a period begins before a retention of whole days.
@@ -263,18 +252,19 @@ func (s *server) historyMessage(name string, err error) *message {
 // ones, which use most CPU.
 func (s *server) addUsers(ctx context.Context, view *historyView, usage reportapi.Usage, period Period, zone *time.Location) {
 	if len(usage.Users) == 0 {
-		view.UsersMessage = &message{Title: "No user was recorded in this period", Text: "Perhaps ResMan was not running, no user that it observes had a process, or the samples are no longer kept."}
+		view.UsersMessage = noUsers()
 		return
 	}
 	names := displayNames(usage.Users)
 	for i, user := range usage.Users {
 		view.Users = append(view.Users, usageRow{
 			Name:       names[i],
+			URL:        userAddress(user.UID, period),
 			CPUAverage: formatCores(user.CPUPercent.Average()),
 			CPUMaximum: formatCores(user.CPUPercent.Max),
 			Memory:     formatBytes(user.MemoryBytes.Average()),
 			CPULimit:   formatShare(user.CPULimited.Average()),
-			Samples:    formatCount(user.CPUPercent.Known) + " of " + formatCount(user.CPUPercent.Samples),
+			Samples:    formatKnown(user.CPUPercent),
 		})
 	}
 	if usage.Truncated {
@@ -320,9 +310,13 @@ func (s *server) addDecisions(ctx context.Context, view *historyView, period Per
 	}
 	view.Decisions = latestDecisions(answer.Decisions, now, zone)
 	if answer.LimitReached && len(answer.Decisions) > 0 {
-		view.DecisionNotes = append(view.DecisionNotes, fmt.Sprintf("Only the latest %s control cycles were read, back to %s.",
-			formatCount(len(answer.Decisions)), formatTime(answer.Decisions[0].FinishedAt, zone)))
+		view.DecisionNotes = append(view.DecisionNotes, decisionsLimit(answer, zone))
 	}
+}
+
+// decisionsLimit tells how far back an answer goes that has as many rows as possible.
+func decisionsLimit(answer reportapi.Decisions, zone *time.Location) string {
+	return fmt.Sprintf("Only the latest %s control cycles were read, back to %s.", formatCount(len(answer.Decisions)), formatTime(answer.Decisions[0].FinishedAt, zone))
 }
 
 // latestDecisions returns the latest cycles that changed something or failed, latest
