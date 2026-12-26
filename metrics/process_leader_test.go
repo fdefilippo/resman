@@ -99,7 +99,7 @@ func TestLiveGroupWithExitedLeader(t *testing.T) {
 					t.Fatalf("observed group = %+v", u)
 				}
 				usage := u.EnforceableUsage
-				if usage.ProcessCount != 1+tc.peers || usage.ExecutableIdentityUnavailableProcesses != 1 || math.Abs(usage.CPUUsage-80) > 1e-6 || usage.IODelta != (ProcessIODelta{ReadBytes: 200, WriteBytes: 4096}) || usage.IOUnavailableProcesses != 0 {
+				if usage.ProcessCount != 1+tc.peers || usage.ExecutableIdentityUnavailableProcesses != 1 || math.Abs(usage.CPUUsage-80) > 1e-6 || usage.IODelta != (ProcessIODelta{ReadBytes: 200, WriteBytes: 4096, ReadOps: 1, WriteOps: 1}) || usage.IOUnavailableProcesses != 0 {
 					t.Fatalf("decision usage = %+v", usage)
 				}
 				missing := 0

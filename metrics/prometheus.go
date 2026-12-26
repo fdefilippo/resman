@@ -46,14 +46,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-// ioStatsSnapshot tracks previous values used to calculate I/O counter deltas.
-type ioStatsSnapshot struct {
-	ReadBytes  uint64
-	WriteBytes uint64
-	ReadOps    uint64
-	WriteOps   uint64
-}
-
 type prometheusRun struct {
 	server    *http.Server
 	stop      chan struct{}
@@ -158,8 +150,7 @@ type PrometheusExporter struct {
 	userWorkloadPattern  *prometheus.GaugeVec
 
 	// Track active users for metric cleanup.
-	activeUserMetrics map[string]bool // "uid_username" -> true
-	prevIOStats       map[string]ioStatsSnapshot
+	activeUserMetrics map[string]bool   // Presence tracks active labels. Value records whether process counters exist.
 	prevUserPatterns  map[string]string // "uid_username" -> previous pattern label
 	usernameResolver  atomic.Value      // func(int) string
 
@@ -251,7 +242,6 @@ func NewPrometheusExporter(cfg *config.Config) (*PrometheusExporter, error) {
 		hostname:          hostname,
 		serverRole:        serverRole,
 		activeUserMetrics: make(map[string]bool),
-		prevIOStats:       make(map[string]ioStatsSnapshot),
 		prevUserPatterns:  make(map[string]string),
 		shutdownHTTPServer: func(server *http.Server, ctx context.Context) error {
 			return server.Shutdown(ctx)
@@ -1081,6 +1071,7 @@ type UserExporterMetrics struct {
 	MemoryUnavailable    bool
 	ProcessCount         int
 	CPULimitActive       bool
+	ObservedIODelta      ProcessIODelta
 	ObservedIOReadBytes  uint64
 	ObservedIOWriteBytes uint64
 	ObservedIOReadOps    uint64
@@ -1107,7 +1098,8 @@ func (exp *PrometheusExporter) UpdateUserSnapshot(metrics UserExporterMetrics) {
 
 	// Track the user as present in the current metrics set.
 	userKey := fmt.Sprintf("%s_%s", uidStr, username)
-	exp.activeUserMetrics[userKey] = true
+	hadProcessSample := exp.activeUserMetrics[userKey]
+	exp.activeUserMetrics[userKey] = !metrics.CPUPoints.ProcessObservationUnavailable
 	if metrics.CPUPoints.ProcessObservationUnavailable {
 		for _, gauge := range []*prometheus.GaugeVec{exp.userCPUUsage, exp.userCPUUsageAverage, exp.userCPUUsageEMA, exp.userMemoryUsage, exp.userProcessCount, exp.userCPULimitActive} {
 			gauge.DeleteLabelValues(uidStr, username)
@@ -1115,7 +1107,6 @@ func (exp *PrometheusExporter) UpdateUserSnapshot(metrics UserExporterMetrics) {
 		for _, counter := range []*prometheus.CounterVec{exp.userIOReadBytes, exp.userIOWriteBytes, exp.userIOReadOps, exp.userIOWriteOps, exp.userMemoryHighEvents} {
 			counter.DeleteLabelValues(uidStr, username)
 		}
-		delete(exp.prevIOStats, userKey)
 		if pattern, exists := exp.prevUserPatterns[userKey]; exists {
 			exp.userWorkloadPattern.DeleteLabelValues(uidStr, username, pattern)
 			delete(exp.prevUserPatterns, userKey)
@@ -1153,27 +1144,19 @@ func (exp *PrometheusExporter) UpdateUserSnapshot(metrics UserExporterMetrics) {
 		exp.userMemoryHighEvents.WithLabelValues(uidStr, username).Add(float64(*delta))
 	}
 
-	// Update IO statistics (counters with delta)
-	ioKey := fmt.Sprintf("%d_%s", metrics.UID, username)
-	prevIO := exp.prevIOStats[ioKey]
-	if metrics.ObservedIOReadBytes >= prevIO.ReadBytes {
-		exp.userIOReadBytes.WithLabelValues(uidStr, username).Add(float64(metrics.ObservedIOReadBytes - prevIO.ReadBytes))
+	// Seed a new series once. Subsequent totals must use matched process
+	// lifetimes, since the set of readable processes can change at every scan.
+	delta := metrics.ObservedIODelta
+	if !hadProcessSample {
+		delta = ProcessIODelta{
+			ReadBytes: metrics.ObservedIOReadBytes, WriteBytes: metrics.ObservedIOWriteBytes,
+			ReadOps: metrics.ObservedIOReadOps, WriteOps: metrics.ObservedIOWriteOps,
+		}
 	}
-	if metrics.ObservedIOWriteBytes >= prevIO.WriteBytes {
-		exp.userIOWriteBytes.WithLabelValues(uidStr, username).Add(float64(metrics.ObservedIOWriteBytes - prevIO.WriteBytes))
-	}
-	if metrics.ObservedIOReadOps >= prevIO.ReadOps {
-		exp.userIOReadOps.WithLabelValues(uidStr, username).Add(float64(metrics.ObservedIOReadOps - prevIO.ReadOps))
-	}
-	if metrics.ObservedIOWriteOps >= prevIO.WriteOps {
-		exp.userIOWriteOps.WithLabelValues(uidStr, username).Add(float64(metrics.ObservedIOWriteOps - prevIO.WriteOps))
-	}
-	exp.prevIOStats[ioKey] = ioStatsSnapshot{
-		ReadBytes:  metrics.ObservedIOReadBytes,
-		WriteBytes: metrics.ObservedIOWriteBytes,
-		ReadOps:    metrics.ObservedIOReadOps,
-		WriteOps:   metrics.ObservedIOWriteOps,
-	}
+	exp.userIOReadBytes.WithLabelValues(uidStr, username).Add(float64(delta.ReadBytes))
+	exp.userIOWriteBytes.WithLabelValues(uidStr, username).Add(float64(delta.WriteBytes))
+	exp.userIOReadOps.WithLabelValues(uidStr, username).Add(float64(delta.ReadOps))
+	exp.userIOWriteOps.WithLabelValues(uidStr, username).Add(float64(delta.WriteOps))
 }
 
 // CleanupUserMetrics removes series for users absent from the current snapshot.
@@ -1221,7 +1204,6 @@ func (exp *PrometheusExporter) CleanupUserMetrics(activeUids map[int]bool) {
 			}
 
 			// Remove previous-value baselines.
-			delete(exp.prevIOStats, userKey)
 			delete(exp.prevUserPatterns, userKey)
 
 			// Remove presence tracking.

@@ -47,6 +47,15 @@ could also leave that window intact. ResMan now requires fresh stability
 in each episode and checks release pressure throughout active enforcement.
 Limits can therefore remain active longer. No configuration change is needed.
 
+## Prometheus per-user I/O counters (unreleased)
+
+Through 1.43.1 a missing or incomplete process read could inflate the next
+increment and hide concurrent I/O by another process. A new series still
+starts with the readable totals. Subsequent increments count only growth
+between successful consecutive reads of the same process lifetime.
+New and recovered processes establish a baseline while readable peers
+continue contributing. Metric names and labels are unchanged.
+
 ## NEW: optional web report of one host, disabled by default
 
 **Visible change.** A new package, `resman-report`, shows the state and the history of one

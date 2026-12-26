@@ -75,7 +75,9 @@ type UserMetrics struct {
 	IOCountersUnavailable                  bool    // At least one current cumulative I/O read failed
 	CPUUnavailableProcesses                int     // Processes without a current CPU interval: no baseline, or an observation baseline that is too old
 	MemoryUnavailableProcesses             int     // Processes without a usable PSS or RSS sample
-	EnforceableUsage                       ProcessSetMetrics
+	// ObservedIODelta includes processes excluded from enforcement.
+	ObservedIODelta  ProcessIODelta
+	EnforceableUsage ProcessSetMetrics
 }
 
 // ProcessSetMetrics contains usage from processes selected for cgroup
@@ -101,6 +103,8 @@ type ProcessSetMetrics struct {
 type ProcessIODelta struct {
 	ReadBytes  uint64
 	WriteBytes uint64
+	ReadOps    uint64
+	WriteOps   uint64
 }
 
 // ObservationMetrics is the typed observation snapshot consumed by external
@@ -176,6 +180,8 @@ func (u *processUsage) add(sample processUsage) {
 	u.ioWriteOps += sample.ioWriteOps
 	u.ioDelta.ReadBytes += sample.ioDelta.ReadBytes
 	u.ioDelta.WriteBytes += sample.ioDelta.WriteBytes
+	u.ioDelta.ReadOps += sample.ioDelta.ReadOps
+	u.ioDelta.WriteOps += sample.ioDelta.WriteOps
 	u.executableIdentityUnavailableProcesses += sample.executableIdentityUnavailableProcesses
 	u.ioUnavailableProcesses += sample.ioUnavailableProcesses
 	u.cpuUnavailableProcesses += sample.cpuUnavailableProcesses
@@ -1452,6 +1458,7 @@ func (c *Collector) collectProcessMetrics(state *userMetricsSamplingState, procs
 			IOWriteOps:                             data.observed.ioWriteOps,
 			ExecutableIdentityUnavailableProcesses: data.observed.executableIdentityUnavailableProcesses,
 			IOUnavailableProcesses:                 data.observed.ioUnavailableProcesses,
+			ObservedIODelta:                        data.observed.ioDelta,
 			IOCountersUnavailable:                  data.ioCountersUnavailable,
 			CPUUnavailableProcesses:                data.observed.cpuUnavailableProcesses,
 			MemoryUnavailableProcesses:             data.observed.memoryUnavailableProcesses,
@@ -1803,6 +1810,8 @@ func recordProcessIO(state *userMetricsSamplingState, pid int32, current process
 	return ProcessIODelta{
 		ReadBytes:  monotonicCounterDelta(current.counters.readBytes, previous.counters.readBytes),
 		WriteBytes: monotonicCounterDelta(current.counters.writeBytes, previous.counters.writeBytes),
+		ReadOps:    monotonicCounterDelta(current.counters.readOps, previous.counters.readOps),
+		WriteOps:   monotonicCounterDelta(current.counters.writeOps, previous.counters.writeOps),
 	}, false
 }
 

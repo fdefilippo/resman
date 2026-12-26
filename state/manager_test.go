@@ -1681,6 +1681,7 @@ func TestPrometheusUserSnapshotUsesTypedFieldProjection(t *testing.T) {
 			UID: 1000, Username: "alice", CPUUsage: 11, CPUUsageAverage: 12,
 			CPUUsageEMA: 13, MemoryUsage: 14, ProcessCount: 15, CPULimitActive: true,
 			IOReadBytes: 16, IOWriteBytes: 17, IOReadOps: 18, IOWriteOps: 19,
+			ObservedIODelta: metrics.ProcessIODelta{ReadBytes: 1, WriteBytes: 2, ReadOps: 3, WriteOps: 4},
 		},
 	}})
 
@@ -1692,6 +1693,9 @@ func TestPrometheusUserSnapshotUsesTypedFieldProjection(t *testing.T) {
 	}
 	if snapshot.MemoryUsageBytes != 14 || snapshot.ProcessCount != 15 || !snapshot.CPULimitActive {
 		t.Fatalf("typed state projection = %+v", snapshot)
+	}
+	if snapshot.ObservedIODelta != (metrics.ProcessIODelta{ReadBytes: 1, WriteBytes: 2, ReadOps: 3, WriteOps: 4}) {
+		t.Fatalf("typed observed delta = %+v", snapshot.ObservedIODelta)
 	}
 	if snapshot.ObservedIOReadBytes != 16 || snapshot.ObservedIOWriteBytes != 17 || snapshot.ObservedIOReadOps != 18 || snapshot.ObservedIOWriteOps != 19 {
 		t.Fatalf("typed I/O projection = %+v", snapshot)

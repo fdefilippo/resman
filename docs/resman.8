@@ -1137,6 +1137,11 @@ resman_user_io_write_bytes_total{uid, username} \- Bytes written to block device
 resman_user_io_read_ops_total{uid, username} \- Read-family syscall count from /proc/PID/io syscr per user; this is not block-device IOPS
 .IP \(bu
 resman_user_io_write_ops_total{uid, username} \- Write-family syscall count from /proc/PID/io syscw per user; this is not block-device IOPS
+.PP
+Each per-user I/O counter starts with the readable totals of live processes.
+It then counts growth between consecutive successful reads of the same PID
+and start time. A new or recovered process establishes a fresh baseline.
+Other readable processes continue to contribute.
 .IP \(bu
 resman_user_process_count{uid, username} \- Number of processes per user
 .IP \(bu
