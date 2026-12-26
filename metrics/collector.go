@@ -659,8 +659,11 @@ func (c *Collector) getUIDFromStatusFile(statusFile string) (int, error) {
 		return 0, err
 	}
 	defer func() { _ = file.Close() }()
+	return readStatusUID(file)
+}
 
-	scanner := bufio.NewScanner(file)
+func readStatusUID(status io.Reader) (int, error) {
+	scanner := bufio.NewScanner(status)
 	for scanner.Scan() {
 		line := scanner.Text()
 		if strings.HasPrefix(line, "Uid:") {
@@ -675,6 +678,11 @@ func (c *Collector) getUIDFromStatusFile(statusFile string) (int, error) {
 		}
 	}
 
+	// A process that exited after the open fails the read with ESRCH. The caller must see
+	// this: it skips a vanished process, but any other error invalidates the whole sample.
+	if err := scanner.Err(); err != nil {
+		return 0, err
+	}
 	return 0, fmt.Errorf("UID not found")
 }
 
