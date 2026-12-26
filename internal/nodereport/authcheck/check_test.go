@@ -35,8 +35,9 @@ func (f *fakePAM) Login(username, password, remote string) (string, error) {
 	return f.finish(username)
 }
 
-func (f *fakePAM) Recheck(username string) (string, error) {
+func (f *fakePAM) Recheck(username, remote string) (string, error) {
 	f.rechecks++
+	f.remote = remote
 	return f.finish(username)
 }
 
@@ -68,9 +69,12 @@ func lookup[T any](f fakeGroups, entries map[string]T, name string) (T, error) {
 	return entry, nil
 }
 
-func (f fakeGroups) UserID(name string) (uint32, error)     { return lookup(f, f.users, name) }
-func (f fakeGroups) GroupIDs(name string) ([]uint32, error) { return lookup(f, f.members, name) }
-func (f fakeGroups) GroupID(name string) (uint32, error)    { return lookup(f, f.groups, name) }
+func (f fakeGroups) UserID(name string) (uint32, error)  { return lookup(f, f.users, name) }
+func (f fakeGroups) GroupID(name string) (uint32, error) { return lookup(f, f.groups, name) }
+func (f fakeGroups) Account(name string) (Account, error) {
+	uid, err := lookup(f, f.users, name)
+	return Account{UID: uid, GIDs: f.members[name]}, err
+}
 
 func testGroups() fakeGroups {
 	return fakeGroups{
@@ -89,6 +93,15 @@ func TestChecker(t *testing.T) {
 	login := func(username string) Request {
 		return Request{Operation: OperationLogin, Username: username, Password: testPassword, RemoteAddress: "192.0.2.7"}
 	}
+	recheck := func(username string) Request {
+		return Request{Operation: OperationRecheck, Username: username, RemoteAddress: "192.0.2.7"}
+	}
+	from := func(request Request, address string) Request {
+		request.RemoteAddress = address
+		return request
+	}
+	recheckWithPassword := recheck("anna")
+	recheckWithPassword.Password = testPassword
 	tests := []struct {
 		name     string
 		request  Request
@@ -104,7 +117,7 @@ func TestChecker(t *testing.T) {
 		{name: "supplementary group", request: login("anna"), allowed: []string{"operators"}, want: OutcomeAccepted, username: "anna", pamCalls: 1},
 		{name: "primary group", request: login("bruno"), allowed: []string{"bruno"}, want: OutcomeAccepted, username: "bruno", pamCalls: 1},
 		{name: "second name of the same GID", request: login("anna"), allowed: []string{"operators-alias"}, want: OutcomeAccepted, username: "anna", pamCalls: 1},
-		{name: "recheck", request: Request{Operation: OperationRecheck, Username: "anna"}, allowed: []string{"operators"},
+		{name: "recheck", request: recheck("anna"), allowed: []string{"operators"},
 			want: OutcomeAccepted, username: "anna", pamCalls: 1},
 		{name: "canonical name", request: login("ANNA@example.org"), allowed: []string{"operators"},
 			pam: fakePAM{canonical: map[string]string{"ANNA@example.org": "anna"}}, want: OutcomeAccepted, username: "anna", pamCalls: 1},
@@ -121,7 +134,7 @@ func TestChecker(t *testing.T) {
 		{name: "empty policy", request: login("anna"), want: OutcomeRefused, reason: "no group is allowed"},
 		{name: "UID 0", request: login("root"), allowed: []string{"root"}, want: OutcomeRefused, reason: "UID 0"},
 		{name: "UID 0 under another name", request: login("toor"), allowed: []string{"root"}, want: OutcomeRefused, reason: "UID 0"},
-		{name: "UID 0 recheck", request: Request{Operation: OperationRecheck, Username: "root"}, allowed: []string{"root"}, want: OutcomeRefused, reason: "UID 0"},
+		{name: "UID 0 recheck", request: recheck("root"), allowed: []string{"root"}, want: OutcomeRefused, reason: "UID 0"},
 		{name: "canonical name with UID 0", request: login("admin@example.org"), allowed: []string{"root"},
 			pam: fakePAM{canonical: map[string]string{"admin@example.org": "toor"}}, want: OutcomeRefused, reason: "UID 0", pamCalls: 1},
 		{name: "account unknown to the name service", request: login("ghost"), allowed: []string{"operators"}, want: OutcomeRefused, reason: "unknown", pamCalls: 1},
@@ -131,8 +144,13 @@ func TestChecker(t *testing.T) {
 			allowed: []string{"operators"}, want: OutcomeRefused, reason: "password"},
 		{name: "password cut by NUL", request: Request{Operation: OperationLogin, Username: "anna", Password: testPassword + "\x00x", RemoteAddress: "192.0.2.7"},
 			allowed: []string{"operators"}, want: OutcomeRefused, reason: "password"},
-		{name: "empty address", request: Request{Operation: OperationLogin, Username: "anna", Password: testPassword},
-			allowed: []string{"operators"}, want: OutcomeRefused, reason: "address"},
+		{name: "empty address", request: from(login("anna"), ""), allowed: []string{"operators"}, want: OutcomeRefused, reason: "address"},
+		{name: "recheck without an address", request: from(recheck("anna"), ""), allowed: []string{"operators"}, want: OutcomeRefused, reason: "address"},
+		{name: "address with a port", request: from(login("anna"), "192.0.2.7:51234"), allowed: []string{"operators"}, want: OutcomeRefused, reason: "address"},
+		{name: "host name as address", request: from(login("anna"), "localhost"), allowed: []string{"operators"}, want: OutcomeRefused, reason: "address"},
+		{name: "control character in the address zone", request: from(login("anna"), "fe80::1%a\nb"), allowed: []string{"operators"}, want: OutcomeRefused, reason: "address"},
+		{name: "IPv6 address", request: from(login("anna"), "fe80::1%eth0"), allowed: []string{"operators"}, want: OutcomeAccepted, username: "anna", pamCalls: 1},
+		{name: "recheck with a password", request: recheckWithPassword, allowed: []string{"operators"}, want: OutcomeRefused, reason: "password"},
 		{name: "empty name", request: login(""), allowed: []string{"operators"}, want: OutcomeRefused, reason: "user name"},
 
 		{name: "policy fetch error", request: login("anna"), policy: reportapi.ErrUnreachable, want: OutcomeUnavailable, reason: "not reachable"},
@@ -141,8 +159,12 @@ func TestChecker(t *testing.T) {
 		{name: "name service error after PAM", request: login("ANNA"), allowed: []string{"operators"},
 			pam: fakePAM{canonical: map[string]string{"ANNA": "anna"}}, failed: map[string]error{"anna": outage},
 			want: OutcomeUnavailable, reason: "did not answer", pamCalls: 1},
-		{name: "name service error on an allowed group", request: login("anna"), allowed: []string{"operators"},
+		{name: "group lookup failure without a match", request: login("anna"), allowed: []string{"auditors", "missing", "operators"},
 			failed: map[string]error{"operators": outage}, want: OutcomeUnavailable, reason: "did not answer", pamCalls: 1},
+		{name: "group lookup failure before a match", request: login("anna"), allowed: []string{"auditors", "operators"},
+			failed: map[string]error{"auditors": outage}, want: OutcomeAccepted, username: "anna", reason: "did not answer", pamCalls: 1},
+		{name: "group lookup failure after a match", request: login("anna"), allowed: []string{"operators", "zeta"},
+			failed: map[string]error{"zeta": outage}, want: OutcomeAccepted, username: "anna", reason: "did not answer", pamCalls: 1},
 		{name: "PAM system error", request: login("anna"), allowed: []string{"operators"},
 			pam: fakePAM{err: errors.New("authenticate: System error")}, want: OutcomeUnavailable, reason: "System error", pamCalls: 1},
 	}
@@ -169,7 +191,7 @@ func TestChecker(t *testing.T) {
 			if calls := tt.pam.logins + tt.pam.rechecks; calls != tt.pamCalls {
 				t.Errorf("PAM was called %d times, want %d", calls, tt.pamCalls)
 			}
-			if tt.pam.logins > 0 && tt.pam.remote != tt.request.RemoteAddress {
+			if tt.pamCalls > 0 && tt.pam.remote != tt.request.RemoteAddress {
 				t.Errorf("PAM received the address %q, want %q", tt.pam.remote, tt.request.RemoteAddress)
 			}
 			if tt.request.Operation == OperationRecheck && tt.pam.logins > 0 {
@@ -190,9 +212,10 @@ func TestSystemGroups(t *testing.T) {
 	if err != nil || int(uid) != os.Getuid() {
 		t.Errorf("UserID() = %d, %v, want %d", uid, err, os.Getuid())
 	}
-	gids, err := groups.GroupIDs(account.Username)
-	if err != nil || !slices.ContainsFunc(gids, func(gid uint32) bool { return strconv.Itoa(int(gid)) == account.Gid }) {
-		t.Errorf("GroupIDs() = %v, %v, want the primary group %s", gids, err, account.Gid)
+	got, err := groups.Account(account.Username)
+	if err != nil || int(got.UID) != os.Getuid() ||
+		!slices.ContainsFunc(got.GIDs, func(gid uint32) bool { return strconv.Itoa(int(gid)) == account.Gid }) {
+		t.Errorf("Account() = %+v, %v, want UID %d and the primary group %s", got, err, os.Getuid(), account.Gid)
 	}
 	if gid, err := groups.GroupID("root"); err != nil || gid != 0 {
 		t.Errorf("GroupID(root) = %d, %v", gid, err)
@@ -200,9 +223,9 @@ func TestSystemGroups(t *testing.T) {
 
 	const absent = "resman-report-absent"
 	_, userErr := groups.UserID(absent)
-	_, membersErr := groups.GroupIDs(absent)
+	_, accountErr := groups.Account(absent)
 	_, groupErr := groups.GroupID(absent)
-	for call, err := range map[string]error{"UserID": userErr, "GroupIDs": membersErr, "GroupID": groupErr} {
+	for call, err := range map[string]error{"UserID": userErr, "Account": accountErr, "GroupID": groupErr} {
 		if !errors.Is(err, ErrUnknown) {
 			t.Errorf("%s() error = %v, want ErrUnknown", call, err)
 		}

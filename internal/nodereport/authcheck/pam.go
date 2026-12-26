@@ -33,15 +33,28 @@ var accountStep = pamStep{"account management", func(t *pam.Transaction) error {
 	return t.AcctMgmt(pam.DisallowNullAuthtok)
 }}
 
-func (p systemPAM) Login(username, password, remote string) (string, error) {
-	return p.run(loginService, username, &conversation{password: &password},
-		pamStep{"set the remote host", func(t *pam.Transaction) error { return t.SetItem(pam.Rhost, remote) }},
-		pamStep{"authentication", func(t *pam.Transaction) error { return t.Authenticate(pam.DisallowNullAuthtok) }},
-		accountStep)
+func remoteHostStep(remote string) pamStep {
+	return pamStep{"set the remote host", func(t *pam.Transaction) error { return t.SetItem(pam.Rhost, remote) }}
 }
 
-func (p systemPAM) Recheck(username string) (string, error) {
-	return p.run(recheckService, username, &conversation{}, accountStep)
+func (p systemPAM) Login(username, password, remote string) (string, error) {
+	conv := &conversation{password: &password}
+	authenticate := func(t *pam.Transaction) error {
+		if err := t.Authenticate(pam.DisallowNullAuthtok); err != nil {
+			return err
+		}
+		// A module such as pam_rootok succeeds without a question, because this
+		// process is root. That says nothing about the browser's user.
+		if !conv.answered.Load() {
+			return fmt.Errorf("%w: it did not ask for the password", ErrRefused)
+		}
+		return nil
+	}
+	return p.run(loginService, username, conv, remoteHostStep(remote), pamStep{"authentication", authenticate}, accountStep)
+}
+
+func (p systemPAM) Recheck(username, remote string) (string, error) {
+	return p.run(recheckService, username, &conversation{}, remoteHostStep(remote), accountStep)
 }
 
 func (p systemPAM) run(service, username string, conv *conversation, steps ...pamStep) (canonical string, err error) {
@@ -82,7 +95,8 @@ func classify(step string, err error) error {
 		return fmt.Errorf("PAM %s: %w", step, err)
 	}
 	switch status {
-	case pam.ErrSystem, pam.ErrAuthinfoUnavail, pam.ErrService, pam.ErrBuf, pam.ErrAbort:
+	case pam.ErrSystem, pam.ErrAuthinfoUnavail, pam.ErrService, pam.ErrBuf, pam.ErrAbort,
+		pam.ErrOpen, pam.ErrSymbol, pam.ErrModuleUnknown, pam.ErrCredInsufficient:
 		return fmt.Errorf("PAM %s: %w", step, err)
 	}
 	return fmt.Errorf("%w: %s: %w", ErrRefused, step, err)

@@ -137,10 +137,17 @@ func TestWorkflowsInstallPAMHeaders(t *testing.T) {
 }
 
 // Without the macro the PAM binding does not compile on EL8 and EL9, which no
-// Ubuntu job would notice.
-func TestReportBuildDefinesGNUSource(t *testing.T) {
-	makefile := readFile(t, filepath.Join(repositoryRoot(t), "Makefile"))
-	assertContains(t, makeTarget(t, makefile, "build-report"), "-D_GNU_SOURCE")
+// Ubuntu job would notice. With osusergo the report would read /etc/group and
+// ignore every directory service.
+func TestReportBuildContract(t *testing.T) {
+	root := repositoryRoot(t)
+	output, err := runMakeTarget(root, root, "build-report", "--dry-run")
+	if err != nil {
+		t.Fatalf("make --dry-run build-report: %v\n%s", err, output)
+	}
+	assertContains(t, output, "-D_GNU_SOURCE")
+	assertContains(t, output, "./cmd/resman-report")
+	assertNotContains(t, output, "osusergo")
 }
 
 func TestWorkflowGateStepsCannotIgnoreFailures(t *testing.T) {

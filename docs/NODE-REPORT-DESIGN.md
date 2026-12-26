@@ -121,17 +121,20 @@ One check performs, in order:
 3. resolve primary and supplementary groups through NSS and require membership of at
    least one allowed group.
 
-A second operation, the recheck, takes an account name and no password. It repeats the
-account and group steps for an existing session. It uses its own PAM service,
-`resman-report-recheck`, whose account stack omits `pam_faillock`: that module can clear
-its failure count when called for account management, and a periodic recheck must not
-do that.
+A second operation, the recheck, takes an account name and the browser address, and no
+password. Both operations pass the address to PAM, so a rule based on the origin decides
+alike in both. The recheck repeats the account and group steps for an existing session.
+It uses its own PAM service, `resman-report-recheck`, whose account stack omits
+`pam_faillock`: that module can clear its failure count when called for account
+management, and a periodic recheck must not do that.
 
 The answer is accepted, refused or unavailable. Unavailable means the check could not be
-completed, for example because the daemon or directory service did not answer. The
-precise reason goes to the journal, never to the browser. Locked and expired accounts are refused. A conversation asking for
-anything other than one password is refused, so interactive second factors are
-unsupported in this version **[proposal]**. UID 0 cannot sign in **[proposal]**.
+completed, for example because the daemon or directory service did not answer, or a PAM
+module is missing. The precise reason goes to the journal, never to the browser. Locked
+and expired accounts are refused. A conversation asking for anything other than one
+password is refused, so interactive second factors are unsupported in this version
+**[proposal]**. A sign-in for which PAM never asked for the password is refused too.
+UID 0 cannot sign in **[proposal]**.
 
 The capability set of this unit is fixed by functional evidence on each supported
 distribution, starting from `CAP_DAC_READ_SEARCH` and `CAP_AUDIT_WRITE`. Account lockout

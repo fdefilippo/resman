@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"unicode"
@@ -42,9 +43,10 @@ type Request struct {
 	Operation Operation `json:"operation"`
 	Username  string    `json:"username"`
 	Password  string    `json:"password,omitempty"`
-	// RemoteAddress is the address of the browser. A login requires it, because
-	// PAM modules treat a missing remote host as a local login.
-	RemoteAddress string `json:"remote_address,omitempty"`
+	// RemoteAddress is the IP address of the browser, without a port. Both
+	// operations require it: PAM modules treat a missing remote host as a local
+	// login, and an origin rule must decide alike in both.
+	RemoteAddress string `json:"remote_address"`
 }
 
 // Response answers one check.
@@ -64,7 +66,7 @@ var ErrRefused = errors.New("refused by the PAM service")
 // PAM verifies accounts. Both methods return the canonical account name.
 type PAM interface {
 	Login(username, password, remote string) (canonical string, err error)
-	Recheck(username string) (canonical string, err error)
+	Recheck(username, remote string) (canonical string, err error)
 }
 
 // Checker performs one check.
@@ -107,7 +109,7 @@ func (c Checker) decide(request Request, allowed []string) (string, Outcome, str
 	if request.Operation == OperationLogin {
 		username, err = c.PAM.Login(request.Username, request.Password, request.RemoteAddress)
 	} else {
-		username, err = c.PAM.Recheck(request.Username)
+		username, err = c.PAM.Recheck(request.Username, request.RemoteAddress)
 	}
 	switch {
 	case errors.Is(err, ErrRefused):
@@ -126,33 +128,41 @@ func (c Checker) decide(request Request, allowed []string) (string, Outcome, str
 }
 
 // authorize requires membership of one allowed group. It compares GIDs, because
-// two group names can share one. An allowed name unknown to the name service
-// grants nothing and is part of the reason: the daemon does not resolve names,
-// so nothing else reports it.
+// two group names can share one. One match is enough, whatever happens to the
+// other names. An allowed name unknown to the name service grants nothing and is
+// part of the reason: the daemon does not resolve names, so nothing else reports
+// it.
 func (c Checker) authorize(username string, allowed []string) (Outcome, string) {
-	uid, err := c.Groups.UserID(username)
+	account, err := c.Groups.Account(username)
 	if err != nil {
 		return lookupFailure(err)
 	}
-	if uid == 0 {
+	if account.UID == 0 {
 		return OutcomeRefused, "UID 0 cannot sign in"
 	}
-	gids, err := c.Groups.GroupIDs(username)
-	if err != nil {
-		return lookupFailure(err)
-	}
-	outcome, reason := OutcomeRefused, "the account is in no allowed group"
+	member := false
 	var unknown []string
+	var failure error
 	for _, name := range allowed {
 		gid, err := c.Groups.GroupID(name)
 		switch {
 		case errors.Is(err, ErrUnknown):
 			unknown = append(unknown, name)
 		case err != nil:
-			return lookupFailure(err)
-		case slices.Contains(gids, gid):
-			outcome, reason = OutcomeAccepted, "the account is in an allowed group"
+			failure = errors.Join(failure, err)
+		case slices.Contains(account.GIDs, gid):
+			member = true
 		}
+	}
+	outcome, reason := OutcomeRefused, "the account is in no allowed group"
+	switch {
+	case member:
+		outcome, reason = OutcomeAccepted, "the account is in an allowed group"
+	case failure != nil:
+		outcome, reason = OutcomeUnavailable, "the account is in no allowed group that could be looked up"
+	}
+	if failure != nil {
+		reason += fmt.Sprintf("; failed lookups: %v", failure)
 	}
 	if len(unknown) > 0 {
 		reason += fmt.Sprintf("; allowed groups unknown to the name service: %q", unknown)
@@ -175,15 +185,23 @@ func invalidRequest(request Request) string {
 		return "unknown operation"
 	case !validText(request.Username):
 		return "invalid user name"
-	case (login || request.RemoteAddress != "") && !validText(request.RemoteAddress):
+	case !validAddress(request.RemoteAddress):
 		return "invalid browser address"
 	case login && request.Password == "":
 		return "empty password"
 	case strings.ContainsRune(request.Password, 0):
 		// PAM would verify only the part before the NUL.
 		return "the password contains a NUL character"
+	case !login && request.Password != "":
+		return "a recheck takes no password"
 	}
 	return ""
+}
+
+// validAddress also applies the text rule, because an IPv6 zone is free text.
+func validAddress(text string) bool {
+	_, err := netip.ParseAddr(text)
+	return err == nil && validText(text)
 }
 
 func validText(text string) bool {

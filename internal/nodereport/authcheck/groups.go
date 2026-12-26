@@ -14,13 +14,20 @@ var ErrUnknown = errors.New("unknown to the name service")
 // GroupResolver reads accounts and groups from the name service.
 type GroupResolver interface {
 	UserID(username string) (uint32, error)
-	// GroupIDs returns every group of a user, the primary one included.
-	GroupIDs(username string) ([]uint32, error)
 	GroupID(group string) (uint32, error)
+	// Account reads the user entry once, so its UID and groups belong together.
+	Account(username string) (Account, error)
 }
 
-// systemGroups uses NSS through os/user, which needs cgo. The PAM binding does
-// too, so no build of this package can silently read only /etc/group.
+// Account identifies a user by numbers.
+type Account struct {
+	UID  uint32
+	GIDs []uint32 // Every group, the primary one included.
+}
+
+// systemGroups uses NSS through os/user. That needs cgo, which the PAM binding
+// guarantees, and a build without the osusergo tag: with it os/user reads only
+// /etc/passwd and /etc/group. A test pins that build-report does not set it.
 //
 // NSS hides some outages: getgrouplist cannot report an error and then lists
 // only the groups it found, and a module may call an outage "not found". Such a
@@ -38,24 +45,28 @@ func (systemGroups) UserID(username string) (uint32, error) {
 	return parseID(account.Uid)
 }
 
-func (systemGroups) GroupIDs(username string) ([]uint32, error) {
-	account, err := lookupUser(username)
+func (systemGroups) Account(username string) (Account, error) {
+	entry, err := lookupUser(username)
 	if err != nil {
-		return nil, err
+		return Account{}, err
 	}
-	texts, err := account.GroupIds()
+	uid, err := parseID(entry.Uid)
 	if err != nil {
-		return nil, fmt.Errorf("list the groups of user %q: %w", username, err)
+		return Account{}, err
 	}
-	gids := make([]uint32, 0, len(texts)+1)
-	for _, text := range append(texts, account.Gid) {
+	texts, err := entry.GroupIds()
+	if err != nil {
+		return Account{}, fmt.Errorf("list the groups of user %q: %w", username, err)
+	}
+	account := Account{UID: uid}
+	for _, text := range append(texts, entry.Gid) {
 		gid, err := parseID(text)
 		if err != nil {
-			return nil, err
+			return Account{}, err
 		}
-		gids = append(gids, gid)
+		account.GIDs = append(account.GIDs, gid)
 	}
-	return gids, nil
+	return account, nil
 }
 
 func (systemGroups) GroupID(name string) (uint32, error) {

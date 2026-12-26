@@ -74,12 +74,16 @@ func TestAuthenticateOverASocket(t *testing.T) {
 				_ = peer.Close()
 			}
 			command := helper("authenticate")
-			var stderr bytes.Buffer
-			command.Stdin, command.Stdout, command.Stderr = own, own, &stderr
+			// PAM modules may print; only the answer may reach the peer.
+			var stdout, stderr bytes.Buffer
+			command.Stdin, command.Stdout, command.Stderr = own, &stdout, &stderr
 			err = command.Run()
 			_ = own.Close()
 			if code := command.ProcessState.ExitCode(); code != tt.code || !strings.Contains(stderr.String(), tt.message) {
 				t.Fatalf("exit = %d (%v), want %d; stderr = %q, want %q", code, err, tt.code, &stderr, tt.message)
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("standard output = %q, want the answer on standard input only", &stdout)
 			}
 			if strings.Contains(stderr.String(), "correct horse") {
 				t.Fatalf("the log contains the password: %s", &stderr)

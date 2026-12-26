@@ -114,7 +114,7 @@ func TestServeReportsBrokenConnection(t *testing.T) {
 		t.Errorf("outcome after a read error = %q, want unavailable", response.Outcome)
 	}
 
-	input := strings.NewReader(requestLine(t, Request{Operation: OperationRecheck, Username: "anna"}))
+	input := strings.NewReader(requestLine(t, Request{Operation: OperationRecheck, Username: "anna", RemoteAddress: "192.0.2.7"}))
 	reader, writer := io.Pipe()
 	_ = reader.CloseWithError(broken)
 	if err := Serve(t.Context(), input, writer, testChecker(&fakePAM{}), log); !errors.Is(err, broken) {
@@ -143,7 +143,7 @@ func TestServeAnswersWithinItsBound(t *testing.T) {
 				pam := &fakePAM{hang: make(chan struct{})}
 				defer close(pam.hang)
 				if tt.hang {
-					input = strings.NewReader(requestLine(t, Request{Operation: OperationRecheck, Username: "anna"}))
+					input = strings.NewReader(requestLine(t, Request{Operation: OperationRecheck, Username: "anna", RemoteAddress: "192.0.2.7"}))
 				}
 				var output, logged bytes.Buffer
 				start := time.Now()

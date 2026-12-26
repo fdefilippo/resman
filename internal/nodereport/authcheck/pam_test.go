@@ -1,9 +1,11 @@
 package authcheck
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -62,6 +64,7 @@ func TestConversation(t *testing.T) {
 func TestPAMStatus(t *testing.T) {
 	unavailable := map[pam.Error]bool{
 		pam.ErrSystem: true, pam.ErrAuthinfoUnavail: true, pam.ErrService: true, pam.ErrBuf: true, pam.ErrAbort: true,
+		pam.ErrOpen: true, pam.ErrSymbol: true, pam.ErrModuleUnknown: true, pam.ErrCredInsufficient: true,
 	}
 	for status := pam.Error(1); status < 32; status++ {
 		err := classify("authenticate", status)
@@ -78,6 +81,38 @@ func TestPAMStatus(t *testing.T) {
 	if err := classify("start", errors.New("not a PAM status")); err == nil || errors.Is(err, ErrRefused) {
 		t.Errorf("an unexpected error = %v, want unavailable", err)
 	}
+}
+
+// buildTestModule compiles a PAM module for what no installed module does alone.
+// Its argument selects the action: "rename" sets PAM_USER to "anna", as a
+// directory module does with an alias; "hidden" and "visible" ask a question and
+// succeed without an answer. The headers are those of the PAM binding.
+func buildTestModule(t *testing.T, directory string) string {
+	t.Helper()
+	const source = `#include <stdlib.h>
+#include <string.h>
+#include <security/pam_modules.h>
+#include <security/pam_ext.h>
+static int act(pam_handle_t *pamh, int argc, const char **argv) {
+	char *answer = NULL;
+	if (argc != 1) return PAM_SERVICE_ERR;
+	if (!strcmp(argv[0], "rename")) return pam_set_item(pamh, PAM_USER, "anna");
+	pam_prompt(pamh, strcmp(argv[0], "hidden") ? PAM_PROMPT_ECHO_ON : PAM_PROMPT_ECHO_OFF, &answer, "Code: ");
+	free(answer);
+	return PAM_SUCCESS;
+}
+int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv) { return act(pamh, argc, argv); }
+int pam_sm_acct_mgmt(pam_handle_t *pamh, int flags, int argc, const char **argv) { return act(pamh, argc, argv); }
+int pam_sm_setcred(pam_handle_t *pamh, int flags, int argc, const char **argv) { return PAM_SUCCESS; }
+`
+	input, module := filepath.Join(directory, "module.c"), filepath.Join(directory, "module.so")
+	if err := os.WriteFile(input, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command("gcc", "-shared", "-fPIC", "-o", module, input, "-lpam").CombinedOutput(); err != nil {
+		t.Fatalf("compile the test module: %v\n%s", err, output)
+	}
+	return module
 }
 
 // TestRealPAM runs the installed PAM library with services of a private
@@ -98,15 +133,25 @@ func TestRealPAM(t *testing.T) {
 	verify := "auth [success=1 default=ignore] pam_exec.so quiet expose_authtok " + script +
 		"\nauth requisite pam_deny.so\nauth required pam_permit.so\n"
 	const permitted = "account required pam_permit.so\n"
+	origin := filepath.Join(directory, "origin")
+	if err := os.WriteFile(origin, []byte("#!/bin/sh\n[ \"$PAM_RHOST\" = 192.0.2.7 ] && [ \"$PAM_TYPE\" = account ]\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fromOrigin := "account [success=1 default=ignore] pam_exec.so quiet " + origin +
+		"\naccount requisite pam_deny.so\naccount required pam_permit.so\n"
+	module := buildTestModule(t, directory)
+	const missing = "/nonexistent/pam_resman_absent.so"
 
 	const refused, failed = "refused", "failed"
 	tests := []struct {
-		name     string
-		login    string // Service file; the recheck runs when it is empty.
-		recheck  string
-		username string
-		password string
-		want     string
+		name      string
+		login     string // Service file; the recheck runs when it is empty.
+		recheck   string
+		username  string
+		password  string
+		canonical string // The user name when empty.
+		remote    string // 192.0.2.7 when empty.
+		want      string
 	}{
 		{name: "password and address reach the module", login: verify + permitted, username: "anna", password: testPassword},
 		{name: "wrong password", login: verify + permitted, username: "anna", password: "wrong", want: refused},
@@ -118,8 +163,18 @@ func TestRealPAM(t *testing.T) {
 		{name: "module failure", login: "auth required pam_exec.so quiet expose_authtok " + script + "\n" + permitted, username: "anna", password: "wrong", want: failed},
 		{name: "account system error", login: verify + "account required pam_debug.so acct=system_err\n", username: "anna", password: testPassword, want: failed},
 		{name: "visible question", login: "auth required pam_permit.so\n" + permitted, password: testPassword, want: refused},
-		{name: "ignored visible question", login: "auth optional pam_exec.so /bin/true\nauth required pam_debug.so\n" + permitted, password: testPassword, want: refused},
+		{name: "ignored visible question", login: verify + "auth required " + module + " visible\n" + permitted, username: "anna", password: testPassword, want: refused},
+		{name: "ignored second hidden question", login: verify + "auth required " + module + " hidden\n" + permitted, username: "anna", password: testPassword, want: refused},
+		{name: "question during a recheck", recheck: "account required " + module + " hidden\n", username: "anna", want: refused},
+		{name: "module renames the account", login: verify + "auth required " + module + " rename\n" + permitted, username: "ANNA", password: testPassword, canonical: "anna"},
+		{name: "success without a question", login: "auth required pam_permit.so\n" + permitted, username: "anna", password: testPassword, want: refused},
+		{name: "missing authentication module", login: "auth required " + missing + "\n" + permitted, username: "anna", password: testPassword, want: failed},
+		{name: "missing account module", login: verify + "account required " + missing + "\n", username: "anna", password: testPassword, want: failed},
 		{name: "recheck", recheck: permitted, username: "anna"},
+		{name: "recheck from the allowed origin", recheck: fromOrigin, username: "anna"},
+		{name: "recheck from another origin", recheck: fromOrigin, username: "anna", remote: "198.51.100.1", want: refused},
+		{name: "recheck renames the account", recheck: "account required " + module + " rename\n", username: "ANNA", canonical: "anna"},
+		{name: "recheck with a missing module", recheck: "account required " + missing + "\n", username: "anna", want: failed},
 		{name: "recheck ignores authentication", recheck: "auth required pam_deny.so\n" + permitted, username: "anna"},
 		{name: "recheck denied", recheck: "account required pam_deny.so\n", username: "anna", want: refused},
 		{name: "recheck outage", recheck: "account required pam_debug.so acct=authinfo_unavail\n", username: "anna", want: failed},
@@ -135,12 +190,13 @@ func TestRealPAM(t *testing.T) {
 				t.Fatal(err)
 			}
 			p := systemPAM{confDir: services}
+			remote, wantName := cmp.Or(tt.remote, "192.0.2.7"), cmp.Or(tt.canonical, tt.username)
 			var canonical string
 			var err error
 			if tt.login != "" {
-				canonical, err = p.Login(tt.username, tt.password, "192.0.2.7")
+				canonical, err = p.Login(tt.username, tt.password, remote)
 			} else {
-				canonical, err = p.Recheck(tt.username)
+				canonical, err = p.Recheck(tt.username, remote)
 			}
 			got := ""
 			if err != nil {
@@ -149,8 +205,8 @@ func TestRealPAM(t *testing.T) {
 					got = refused
 				}
 			}
-			if got != tt.want || (err == nil && canonical != tt.username) {
-				t.Errorf("result = %q (name %q, error %v), want %q", got, canonical, err, tt.want)
+			if got != tt.want || (err == nil && canonical != wantName) {
+				t.Errorf("result = %q (name %q, error %v), want %q (name %q)", got, canonical, err, tt.want, wantName)
 			}
 		})
 	}
