@@ -15,6 +15,8 @@ readonly slice=/sys/fs/cgroup/user.slice/user-950.slice log=/var/log/resman.log
 readonly samples=$secrets/limits interval=5 recheck=300
 # The last name is unknown to the host on purpose.
 readonly allowed=viewers,dir-viewers,no-such-group
+# Reasons in the journal of the report.
+readonly account_expired='account management: User account has expired' no_group='the account is in no allowed group'
 units=(resman.service resman-report-auth.socket resman-report.service)
 windows=() window_start='' expected='' CODE='' TAKEN='' DETAIL='' sampler=''
 sessions_began=0 recheck_from=0
@@ -77,6 +79,7 @@ new_process() { [[ $(property "$1" "$2") != "$3" && $(property "$1" "$2") != 0 ]
 checking() { pgrep -f 'resman-report authenticate' >/dev/null; }
 journal() { journalctl -t resman-report --since "@${1%.*}" --no-pager -o cat; }
 journal_has() { journal "$1" | grep -E -- "$2" >/dev/null; }
+checked() { journal_has "$1" "outcome=$2 reason=.*$3.* operation=$4 user=$5 "; } # SINCE OUTCOME REASON login|recheck ACCOUNT
 
 ask_daemon() { curl -sS -m 10 --unix-socket "$daemon_socket" "http://daemon/v1/$1"; }
 daemon_version() { ask_daemon status | sed -n 's/.*"daemon_version":"\([^"]*\)".*/\1/p'; }
@@ -259,7 +262,7 @@ scenario_enforcement() {
 		python3 -c "b = bytearray(b'x') * $memory
 while True: pass" || { DETAIL="the load cannot be started"; return 77; }
 	need "resman starts" systemctl start resman.service || return 1
-	within 60 limited || { DETAIL="no limits after 60 s, measured: $(limits_now)"; return 77; }
+	within 60 limited || { DETAIL="no limits after 60 s, measured: $(limits_now)"; return 1; }
 	expected=$(limits_now)
 	sample_limits &
 	sampler=$!
@@ -287,11 +290,13 @@ scenario_upgrade() {
 
 exit_75() { is resman-report.service ExecMainStatus 75 && (($(property resman-report.service NRestarts) > $1)); }
 scenario_start_without_daemon() {
+	local began
+	began=$(now)
 	systemctl stop resman-report.service resman-report-auth.socket resman.service
 	systemctl start --no-block resman-report.service
 	need "status 75 and a second start" within 30 exit_75 0 || return 1
 	need "the report does not start the daemon" test "$(systemctl is-active resman.service)" = inactive || return 1
-	need "the journal names the cause" journal_has 0 'Listener settings are not available' || return 1
+	need "the journal names the cause" journal_has "$began" 'Listener settings are not available' || return 1
 	DETAIL="status 75, started again by systemd; the daemon stays stopped"
 }
 
@@ -369,8 +374,13 @@ scenario_locked_sign_in() {
 	DETAIL="right password 401"
 }
 scenario_expired_sign_in() {
+	local began reason=$account_expired
+	# There the outcome of a sign-in does not name the expiry, unlike that of a repeated check.
+	[[ $family != debian ]] || reason='account management: Authentication failure'
+	began=$(now)
 	need "401" refused other expired expired.pw || return 1
-	DETAIL="right password 401"
+	need "the journal has the reason" checked "$began" refused "$reason" login expired || return 1
+	DETAIL="right password 401, $reason"
 }
 
 scenario_no_group_sign_in() {
@@ -467,7 +477,7 @@ scenario_first_visit_host_cpu() {
 
 session_age() { echo $((SECONDS - sessions_began)); }
 at_age() { (($(session_age) >= $1)); }
-rechecked() { journal_has "$recheck_from" "outcome=$2.*operation=recheck user=$1 "; }
+rechecked() { checked "$recheck_from" "$2" "${3:-}" recheck "$1"; } # ACCOUNT OUTCOME [REASON]
 scenario_session_before_recheck() {
 	local account
 	within "$recheck" at_age $((recheck - 25))
@@ -492,12 +502,12 @@ scenario_session_locked() {
 }
 scenario_session_expired() {
 	need "the session has ended" signed_out expired || return 1
-	need "the repeated check refused it" rechecked expired refused || return 1
+	need "the repeated check refused it" rechecked expired refused "$account_expired" || return 1
 	DETAIL="ended by the repeated check, $(session_age) s after the sign-in"
 }
 scenario_session_group_removed() {
 	need "the session has ended" signed_out leaver || return 1
-	need "the repeated check refused it" rechecked leaver refused || return 1
+	need "the repeated check refused it" rechecked leaver refused "$no_group" || return 1
 	DETAIL="ended by the repeated check, $(session_age) s after the sign-in"
 }
 
@@ -510,7 +520,7 @@ scenario_sssd_stopped_sign_in() {
 	need "the local account signs in" accepted other keeper keeper.pw || return 1
 	DETAIL="directory account $directory, local account accepted"
 }
-visited_and_logged() { visit "$1"; journal_has "$2" "$3"; }
+visited_and_unavailable() { visit "$1"; checked "$2" unavailable '' recheck "$1"; }
 scenario_sssd_stopped_session() {
 	local began before text
 	began=$(now) before=$(generation)
@@ -518,8 +528,9 @@ scenario_sssd_stopped_session() {
 	# A change of the allowed groups makes the next request check the account at once.
 	set_key REPORT_ALLOWED_GROUPS "$allowed,another-group"
 	need "the daemon reads the new groups" within 40 other_policy "$before" || return 1
-	need "the account is checked" within 20 visited_and_logged dana "$began" 'operation=recheck user=dana ' || return 1
+	within 20 visited_and_unavailable dana "$began"
 	text=$(journal "$began" | grep -E 'operation=recheck user=dana ' | grep -oE 'outcome=.* operation' | head -n 1)
+	need "a repeated check with outcome=unavailable, not '${text% operation}'" checked "$began" unavailable '' recheck dana || return 1
 	need "the session goes on after ${text% operation}" signed_in dana || return 1
 	DETAIL="session live after ${text% operation}"
 }

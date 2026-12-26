@@ -3,15 +3,17 @@
 #
 #   run.sh run ROOT_AT_HOST PACKAGES PREVIOUS_PACKAGES   on the developer's machine
 #   run.sh matrix EVIDENCE_DIRECTORY                     judge an evidence directory again
-#   run.sh host | clean                                  on the qualification host, by "run"
+#   run.sh stale-images | host | clean                   on the qualification host, by "run"
 #
 # Exit status: 0 every scenario PASS, 1 at least one FAIL, 77 none failed but one is BLOCKED.
 #
 # Everything on the host has the prefix resman-qual- and is removed by its exact name.
-# QUAL_KEEP_IMAGES=1 keeps the images for a next run; "clean" without it removes them.
+# QUAL_KEEP_IMAGES=1 keeps the images for a next run; "clean" without it removes them. A kept
+# image is built again when its base image or its script in images/ is another one.
 set -Eeuo pipefail
 
-script_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# "clean" is also read from standard input, where BASH_SOURCE is empty.
+script_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" && pwd)
 readonly guests=(el8 el9 el10 deb12)
 declare -rA bases=(
 	[el8]=quay.io/rockylinux/rockylinux:8.10
@@ -19,6 +21,13 @@ declare -rA bases=(
 	[el10]=quay.io/rockylinux/rockylinux:10.0
 	[deb12]=docker.io/library/debian:12
 )
+# Name, base image and script of every image.
+readonly images='el8 el8 el.sh
+el9 el9 el.sh
+el10 el10 el.sh
+deb12 deb12 debian.sh
+ldap deb12 ldap.sh'
+readonly recipe_label=resman.qual.recipe
 readonly network=resman-qual-net directory=resman-qual-ldap
 readonly guest_cpus=0.75 guest_memory=1g guest_seconds=1200
 # Without --privileged the host's /proc/sys stays read-only and its devices stay hidden.
@@ -74,7 +83,7 @@ remove_objects() {
 	! podman network exists "$network" || podman network rm "$network" >/dev/null || failed=1
 	if [[ ${QUAL_KEEP_IMAGES:-0} != 1 ]]; then
 		while read -r name; do
-			! podman image exists "localhost/$name" || podman rmi "localhost/$name" >/dev/null || failed=1
+			remove_image "$name" || failed=1
 		done < <(objects; printf 'resman-qual-base-%s\n' "${guests[@]}")
 	fi
 	return "$failed"
@@ -94,17 +103,36 @@ host_cleanup() {
 	exit "$status"
 }
 
+remove_image() { ! podman image exists "localhost/$1" || podman rmi "localhost/$1" >/dev/null; }
+
+# stale_images removes the kept images that were made from another recipe, together with
+# their base images, and prints the base images that are needed to build them again.
+stale_images() {
+	local name base recipe found needed=''
+	while read -r name base recipe; do
+		found=$(podman image inspect --format "{{index .Labels \"$recipe_label\"}}" "localhost/resman-qual-$name" 2>/dev/null) || found=
+		[[ $found != "$recipe" ]] || continue
+		remove_image "resman-qual-$name"
+		[[ " $needed" == *" $base "* ]] || needed+="$base "
+	done <"$root/recipes"
+	for base in $needed; do
+		remove_image "resman-qual-base-$base"
+		echo "$base"
+	done
+}
+
 # build_image NAME BASE SCRIPT COMMAND: a named container instead of "podman build", whose
 # working containers and processes would survive an interrupt.
 build_image() {
 	local name=$1 image=localhost/resman-qual-$1 builder=resman-qual-build-$1
-	local run=(podman run --name "$builder" --log-driver none --cpus "$guest_cpus" -v "$root:/qual:ro")
+	local run=(podman run --name "$builder" --log-driver none --cpus "$guest_cpus" -v "$root:/qual:ro") label
+	label="LABEL $recipe_label=$(awk -v name="$name" '$1 == name {print $3}' "$root/recipes")"
 	! podman image exists "$image" || return 0
 	if [[ $3 == debian.sh ]]; then
 		"${run[@]}" --cap-add SYS_ADMIN,MKNOD "localhost/resman-qual-base-$2" sh "/qual/images/$3" \
-			| podman import -q --change "CMD $4" - "$image"
+			| podman import -q --change "CMD $4" --change "$label" - "$image"
 	else
-		"${run[@]}" "localhost/resman-qual-base-$2" sh "/qual/images/$3" && podman commit -q --change "CMD $4" "$builder" "$image"
+		"${run[@]}" "localhost/resman-qual-base-$2" sh "/qual/images/$3" && podman commit -q --change "CMD $4" --change "$label" "$builder" "$image"
 	fi >"$root/build-$name.log" 2>&1 \
 		|| { echo "image $name cannot be built:" >&2; tail -n 5 "$root/build-$name.log" >&2; return 1; }
 	podman rm "$builder" >/dev/null
@@ -143,7 +171,7 @@ host_environment() {
 }
 
 run_host() {
-	local guest password job jobs=() status=0
+	local guest password job jobs=() status=0 name base script command
 	command -v podman >/dev/null || blocked "podman is not installed"
 	[[ -r /sys/fs/cgroup/cgroup.controllers ]] || blocked "the host has no cgroup v2"
 	while read -r guest; do
@@ -156,11 +184,11 @@ run_host() {
 	# The caller holds standard input open. Its end means that the caller is gone.
 	{ cat >/dev/null; kill -TERM "$$"; } <&0 &
 
-	build_image el8 el8 el.sh '["/sbin/init"]' & jobs+=($!)
-	build_image el9 el9 el.sh '["/sbin/init"]' & jobs+=($!)
-	build_image el10 el10 el.sh '["/sbin/init"]' & jobs+=($!)
-	build_image deb12 deb12 debian.sh '["/sbin/init"]' & jobs+=($!)
-	build_image ldap deb12 ldap.sh '["sleep", "infinity"]' & jobs+=($!)
+	while read -r name base script; do
+		command='["/sbin/init"]'
+		[[ $name != ldap ]] || command='["sleep", "infinity"]'
+		build_image "$name" "$base" "$script" "$command" & jobs+=($!)
+	done <<<"$images"
 	for job in "${jobs[@]}"; do wait "$job" || status=77; done
 	((status == 0)) || blocked "an image is missing"
 	host_environment >"$root/evidence/host.txt"
@@ -179,13 +207,22 @@ run_host() {
 	return "$status"
 }
 
+# is_run PID: whether that process is "run.sh host" of this directory. After a reboot or a
+# SIGKILL of the run the file is left, and its number may be that of an unrelated process.
+is_run() {
+	local arguments=()
+	[[ $1 =~ ^[1-9][0-9]*$ ]] || return 1
+	{ mapfile -d '' -t arguments <"/proc/$1/cmdline"; } 2>/dev/null || return 1
+	[[ ${arguments[1]:-} == "$root/run.sh" && ${arguments[2]:-} == host ]]
+}
+
 # clean ends a run that is still active, waits for it, and leaves nothing behind.
 clean_host() {
 	local pid end=$((SECONDS + 90))
 	if [[ -s $root/pid ]]; then
 		pid=$(<"$root/pid")
-		kill -TERM "$pid" 2>/dev/null || true
-		while [[ -e $root/pid ]] && kill -0 "$pid" 2>/dev/null; do
+		! is_run "$pid" || kill -TERM "$pid" 2>/dev/null || true
+		while [[ -e $root/pid ]] && is_run "$pid"; do
 			((SECONDS < end)) || { echo "run $pid does not end" >&2; return 1; }
 			sleep 0.2
 		done
@@ -208,9 +245,17 @@ collect() {
 	trap '' INT TERM
 	set +e
 	[[ -z $ssh_pid ]] || kill "$ssh_pid" 2>/dev/null
-	if ((owned)); then
+	if [[ $lock == asked ]]; then
+		# The run ended while it created the directory: the host knows whether it did.
+		case $(on_host "cat '$root/owner' 2>/dev/null || echo nobody" </dev/null) in
+			"$owner") lock=held ;;
+			'') echo "the host does not say whether this run has left $root there" >&2; cleanup=FAIL status=1 ;;
+		esac
+	fi
+	if [[ $lock == held ]]; then
 		on_host "tar -C '$root' -cf - evidence" </dev/null | tar --no-same-owner --strip-components=1 -C "$evidence" -xf - || status=1
-		on_host "QUAL_KEEP_IMAGES=${QUAL_KEEP_IMAGES:-0} bash '$root/run.sh' clean" </dev/null || { cleanup=FAIL status=1; }
+		# From here, because the copy on the host may be missing or incomplete.
+		on_host "QUAL_KEEP_IMAGES=${QUAL_KEEP_IMAGES:-0} bash -s clean" <"$script_dir/run.sh" || { cleanup=FAIL status=1; }
 	fi
 	judge "$evidence"
 	judged=$?
@@ -235,11 +280,12 @@ need_packages() { # DIRECTORY
 
 run_local() {
 	remote=${1:?usage: run.sh run ROOT_AT_HOST PACKAGES PREVIOUS_PACKAGES}
-	local new=${2:?PACKAGES is missing} old=${3:?PREVIOUS_PACKAGES is missing} guest status=0 hold run_id
-	owned=0 ssh_pid=
+	local new=${2:?PACKAGES is missing} old=${3:?PREVIOUS_PACKAGES is missing} guest status=0 hold run_id name base script digest needed
+	lock=none ssh_pid=
 	need_packages "$new"
 	need_packages "$old"
 	run_id=r$(date -u +%Y%m%d%H%M%S)
+	owner=$run_id.$$.$RANDOM$RANDOM
 	evidence=${QUAL_EVIDENCE_ROOT:-$script_dir/../../../build/functional/node-report}/$run_id
 	mkdir -p "$evidence"
 	evidence=$(cd "$evidence" && pwd)
@@ -257,17 +303,24 @@ run_local() {
 
 	on_host true </dev/null || blocked "the qualification host does not answer"
 	# mkdir is the lock: only one run owns the directory.
-	on_host "mkdir -m 0700 '$root'" </dev/null || blocked "$root exists on the host: another run is active, or \"run.sh clean\" is needed there"
-	owned=1
+	lock=asked
+	on_host "mkdir -m 0700 '$root' && echo '$owner' >'$root/owner'" </dev/null || blocked "$root exists on the host: another run is active, or \"run.sh clean\" is needed there"
+	lock=held
 	tar -C "$script_dir" -cf - run.sh guest.sh ldap.sh checks.py scenarios.tsv images | on_host "tar --no-same-owner -C '$root' -xf -"
 	for guest in new old; do
 		tar -C "${!guest}" --exclude='*.src.rpm' -cf - . | on_host "mkdir '$root/$guest' && tar --no-same-owner -C '$root/$guest' -xf -"
 	done
 	on_host "mkdir -p $(printf "'$root/evidence/%s' " "${guests[@]}")" </dev/null
 	for guest in "${guests[@]}"; do
-		echo "base_$guest=${bases[$guest]} $(sudo -n podman image inspect --format '{{.Digest}}' "${bases[$guest]}" 2>/dev/null)" >>"$evidence/request.txt"
-		on_host "podman image exists 'localhost/resman-qual-$guest'" </dev/null && continue
-		sudo -n podman image exists "${bases[$guest]}" || blocked "pull ${bases[$guest]} on this machine first"
+		digest=$(sudo -n podman image inspect --format '{{.Digest}}' "${bases[$guest]}" 2>/dev/null) || blocked "pull ${bases[$guest]} on this machine first"
+		echo "base_$guest=${bases[$guest]} $digest" >>"$evidence/request.txt"
+	done
+	while read -r name base script; do
+		digest=$({ grep "^base_$base=" "$evidence/request.txt"; cat "$script_dir/images/$script"; } | sha256sum | cut -c1-64)
+		echo "$name $base $digest"
+	done <<<"$images" | on_host "cat >'$root/recipes'"
+	needed=$(on_host "bash '$root/run.sh' stale-images" </dev/null) || blocked "the kept images cannot be checked"
+	for guest in $needed; do
 		sudo -n podman save --format docker-archive "${bases[$guest]}" 2>/dev/null \
 			| python3 -I "$script_dir/rename_archive.py" "localhost/resman-qual-base-$guest:latest" \
 			| on_host "podman load -q" >/dev/null || blocked "${bases[$guest]} cannot be loaded on the host"
@@ -284,8 +337,9 @@ run_local() {
 
 case ${1:-} in
 	run) shift; run_local "$@" ;;
+	stale-images) stale_images ;;
 	host) run_host ;;
 	clean) clean_host ;;
 	matrix) judge "${2:?usage: run.sh matrix EVIDENCE_DIRECTORY}" ;;
-	*) sed -n '2,12s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
+	*) sed -n '2,13s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
 esac
