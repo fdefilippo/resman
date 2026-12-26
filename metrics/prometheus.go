@@ -103,14 +103,14 @@ type PrometheusExporter struct {
 
 	// ALL USERS metrics include every non-system user (UID >= SYSTEM_UID_MIN).
 	allUsersCPUUsage    prometheus.Gauge
-	allUsersMemoryUsage prometheus.Gauge
+	allUsersMemoryUsage *prometheus.GaugeVec
 	allUsersCount       prometheus.Gauge
 
 	// Per-resource eligibility metrics use the matching policy lists.
 	cpuEligibleUsersCPUUsage      prometheus.Gauge
-	cpuEligibleUsersMemoryUsage   prometheus.Gauge
+	cpuEligibleUsersMemoryUsage   *prometheus.GaugeVec
 	cpuEligibleUsersCount         prometheus.Gauge
-	ramEligibleUsersMemoryUsage   prometheus.Gauge
+	ramEligibleUsersMemoryUsage   *prometheus.GaugeVec
 	ramEligibleUsersCount         prometheus.Gauge
 	ioEligibleUsersCount          prometheus.Gauge
 	ioEligibleUsersReadBPS        prometheus.Gauge
@@ -434,12 +434,12 @@ func (exp *PrometheusExporter) registerMetrics() error {
 		ConstLabels: staticLabels,
 	})
 
-	exp.allUsersMemoryUsage = promauto.With(exp.registry).NewGauge(prometheus.GaugeOpts{
+	exp.allUsersMemoryUsage = promauto.With(exp.registry).NewGaugeVec(prometheus.GaugeOpts{
 		Namespace:   namespace,
 		Name:        "all_users_memory_usage_bytes",
 		Help:        "Total memory usage in bytes by ALL non-system users (UID >= SYSTEM_UID_MIN)",
 		ConstLabels: staticLabels,
-	})
+	}, nil)
 
 	exp.allUsersCount = promauto.With(exp.registry).NewGauge(prometheus.GaugeOpts{
 		Namespace:   namespace,
@@ -457,12 +457,12 @@ func (exp *PrometheusExporter) registerMetrics() error {
 		ConstLabels: staticLabels,
 	})
 
-	exp.cpuEligibleUsersMemoryUsage = promauto.With(exp.registry).NewGauge(prometheus.GaugeOpts{
+	exp.cpuEligibleUsersMemoryUsage = promauto.With(exp.registry).NewGaugeVec(prometheus.GaugeOpts{
 		Namespace:   namespace,
 		Name:        "cpu_eligible_users_memory_usage_bytes",
 		Help:        "Total enforceable memory usage in bytes by users eligible under CPU policy",
 		ConstLabels: staticLabels,
-	})
+	}, nil)
 
 	exp.cpuEligibleUsersCount = promauto.With(exp.registry).NewGauge(prometheus.GaugeOpts{
 		Namespace:   namespace,
@@ -471,12 +471,12 @@ func (exp *PrometheusExporter) registerMetrics() error {
 		ConstLabels: staticLabels,
 	})
 
-	exp.ramEligibleUsersMemoryUsage = promauto.With(exp.registry).NewGauge(prometheus.GaugeOpts{
+	exp.ramEligibleUsersMemoryUsage = promauto.With(exp.registry).NewGaugeVec(prometheus.GaugeOpts{
 		Namespace:   namespace,
 		Name:        "ram_eligible_users_memory_usage_bytes",
 		Help:        "Total enforceable memory usage in bytes by users eligible under RAM policy",
 		ConstLabels: staticLabels,
-	})
+	}, nil)
 
 	exp.ramEligibleUsersCount = promauto.With(exp.registry).NewGauge(prometheus.GaugeOpts{
 		Namespace:   namespace,
@@ -917,11 +917,14 @@ type SystemExporterMetrics struct {
 	ObservedUsersCPUUsage                        float64
 	ObservedUsersCount                           int
 	ObservedUsersMemoryUsage                     uint64
+	ObservedUsersMemoryUnavailable               bool
 	CPUEligibleUsersCPUUsage                     float64
 	CPUEligibleUsersCount                        int
 	CPUEligibleUsersMemoryUsage                  uint64
+	CPUEligibleUsersMemoryUnavailable            bool
 	RAMEligibleUsersCount                        int
 	RAMEligibleUsersMemoryUsage                  uint64
+	RAMEligibleUsersMemoryUnavailable            bool
 	IOEligibleUsersCount                         int
 	IOEligibleUsersReadBytesPerSecond            float64
 	IOEligibleUsersWriteBytesPerSecond           float64
@@ -961,12 +964,24 @@ func (exp *PrometheusExporter) UpdateSystemSnapshot(metrics SystemExporterMetric
 	}
 	exp.allUsersCPUUsage.Set(metrics.ObservedUsersCPUUsage)
 	exp.allUsersCount.Set(float64(metrics.ObservedUsersCount))
-	exp.allUsersMemoryUsage.Set(float64(metrics.ObservedUsersMemoryUsage))
+	if metrics.ObservedUsersMemoryUnavailable {
+		exp.allUsersMemoryUsage.DeleteLabelValues()
+	} else {
+		exp.allUsersMemoryUsage.WithLabelValues().Set(float64(metrics.ObservedUsersMemoryUsage))
+	}
 	exp.cpuEligibleUsersCPUUsage.Set(metrics.CPUEligibleUsersCPUUsage)
 	exp.cpuEligibleUsersCount.Set(float64(metrics.CPUEligibleUsersCount))
-	exp.cpuEligibleUsersMemoryUsage.Set(float64(metrics.CPUEligibleUsersMemoryUsage))
+	if metrics.CPUEligibleUsersMemoryUnavailable {
+		exp.cpuEligibleUsersMemoryUsage.DeleteLabelValues()
+	} else {
+		exp.cpuEligibleUsersMemoryUsage.WithLabelValues().Set(float64(metrics.CPUEligibleUsersMemoryUsage))
+	}
 	exp.ramEligibleUsersCount.Set(float64(metrics.RAMEligibleUsersCount))
-	exp.ramEligibleUsersMemoryUsage.Set(float64(metrics.RAMEligibleUsersMemoryUsage))
+	if metrics.RAMEligibleUsersMemoryUnavailable {
+		exp.ramEligibleUsersMemoryUsage.DeleteLabelValues()
+	} else {
+		exp.ramEligibleUsersMemoryUsage.WithLabelValues().Set(float64(metrics.RAMEligibleUsersMemoryUsage))
+	}
 	exp.ioEligibleUsersCount.Set(float64(metrics.IOEligibleUsersCount))
 	exp.ioEligibleUsersReadBPS.Set(metrics.IOEligibleUsersReadBytesPerSecond)
 	exp.ioEligibleUsersWriteBPS.Set(metrics.IOEligibleUsersWriteBytesPerSecond)
@@ -1063,6 +1078,7 @@ type UserExporterMetrics struct {
 	CPUUsageAverage      float64
 	CPUUsageEMA          float64
 	MemoryUsageBytes     uint64
+	MemoryUnavailable    bool
 	ProcessCount         int
 	CPULimitActive       bool
 	ObservedIOReadBytes  uint64
@@ -1114,7 +1130,11 @@ func (exp *PrometheusExporter) UpdateUserSnapshot(metrics UserExporterMetrics) {
 	exp.userCPUUsageEMA.WithLabelValues(uidStr, username).Set(metrics.CPUUsageEMA)
 
 	// Update per-user memory usage in bytes.
-	exp.userMemoryUsage.WithLabelValues(uidStr, username).Set(float64(metrics.MemoryUsageBytes))
+	if metrics.MemoryUnavailable {
+		exp.userMemoryUsage.DeleteLabelValues(uidStr, username)
+	} else {
+		exp.userMemoryUsage.WithLabelValues(uidStr, username).Set(float64(metrics.MemoryUsageBytes))
+	}
 
 	// Update the per-user process count.
 	exp.userProcessCount.WithLabelValues(uidStr, username).Set(float64(metrics.ProcessCount))

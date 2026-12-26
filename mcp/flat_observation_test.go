@@ -72,3 +72,22 @@ func TestNativeMCPDoesNotReadLegacyCgroupPaths(t *testing.T) {
 		t.Fatalf("invented native observation before the first interval: %+v", payload)
 	}
 }
+
+func TestLivePartialMemory(t *testing.T) {
+	users := map[int]*resmanmetrics.UserMetrics{
+		1000: {MemoryUsage: 2 << 20, ProcessCount: 2, MemoryUnavailableProcesses: 1},
+		1001: {MemoryUsage: 4 << 20, ProcessCount: 1},
+	}
+	metric := newUserMetric(1000, users[1000], state.UserLimitState{})
+	avg, peak := memorySummaryMB(users)
+	if metric.MemoryUsage != nil || metric.ProcessCount != 2 || avg != nil || peak != nil || formatMemoryMB(avg) != "unknown" {
+		t.Fatalf("partial memory was exposed: %+v, %v, %v", metric, avg, peak)
+	}
+	users[1000].MemoryUnavailableProcesses = 0
+	users[1000].MemoryUsage = 0
+	metric = newUserMetric(1000, users[1000], state.UserLimitState{})
+	avg, peak = memorySummaryMB(users)
+	if metric.MemoryUsage == nil || *metric.MemoryUsage != 0 || avg == nil || *avg != 2 || peak == nil || *peak != 4 {
+		t.Fatalf("complete memory lost: %+v, %v, %v", metric, avg, peak)
+	}
+}

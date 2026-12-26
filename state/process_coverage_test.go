@@ -104,3 +104,49 @@ func TestLiveUIDWithIncompleteMemoryRetainsSystemdLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestMemoryCoverageProjection(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		enforceable, cpu, ram bool
+	}{
+		{"excluded process", false, false, false},
+		{"CPU policy only", true, true, false},
+		{"RAM policy only", true, false, true},
+		{"both policies", true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.RAMEnabled = true
+			cfg.UserIncludeList = []string{"alice"}
+			if !tc.cpu && tc.enforceable {
+				cfg.UserIncludeList = []string{"bob"}
+			}
+			if !tc.ram && tc.enforceable {
+				cfg.RAMUserIncludeList = []string{"bob"}
+			}
+			user := &metrics.UserMetrics{UID: 1000, Username: "alice", ProcessCount: 2, MemoryUsage: 1024, MemoryUnavailableProcesses: 1}
+			user.EnforceableUsage = metrics.ProcessSetMetrics{ProcessCount: 1, MemoryUsage: 1024}
+			if tc.enforceable {
+				user.EnforceableUsage.ProcessCount++
+				user.EnforceableUsage.MemoryUnavailableProcesses = 1
+			}
+			collector := &mockMetricsCollector{preserveExplicitEnforceableUsage: true, allUserMetrics: map[int]*metrics.UserMetrics{1000: user}}
+			exp := &mockPrometheusExporter{}
+			m, err := NewManager(cfg, collector, &mockCgroupManager{}, exp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, err := m.collectSystemMetrics()
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.updatePrometheusSystemMetrics(s)
+			m.updatePrometheusDecisionUserMetrics(s)
+			got := exp.lastSystemSnapshot
+			if !exp.lastUserSnapshot.MemoryUnavailable || !got.ObservedUsersMemoryUnavailable || got.CPUEligibleUsersMemoryUnavailable != tc.cpu || got.RAMEligibleUsersMemoryUnavailable != tc.ram {
+				t.Fatalf("user=%+v system=%+v", exp.lastUserSnapshot, got)
+			}
+		})
+	}
+}

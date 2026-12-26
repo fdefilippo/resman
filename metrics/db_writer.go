@@ -136,6 +136,7 @@ func (w *DBWriter) writeMetricsBatch(batch PersistenceBatch) (committed bool, wr
 		metrics := user.Metrics
 		userRecords = append(userRecords, &database.UserMetricsRecord{
 			ProcessObservationUnavailable: user.ProcessObservationUnavailable,
+			MemoryUnavailable:             metrics.MemoryUnavailableProcesses > 0,
 			CPUAuthorityCoverage:          user.CPUAuthorityCoverage, IOCoverage: user.IOCoverage,
 			SampleEpochID:                     system.SampleEpochID,
 			IntervalStart:                     system.IntervalStart,

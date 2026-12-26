@@ -126,21 +126,26 @@ avg_over_time(resman_user_cpu_usage_percent[1h])
 
 ## Memory Analysis
 
+A user with incomplete process memory has no memory series for that sample.
+The all-user total and each policy total are omitted independently when any
+contributing process lacks a measurement. A sum of the remaining user series
+may understate usage. Use the complete total for each host below.
+
 ### Total Memory Used by All Users
 ```promql
-sum(resman_user_memory_usage_bytes)
+resman_all_users_memory_usage_bytes
 ```
 
 ### Total Memory in GB
 ```promql
-sum(resman_user_memory_usage_bytes) / 1024 / 1024 / 1024
+resman_all_users_memory_usage_bytes / 1024 / 1024 / 1024
 ```
 
 ### Memory Distribution Among Users
 ```promql
 # Percentage of total user memory per user
 resman_user_memory_usage_bytes
-/ on() group_left() sum(resman_user_memory_usage_bytes) * 100
+/ ignoring(uid, username) group_left() resman_all_users_memory_usage_bytes * 100
 ```
 
 ### Memory Growth Rate (per minute)

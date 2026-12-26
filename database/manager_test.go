@@ -1350,8 +1350,8 @@ func TestGetUserSummary(t *testing.T) {
 	}
 
 	// Memory average should be 545000000 (mean of 500M, 510M, ... 590M).
-	if summary.MemoryAvg != 545000000.0 {
-		t.Errorf("Expected Memory avg 545000000.0, got %f", summary.MemoryAvg)
+	if summary.MemoryAvg == nil || *summary.MemoryAvg != 545000000.0 {
+		t.Errorf("Expected Memory avg 545000000.0, got %v", summary.MemoryAvg)
 	}
 	if summary.CPULimitActiveTimePercent != 50 {
 		t.Errorf("CPU limit active time = %f, want 50", summary.CPULimitActiveTimePercent)

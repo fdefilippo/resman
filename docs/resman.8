@@ -40,7 +40,8 @@ identity is unavailable, the process remains in observation and decision inputs
 and ResMan reports an explicit error. If the main thread exits first, ResMan
 keeps the group CPU and I/O counters and samples shared memory once from a
 surviving thread when possible. Missing memory for an enforceable RAM-eligible
-process blocks release while RAM control is enabled.
+process blocks release while RAM control is enabled. A tracer may keep several
+exited threads visible. A group confirmed to contain only zombies is ignored.
 ResMan never moves a process; systemd-native limits apply to the
 authoritative user slice only when the complete resource authority is known.
 .IP \(bu
@@ -890,6 +891,11 @@ cpu_limit_active_sample_percent means the percentage of retained samples with ac
 CPU limits, not duration-weighted elapsed time. The historical
 cpu_limit_active_time_percent remains a deprecated alias with the same value.
 .PP
+Incomplete user memory samples are stored as NULL. Historical memory statistics
+use complete samples only. MCP reports null when a memory value is unknown.
+Prometheus omits the affected per-user and aggregate memory series until the
+corresponding observations are complete again.
+.PP
 For a file-backed
 .B METRICS_DB_PATH
 the immediate parent must be a real directory owned by the ResMan process UID
@@ -1215,8 +1221,8 @@ CPU-limited cgroup, while 0 means CPU enforcement is not observed.
 Example queries:
 .RS
 .IP \(bu 2
-Sum of all user memory:
-.I sum(resman_user_memory_usage_bytes)
+Complete user memory total per host:
+.I resman_all_users_memory_usage_bytes
 .IP \(bu
 Top 5 users by CPU:
 .I topk(5, resman_user_cpu_usage_percent)

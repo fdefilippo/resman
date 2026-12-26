@@ -406,7 +406,7 @@ topk(5, resman_user_cpu_usage_percent)
 
 **Total memory used by all users:**
 ```promql
-sum(resman_user_memory_usage_bytes)
+resman_all_users_memory_usage_bytes
 ```
 
 **Alert: User memory exceeds 2GB:**

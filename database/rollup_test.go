@@ -270,3 +270,42 @@ func TestRollupUsesUTCAndKeepsRawWindowWhenConfiguredRollupIsShorter(t *testing.
 		t.Fatalf("UTC entries=%d", len(entries))
 	}
 }
+
+func TestMemoryGapOnlyAffectsMemory(t *testing.T) {
+	db, reader := openReportTestDatabase(t, ":memory:")
+	start := time.Now().UTC().AddDate(0, 0, -35).Truncate(time.Hour)
+	end := start.Add(time.Hour)
+	for i, value := range []int64{1234, 0, 4096} {
+		at := start.Add(time.Duration(i+1) * time.Minute)
+		if err := db.writeUserMetricsForTest(&UserMetricsRecord{
+			UID: 1000, Username: "alice", Timestamp: at, CPUUsagePercent: 30, ProcessCount: 2, MemoryUsageBytes: value, MemoryUnavailable: i == 0,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := db.GetUserHistory(1000, start, end, 10)
+	if err != nil || len(rows) != 3 || !rows[2].MemoryUnavailable || rows[2].ProcessObservationUnavailable || rows[2].CPUUsagePercent != 30 || rows[2].ProcessCount != 2 || rows[1].MemoryUnavailable || rows[1].MemoryUsageBytes != 0 {
+		t.Fatalf("history=%+v err=%v", rows, err)
+	}
+	summary, err := db.GetUserSummary(1000, start, start.Add(time.Minute))
+	if err != nil || summary == nil || summary.MemoryAvg != nil || summary.MemoryMin != nil || summary.MemoryMax != nil || summary.CPUAvg != 30 || summary.ProcessCountAvg != 2 {
+		t.Fatalf("unknown-only summary=%+v err=%v", summary, err)
+	}
+	summary, err = db.GetUserSummary(1000, start, end)
+	if err != nil || summary == nil || summary.Samples != 3 || summary.MemoryAvg == nil || *summary.MemoryAvg != 2048 || summary.MemoryMin == nil || *summary.MemoryMin != 0 || summary.MemoryMax == nil || *summary.MemoryMax != 4096 {
+		t.Fatalf("mixed summary=%+v err=%v", summary, err)
+	}
+	for _, stage := range []string{"raw", "compacted"} {
+		t.Run(stage, func(t *testing.T) {
+			if stage == "compacted" {
+				if _, err := db.CleanupOldDataWithRollupRetention(30, 365); err != nil {
+					t.Fatal(err)
+				}
+			}
+			users := reportUsage(t, reader, start, end)
+			if len(users) != 1 || users[0].CPUPercent.Known != 3 || users[0].Processes.Known != 3 || users[0].MemoryBytes.Known != 2 || users[0].MemoryBytes.Samples != 3 || users[0].MemoryBytes.Average() == nil || *users[0].MemoryBytes.Average() != 2048 {
+				t.Fatalf("usage=%+v", users)
+			}
+		})
+	}
+}

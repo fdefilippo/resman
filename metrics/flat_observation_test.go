@@ -58,3 +58,38 @@ func TestFlatSliceWithoutProcessSampleDoesNotPublishZeroUIDUsage(t *testing.T) {
 		t.Fatal("cleanup retained native observations")
 	}
 }
+
+func TestPrometheusPartialMemory(t *testing.T) {
+	exporter := newCPUPointsTestExporter(t)
+	for _, tc := range []struct {
+		name    string
+		bytes   uint64
+		missing bool
+	}{
+		{"complete", 8192, false},
+		{"partial", 1024, true},
+		{"entirely missing", 0, true},
+		{"known zero", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exporter.UpdateUserSnapshot(UserExporterMetrics{UID: 1000, Username: "alice", MemoryUsageBytes: tc.bytes, MemoryUnavailable: tc.missing, ProcessCount: 2, CPUUsagePercent: 35})
+			exporter.UpdateSystemSnapshot(SystemExporterMetrics{
+				ObservedUsersMemoryUsage: tc.bytes, ObservedUsersMemoryUnavailable: tc.missing,
+				CPUEligibleUsersMemoryUsage: tc.bytes, CPUEligibleUsersMemoryUnavailable: tc.missing,
+				RAMEligibleUsersMemoryUsage: tc.bytes, RAMEligibleUsersMemoryUnavailable: tc.missing,
+			})
+			for _, name := range []string{"resman_user_memory_usage_bytes", "resman_all_users_memory_usage_bytes", "resman_cpu_eligible_users_memory_usage_bytes", "resman_ram_eligible_users_memory_usage_bytes"} {
+				if tc.missing {
+					if hasMetricFamily(t, exporter, name) {
+						t.Errorf("%s still exports partial or stale data", name)
+					}
+				} else if value := gatheredMetricValue(t, exporter, name); value != float64(tc.bytes) {
+					t.Errorf("%s = %v, want %d", name, value, tc.bytes)
+				}
+			}
+			if gatheredMetricValue(t, exporter, "resman_user_cpu_usage_percent") != 35 || gatheredMetricValue(t, exporter, "resman_user_process_count") != 2 {
+				t.Fatal("lost unrelated observations")
+			}
+		})
+	}
+}

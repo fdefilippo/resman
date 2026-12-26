@@ -70,6 +70,17 @@ space before the process has finished. Earlier scans dropped the whole PID.
 memory source and the decision reason when investigating incomplete coverage.
 Earlier samples are unchanged.
 
+**Incomplete memory observations.** Development builds after 1.43.1 could
+publish a partial process sum. A numeric zero would look like measured idle
+memory, and retaining the last value would hide a gap. ResMan now writes SQL
+`NULL` for missing user memory and omits the affected Prometheus series until
+the next complete sample. The SQLite schema stays at version 12.
+
+MCP clients should accept JSON `null` for missing user memory, for memory
+statistics in a period without complete samples, and for the current average
+and peak when any user has incomplete data. Complete observations keep their
+numeric representation. No migration or reset is needed.
+
 ## ADDED: operational diagnostics (1.43.0)
 
 `resman --check --config FILE` now validates a required regular source with startup

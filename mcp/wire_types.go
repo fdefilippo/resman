@@ -316,15 +316,15 @@ type cpuReportPayload struct {
 }
 
 type memoryReportPayload struct {
-	Hostname                     string  `json:"hostname"`
-	ServerRole                   string  `json:"server_role"`
-	Report                       string  `json:"report"`
-	TotalMemoryMB                float64 `json:"total_memory_mb"`
-	AverageMemoryMB              float64 `json:"avg_memory_mb"`
-	PeakMemoryMB                 float64 `json:"peak_memory_mb"`
-	ObservedUsersCount           int     `json:"observed_users_count"`
-	RAMActivelyLimitedUsersCount int     `json:"ram_actively_limited_users_count"`
-	ResourceLimitsActive         bool    `json:"resource_limits_active"`
+	Hostname                     string   `json:"hostname"`
+	ServerRole                   string   `json:"server_role"`
+	Report                       string   `json:"report"`
+	TotalMemoryMB                float64  `json:"total_memory_mb"`
+	AverageMemoryMB              *float64 `json:"avg_memory_mb"`
+	PeakMemoryMB                 *float64 `json:"peak_memory_mb"`
+	ObservedUsersCount           int      `json:"observed_users_count"`
+	RAMActivelyLimitedUsersCount int      `json:"ram_actively_limited_users_count"`
+	ResourceLimitsActive         bool     `json:"resource_limits_active"`
 }
 
 type limitActionResult struct {
@@ -408,7 +408,7 @@ func newUserHistoryRecord(record database.UserMetricsRecord) userHistoryRecord {
 		UID:                               record.UID,
 		Username:                          record.Username,
 		CPUUsage:                          optionalProcessValue(record.CPUUsagePercent, record.ProcessObservationUnavailable),
-		MemoryUsage:                       optionalProcessValue(record.MemoryUsageBytes, record.ProcessObservationUnavailable),
+		MemoryUsage:                       optionalProcessValue(record.MemoryUsageBytes, record.ProcessObservationUnavailable || record.MemoryUnavailable),
 		ProcessCount:                      optionalProcessValue(record.ProcessCount, record.ProcessObservationUnavailable),
 		EnforceableProcessCount:           optionalProcessValue(record.EnforceableProcessCount, record.ProcessObservationUnavailable),
 		CgroupPath:                        optionalCgroupText(record.CgroupPath),

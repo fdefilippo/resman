@@ -481,6 +481,10 @@ failure and leaves the feature disabled.
 - If no thread supplies memory, the process remains visible with unknown memory.
   Known usage can prove activation. Missing memory for an enforceable RAM-eligible
   process blocks global release while RAM control is enabled.
+- An incomplete memory sum is a lower bound for decisions. User history stores
+  SQL `NULL` for that measurement. Prometheus omits each affected user or
+  aggregate memory gauge until its own process set has complete coverage.
+  Slice memory, CPU and process counts remain independent.
 - `ENOENT` after a process exits is discarded without an operator signal. Permission,
   parsing, and other persistent failures are aggregated by access type rather than
   logged once per PID.

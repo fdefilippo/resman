@@ -63,7 +63,7 @@ type UserMetric struct {
 	UID               int                   `json:"uid"`
 	Username          string                `json:"username"`
 	CPUUsage          float64               `json:"cpu_usage"`
-	MemoryUsage       uint64                `json:"memory_usage"`
+	MemoryUsage       *uint64               `json:"memory_usage"`
 	ProcessCount      int                   `json:"process_count"`
 	EligibleForCPU    bool                  `json:"eligible_for_cpu"`
 	EligibleForRAM    bool                  `json:"eligible_for_ram"`
@@ -82,7 +82,7 @@ func newUserMetric(uid int, sample *resmanmetrics.UserMetrics, limitState state.
 		UID:               uid,
 		Username:          sample.Username,
 		CPUUsage:          sample.CPUUsage,
-		MemoryUsage:       sample.MemoryUsage,
+		MemoryUsage:       optionalProcessValue(sample.MemoryUsage, sample.MemoryUnavailableProcesses > 0),
 		ProcessCount:      sample.ProcessCount,
 		EligibleForCPU:    limitState.EligibleForCPU,
 		EligibleForRAM:    limitState.EligibleForRAM,
@@ -130,17 +130,17 @@ type GetHistoryArgs struct {
 }
 
 type GetUserSummaryResult struct {
-	UID             int     `json:"uid"`
-	Username        string  `json:"username"`
-	PeriodStart     string  `json:"period_start"`
-	PeriodEnd       string  `json:"period_end"`
-	CPUAvg          float64 `json:"cpu_avg"`
-	CPUMin          float64 `json:"cpu_min"`
-	CPUMax          float64 `json:"cpu_max"`
-	MemoryAvg       float64 `json:"memory_avg"`
-	MemoryMin       float64 `json:"memory_min"`
-	MemoryMax       float64 `json:"memory_max"`
-	ProcessCountAvg float64 `json:"process_count_avg"`
+	UID             int      `json:"uid"`
+	Username        string   `json:"username"`
+	PeriodStart     string   `json:"period_start"`
+	PeriodEnd       string   `json:"period_end"`
+	CPUAvg          float64  `json:"cpu_avg"`
+	CPUMin          float64  `json:"cpu_min"`
+	CPUMax          float64  `json:"cpu_max"`
+	MemoryAvg       *float64 `json:"memory_avg"`
+	MemoryMin       *float64 `json:"memory_min"`
+	MemoryMax       *float64 `json:"memory_max"`
+	ProcessCountAvg float64  `json:"process_count_avg"`
 	// Deprecated: use CPULimitActiveSamplePercent; this value is not duration weighted.
 	CPULimitActiveTimePercent   float64 `json:"cpu_limit_active_time_percent"`
 	CPULimitActiveSamplePercent float64 `json:"cpu_limit_active_sample_percent"`
@@ -302,6 +302,28 @@ func formatHostCPUUsage(metrics resmanmetrics.ObservationMetrics) string {
 		return fmt.Sprintf("unavailable (%s)", metrics.TotalCPUUsageUnavailableReason)
 	}
 	return fmt.Sprintf("%.1f%%", metrics.TotalCPUUsage)
+}
+
+// memorySummaryMB requires complete user totals for both statistics.
+func memorySummaryMB(users map[int]*resmanmetrics.UserMetrics) (average, peak *float64) {
+	var sum, largest uint64
+	for _, user := range users {
+		if user.MemoryUnavailableProcesses > 0 {
+			return nil, nil
+		}
+		sum += user.MemoryUsage
+		largest = max(largest, user.MemoryUsage)
+	}
+	mean := float64(sum/uint64(max(1, len(users)))) / (1 << 20)
+	high := float64(largest) / (1 << 20)
+	return &mean, &high
+}
+
+func formatMemoryMB(value *float64) string {
+	if value == nil {
+		return "unknown"
+	}
+	return fmt.Sprintf("%.1f MB", *value)
 }
 
 // registerTools registers all MCP tools
@@ -544,7 +566,7 @@ CPU Points denominator state: %s
 
 		// Build the user list with RAM enforcement details.
 		var users []string
-		var peakMem uint64
+		avgMem, peakMem := memorySummaryMB(allUserMetrics)
 		limitedCount := 0
 
 		for _, uid := range slices.Sorted(maps.Keys(allUserMetrics)) {
@@ -560,30 +582,13 @@ CPU Points denominator state: %s
 				limitStatus = "Active"
 			}
 
-			// Convert bytes to MB for readability.
-			memMB := float64(userMetrics.MemoryUsage) / 1024 / 1024
-
-			userLine := fmt.Sprintf("%s\n    Memory: %.1f MB (%d bytes)\n    Processes: %d\n    RAM limits: %s",
-				userMetrics.Username,
-				memMB,
-				userMetrics.MemoryUsage,
-				userMetrics.ProcessCount,
-				limitStatus,
-			)
+			memory := "unknown"
+			if userMetrics.MemoryUnavailableProcesses == 0 {
+				memory = fmt.Sprintf("%.1f MB (%d bytes)", float64(userMetrics.MemoryUsage)/(1<<20), userMetrics.MemoryUsage)
+			}
+			userLine := fmt.Sprintf("%s\n    Memory: %s\n    Processes: %d\n    RAM limits: %s",
+				userMetrics.Username, memory, userMetrics.ProcessCount, limitStatus)
 			users = append(users, userLine)
-
-			if userMetrics.MemoryUsage > peakMem {
-				peakMem = userMetrics.MemoryUsage
-			}
-		}
-
-		// Calculate average memory usage.
-		avgMem := uint64(0)
-		if len(allUserMetrics) > 0 {
-			for _, m := range allUserMetrics {
-				avgMem += m.MemoryUsage
-			}
-			avgMem /= uint64(len(allUserMetrics))
 		}
 
 		// Read system memory information.
@@ -607,8 +612,8 @@ Observed Users:
 %s
 
 Resource Status:
-Average memory usage: %.1f MB
-Peak memory usage: %.1f MB
+Average memory usage: %s
+Peak memory usage: %s
 RAM limits: %s
 RAM-limited users: %d of %d
 `,
@@ -617,8 +622,8 @@ RAM-limited users: %d of %d
 			time.Now().Format("2006-01-02 15:04:05"),
 			totalMemMB,
 			joinStrings(users, "\n"),
-			float64(avgMem)/1024/1024,
-			float64(peakMem)/1024/1024,
+			formatMemoryMB(avgMem),
+			formatMemoryMB(peakMem),
 			limitsStatus,
 			limitedCount,
 			len(allUserMetrics),
@@ -629,8 +634,8 @@ RAM-limited users: %d of %d
 			ServerRole:                   serverRole,
 			Report:                       report,
 			TotalMemoryMB:                totalMemMB,
-			AverageMemoryMB:              float64(avgMem) / 1024 / 1024,
-			PeakMemoryMB:                 float64(peakMem) / 1024 / 1024,
+			AverageMemoryMB:              avgMem,
+			PeakMemoryMB:                 peakMem,
 			ObservedUsersCount:           len(allUserMetrics),
 			RAMActivelyLimitedUsersCount: limitedCount,
 			ResourceLimitsActive:         limitsActive,

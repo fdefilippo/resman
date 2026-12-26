@@ -497,13 +497,15 @@ type SystemMetrics struct {
 	systemdObservationContext     string
 
 	// All non-system users with UID at or above SYSTEM_UID_MIN.
-	AllUsersCPUUsage    float64
-	AllUsersMemoryUsage uint64
-	AllUsersCount       int
+	AllUsersCPUUsage          float64
+	AllUsersMemoryUsage       uint64
+	AllUsersMemoryUnavailable bool
+	AllUsersCount             int
 
 	// Per-resource eligible-user metrics.
 	CPUEligibleCPUUsage             float64 // Aggregate per-core percentage: 100 is one busy CPU.
 	CPUEligibleMemoryUsage          uint64
+	CPUEligibleMemoryUnavailable    bool
 	CPUEligibleUsersCount           int
 	RAMEligibleUsersCount           int
 	IOEligibleUsersCount            int
@@ -627,6 +629,7 @@ func (m *Manager) collectSystemMetricsForPurpose(decisionSample bool) (*SystemMe
 	for uid, um := range allUserMetrics {
 		metrics.AllUsersCPUUsage += um.CPUUsage
 		metrics.AllUsersMemoryUsage += um.MemoryUsage
+		metrics.AllUsersMemoryUnavailable = metrics.AllUsersMemoryUnavailable || um.MemoryUnavailableProcesses > 0
 		metrics.AllUsersCount++
 		metrics.ProcFSExecutableIdentityUnavailableProcesses += um.ExecutableIdentityUnavailableProcesses
 		metrics.ProcFSIOUnavailableProcesses += um.IOUnavailableProcesses
@@ -668,6 +671,7 @@ func (m *Manager) collectSystemMetricsForPurpose(decisionSample bool) (*SystemMe
 			metrics.CPUEligibleUsers = append(metrics.CPUEligibleUsers, uid)
 			metrics.CPUEligibleCPUUsage += um.EnforceableUsage.CPUUsage
 			metrics.CPUEligibleMemoryUsage += um.EnforceableUsage.MemoryUsage
+			metrics.CPUEligibleMemoryUnavailable = metrics.CPUEligibleMemoryUnavailable || um.EnforceableUsage.MemoryUnavailableProcesses > 0
 		}
 		if corrected.EligibleForRAM {
 			metrics.RAMEligibleUsers = append(metrics.RAMEligibleUsers, uid)
@@ -785,11 +789,14 @@ func (m *Manager) updatePrometheusSystemMetrics(metrics *SystemMetrics) {
 		ObservedUsersCPUUsage:                        metrics.AllUsersCPUUsage,
 		ObservedUsersCount:                           metrics.AllUsersCount,
 		ObservedUsersMemoryUsage:                     metrics.AllUsersMemoryUsage,
+		ObservedUsersMemoryUnavailable:               metrics.AllUsersMemoryUnavailable,
 		CPUEligibleUsersCPUUsage:                     metrics.CPUEligibleCPUUsage,
 		CPUEligibleUsersCount:                        metrics.CPUEligibleUsersCount,
 		CPUEligibleUsersMemoryUsage:                  metrics.CPUEligibleMemoryUsage,
+		CPUEligibleUsersMemoryUnavailable:            metrics.CPUEligibleMemoryUnavailable,
 		RAMEligibleUsersCount:                        metrics.RAMEligibleUsersCount,
 		RAMEligibleUsersMemoryUsage:                  metrics.RAMEligibleUsageBytes,
+		RAMEligibleUsersMemoryUnavailable:            metrics.RAMEligibleUnavailableProcesses > 0,
 		IOEligibleUsersCount:                         metrics.IOEligibleUsersCount,
 		IOEligibleUsersReadBytesPerSecond:            metrics.IOEligibleReadBPS,
 		IOEligibleUsersWriteBytesPerSecond:           metrics.IOEligibleWriteBPS,
@@ -844,6 +851,7 @@ func (m *Manager) updatePrometheusDecisionUserMetrics(metrics *SystemMetrics) {
 			CPUUsageAverage:      userMetrics.CPUUsageAverage,
 			CPUUsageEMA:          userMetrics.CPUUsageEMA,
 			MemoryUsageBytes:     userMetrics.MemoryUsage,
+			MemoryUnavailable:    userMetrics.MemoryUnavailableProcesses > 0,
 			ProcessCount:         userMetrics.ProcessCount,
 			CPULimitActive:       userMetrics.CPULimitActive,
 			ObservedIOReadBytes:  ioReadBytes,

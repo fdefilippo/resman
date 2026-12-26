@@ -38,6 +38,7 @@ import (
 // UserMetricsRecord represents one persisted user metrics sample.
 type UserMetricsRecord struct {
 	ProcessObservationUnavailable     bool
+	MemoryUnavailable                 bool // A partial process memory sum must not be stored as a measurement.
 	CPUAuthorityCoverage              *string
 	IOCoverage                        *string
 	SampleEpochID                     int64
@@ -142,19 +143,19 @@ type SystemMetricsRecord struct {
 
 // UserSummary contains aggregate metrics for one user and time range.
 type UserSummary struct {
-	UID             int     `json:"uid"`
-	Username        string  `json:"username"`
-	PeriodStart     string  `json:"period_start"`
-	PeriodEnd       string  `json:"period_end"`
-	CPUAvg          float64 `json:"cpu_avg"`
-	CPUMin          float64 `json:"cpu_min"`
-	CPUMax          float64 `json:"cpu_max"`
-	MemoryAvg       float64 `json:"memory_avg"`
-	MemoryMin       float64 `json:"memory_min"`
-	MemoryMax       float64 `json:"memory_max"`
-	ProcessCountAvg float64 `json:"process_count_avg"`
-	ProcessCountMin float64 `json:"process_count_min"`
-	ProcessCountMax float64 `json:"process_count_max"`
+	UID             int      `json:"uid"`
+	Username        string   `json:"username"`
+	PeriodStart     string   `json:"period_start"`
+	PeriodEnd       string   `json:"period_end"`
+	CPUAvg          float64  `json:"cpu_avg"`
+	CPUMin          float64  `json:"cpu_min"`
+	CPUMax          float64  `json:"cpu_max"`
+	MemoryAvg       *float64 `json:"memory_avg"`
+	MemoryMin       *float64 `json:"memory_min"`
+	MemoryMax       *float64 `json:"memory_max"`
+	ProcessCountAvg float64  `json:"process_count_avg"`
+	ProcessCountMin float64  `json:"process_count_min"`
+	ProcessCountMax float64  `json:"process_count_max"`
 	// CPULimitActiveTimePercent is the fraction of samples with an active CPU limit.
 	// Deprecated: use CPULimitActiveSamplePercent; neither field is duration weighted.
 	CPULimitActiveTimePercent   float64 `json:"cpu_limit_active_time_percent"`
@@ -1091,7 +1092,7 @@ func (m *DatabaseManager) WriteMetricsBatch(system *SystemMetricsRecord, users [
 				record.UID,
 				record.Username,
 				processObservationValue(record.CPUUsagePercent, record.ProcessObservationUnavailable),
-				processObservationValue(record.MemoryUsageBytes, record.ProcessObservationUnavailable),
+				processObservationValue(record.MemoryUsageBytes, record.ProcessObservationUnavailable || record.MemoryUnavailable),
 				processObservationValue(record.ProcessCount, record.ProcessObservationUnavailable),
 				optionalCgroupText(record.CgroupPath),
 				optionalCgroupText(record.CPUQuota),
@@ -1175,7 +1176,7 @@ func (m *DatabaseManager) GetUserHistory(uid int, startTime, endTime time.Time, 
 		   eligible_for_cpu,
 		   eligible_for_ram, eligible_for_io, cpu_limit_requested,
 		   cpu_limit_active, ram_limit_requested, ram_limit_active,
-		   io_limit_requested, io_limit_active, cpu_authority_coverage, io_coverage, cpu_usage_percent IS NULL
+		   io_limit_requested, io_limit_active, cpu_authority_coverage, io_coverage, cpu_usage_percent IS NULL, memory_usage_bytes IS NULL
     FROM user_metrics
     WHERE uid = ? AND timestamp BETWEEN ? AND ?
     ORDER BY timestamp DESC
@@ -1203,7 +1204,7 @@ func (m *DatabaseManager) GetUserHistory(uid int, startTime, endTime time.Time, 
 			&r.MemoryOOMKillEventsDelta,
 			&r.EligibleForCPU, &r.EligibleForRAM, &r.EligibleForIO,
 			&r.CPULimitRequested, &r.CPULimitActive, &r.RAMLimitRequested,
-			&r.RAMLimitActive, &r.IOLimitRequested, &r.IOLimitActive, &r.CPUAuthorityCoverage, &r.IOCoverage, &r.ProcessObservationUnavailable)
+			&r.RAMLimitActive, &r.IOLimitRequested, &r.IOLimitActive, &r.CPUAuthorityCoverage, &r.IOCoverage, &r.ProcessObservationUnavailable, &r.MemoryUnavailable)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan user history record for UID %d: %w", uid, err)
 		}

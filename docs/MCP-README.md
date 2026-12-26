@@ -159,6 +159,12 @@ secrets or every daemon setting.
 
 `get_user_metrics` and `resman://users/{uid}/metrics` also share the same per-user
 projection, including explicit eligibility, requested-limit, and active-limit fields.
+If any process lacks a usable memory sample, the user's `memory_usage` is
+`null` in current metrics and history. The current `get_mem_report` average
+and peak are then also `null`. Historical `get_user_summary` memory statistics
+use only complete samples and return `null` when there are none. CPU and
+process counts remain available independently.
+
 Historical user and system records remain distinct typed schemas because their fields
 have different meanings. Input JSON Schema maps used by MCP discovery are protocol
 metadata, not result payloads.

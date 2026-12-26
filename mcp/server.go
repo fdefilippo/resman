@@ -745,11 +745,15 @@ func (s *Server) handleUserAnalysisPrompt(ctx context.Context, req *mcp.GetPromp
 			lifecycle = string(cpuPoints.LifecycleState)
 			coverage = string(cpuPoints.ProcessCoverage)
 		}
-		text += fmt.Sprintf("| %d | %s | %.1f | %.1f | %d | %s | %s | %s |\n",
+		memory := "unknown"
+		if metrics.MemoryUnavailableProcesses == 0 {
+			memory = fmt.Sprintf("%.1f", float64(metrics.MemoryUsage)/(1<<20))
+		}
+		text += fmt.Sprintf("| %d | %s | %.1f | %s | %d | %s | %s | %s |\n",
 			uid,
 			metrics.Username,
 			metrics.CPUUsage,
-			float64(metrics.MemoryUsage)/1024/1024,
+			memory,
 			metrics.ProcessCount,
 			class,
 			lifecycle,
