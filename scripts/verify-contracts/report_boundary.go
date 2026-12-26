@@ -63,7 +63,7 @@ func reportMayImport(local string) bool {
 // to the separately packaged report.
 func reportOnlyImport(imported string) bool {
 	if local, inModule := moduleImport(imported); inModule {
-		return withinTree(local, "internal/nodereport")
+		return withinTree(local, "cmd/resman-report") || withinTree(local, "internal/nodereport")
 	}
 	return imported == "html/template" ||
 		withinTree(imported, "github.com/msteinert/pam") ||

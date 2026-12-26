@@ -172,3 +172,30 @@ func TestMainCheckHelper(t *testing.T) {
 	}
 	main()
 }
+
+// TestDaemonDoesNotLinkPAM keeps the dependencies of the separately packaged
+// report out of the daemon binary (Rule 22), however indirect the import.
+func TestDaemonDoesNotLinkPAM(t *testing.T) {
+	dependencies := func(target string) string {
+		t.Helper()
+		command := exec.Command("go", "list", "-deps", target)
+		var stderr strings.Builder
+		command.Stderr = &stderr
+		output, err := command.Output()
+		if err != nil {
+			t.Fatalf("go list -deps %s: %v\n%s", target, err, &stderr)
+		}
+		return string(output)
+	}
+	const pamModule, chartModule = "github.com/msteinert/pam/v2", "github.com/go-echarts/go-echarts/v2"
+	daemon := dependencies(".")
+	for _, module := range []string{pamModule, chartModule} {
+		if strings.Contains(daemon, module) {
+			t.Errorf("the daemon depends on %s", module)
+		}
+	}
+	// Proves that the listing would show the module.
+	if !strings.Contains(dependencies("./cmd/resman-report"), pamModule) {
+		t.Errorf("resman-report does not depend on %s", pamModule)
+	}
+}

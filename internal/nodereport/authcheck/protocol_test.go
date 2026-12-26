@@ -1,0 +1,270 @@
+package authcheck
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/iotest"
+	"testing/synctest"
+	"time"
+)
+
+func testChecker(pam PAM) Checker {
+	return Checker{PAM: pam, Policy: policyOf("operators"), Groups: testGroups()}
+}
+
+func requestLine(t *testing.T, request Request) string {
+	t.Helper()
+	line, err := encodeLine(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(line)
+}
+
+func decodeResponse(t *testing.T, output string) Response {
+	t.Helper()
+	line, rest, ended := strings.Cut(output, "\n")
+	var response Response
+	if err := json.Unmarshal([]byte(line), &response); err != nil || !ended || rest != "" {
+		t.Fatalf("answer %q is not one JSON line: %v", output, err)
+	}
+	return response
+}
+
+func TestServeProtocol(t *testing.T) {
+	login := func(username string) Request {
+		return Request{Operation: OperationLogin, Username: username, Password: testPassword, RemoteAddress: "192.0.2.7"}
+	}
+	// A line of exactly the given length, including its newline.
+	padded := func(length int) string {
+		line := strings.TrimSuffix(requestLine(t, login("anna")), "\n")
+		return line + strings.Repeat(" ", length-len(line)-1) + "\n"
+	}
+	unknown := login("anna")
+	unknown.Operation = "chauthtok"
+	tests := []struct {
+		name     string
+		input    string
+		want     Outcome
+		pamCalls int
+	}{
+		{name: "accepted", input: requestLine(t, login("anna")), want: OutcomeAccepted, pamCalls: 1},
+		{name: "only the first line counts", input: requestLine(t, login("anna")) + requestLine(t, login("bruno")), want: OutcomeAccepted, pamCalls: 1},
+		{name: "longest line", input: padded(4096), want: OutcomeAccepted, pamCalls: 1},
+		{name: "oversized line", input: padded(4097), want: OutcomeRefused},
+		{name: "oversized without a newline", input: strings.Repeat("a", 5000), want: OutcomeRefused},
+		{name: "empty input", want: OutcomeRefused},
+		{name: "incomplete line", input: strings.TrimSuffix(requestLine(t, login("anna")), "\n"), want: OutcomeRefused},
+		{name: "not JSON", input: testPassword + "\n", want: OutcomeRefused},
+		{name: "wrong JSON type", input: `{"operation":"login","username":"anna","password":["` + testPassword + `"]}` + "\n", want: OutcomeRefused},
+		{name: "two values on one line", input: strings.TrimSuffix(requestLine(t, login("anna")), "\n") + "{}\n", want: OutcomeRefused},
+		{name: "unknown operation", input: requestLine(t, unknown), want: OutcomeRefused},
+		{name: "missing operation", input: requestLine(t, Request{Username: "anna", Password: testPassword, RemoteAddress: "192.0.2.7"}), want: OutcomeRefused},
+		{name: "control character in the name", input: requestLine(t, login("anna\nroot")), want: OutcomeRefused},
+		{name: "NUL in the name", input: requestLine(t, login("anna\x00")), want: OutcomeRefused},
+		{name: "C1 control in the name", input: requestLine(t, login("anna\u0085")), want: OutcomeRefused},
+		{name: "longest name", input: requestLine(t, login(strings.Repeat("a", 256))), want: OutcomeRefused, pamCalls: 1},
+		{name: "name too long", input: requestLine(t, login(strings.Repeat("a", 257))), want: OutcomeRefused},
+		{name: "wide name too long", input: requestLine(t, login(strings.Repeat("é", 129))), want: OutcomeRefused},
+		{name: "control character in the address", input: requestLine(t, Request{Operation: OperationLogin, Username: "anna",
+			Password: testPassword, RemoteAddress: "192.0.2.7\nx"}), want: OutcomeRefused},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var output, logged bytes.Buffer
+			pam := &fakePAM{}
+			log := slog.New(slog.NewTextHandler(&logged, nil))
+			if err := Serve(t.Context(), strings.NewReader(tt.input), &output, testChecker(pam), log); err != nil {
+				t.Fatal(err)
+			}
+			if response := decodeResponse(t, output.String()); response.Outcome != tt.want {
+				t.Errorf("outcome = %q, want %q; log: %s", response.Outcome, tt.want, &logged)
+			}
+			if pam.logins != tt.pamCalls {
+				t.Errorf("PAM was called %d times, want %d", pam.logins, tt.pamCalls)
+			}
+			if strings.Contains(logged.String(), testPassword) || strings.Contains(output.String(), testPassword) {
+				t.Errorf("the password was disclosed; log: %s output: %s", &logged, &output)
+			}
+			if strings.Count(logged.String(), "\n") != 1 || !strings.Contains(logged.String(), "outcome="+string(tt.want)) {
+				t.Errorf("log = %q, want one line with the outcome", &logged)
+			}
+		})
+	}
+}
+
+func TestServeReportsBrokenConnection(t *testing.T) {
+	broken := errors.New("connection reset")
+	log := slog.New(slog.DiscardHandler)
+
+	var output bytes.Buffer
+	if err := Serve(t.Context(), iotest.ErrReader(broken), &output, testChecker(&fakePAM{}), log); err != nil {
+		t.Fatal(err)
+	}
+	if response := decodeResponse(t, output.String()); response.Outcome != OutcomeUnavailable {
+		t.Errorf("outcome after a read error = %q, want unavailable", response.Outcome)
+	}
+
+	input := strings.NewReader(requestLine(t, Request{Operation: OperationRecheck, Username: "anna"}))
+	reader, writer := io.Pipe()
+	_ = reader.CloseWithError(broken)
+	if err := Serve(t.Context(), input, writer, testChecker(&fakePAM{}), log); !errors.Is(err, broken) {
+		t.Errorf("Serve() error = %v, want the write error", err)
+	}
+}
+
+func TestServeAnswersWithinItsBound(t *testing.T) {
+	if checkTimeout >= 30*time.Second {
+		t.Fatalf("checkTimeout = %s, want less than the unit's RuntimeMaxSec=30", checkTimeout)
+	}
+	tests := []struct {
+		name  string
+		hang  bool // PAM never returns; otherwise the request never arrives.
+		inLog string
+	}{
+		{name: "PAM module hangs", hang: true, inLog: "user=anna"},
+		{name: "request never arrives", inLog: "outcome=unavailable"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				reader, writer := io.Pipe()
+				defer func() { _ = writer.Close() }()
+				var input io.Reader = reader
+				pam := &fakePAM{hang: make(chan struct{})}
+				defer close(pam.hang)
+				if tt.hang {
+					input = strings.NewReader(requestLine(t, Request{Operation: OperationRecheck, Username: "anna"}))
+				}
+				var output, logged bytes.Buffer
+				start := time.Now()
+				if err := Serve(t.Context(), input, &output, testChecker(pam), slog.New(slog.NewTextHandler(&logged, nil))); err != nil {
+					t.Fatal(err)
+				}
+				if elapsed := time.Since(start); elapsed != checkTimeout {
+					t.Errorf("Serve() took %s, want %s", elapsed, checkTimeout)
+				}
+				if response := decodeResponse(t, output.String()); response.Outcome != OutcomeUnavailable {
+					t.Errorf("outcome = %q, want unavailable", response.Outcome)
+				}
+				if !strings.Contains(logged.String(), tt.inLog) {
+					t.Errorf("log = %q, want %q", &logged, tt.inLog)
+				}
+			})
+		})
+	}
+}
+
+// listenUnix hands every connection to handle. The directory is created directly
+// because a test name in the path can exceed the socket address limit.
+func listenUnix(t *testing.T, handle func(net.Conn)) string {
+	t.Helper()
+	directory, err := os.MkdirTemp("", "auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(directory) })
+	path := filepath.Join(directory, "s")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			handle(conn)
+			_ = conn.Close()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		<-done
+	})
+	return path
+}
+
+func TestClientAndServe(t *testing.T) {
+	path := listenUnix(t, func(conn net.Conn) {
+		_ = Serve(context.Background(), conn, conn, testChecker(&fakePAM{}), slog.New(slog.DiscardHandler))
+	})
+	client := NewClient(path)
+	generation := testPolicyGeneration()
+	for _, tt := range []struct {
+		name     string
+		password string
+		want     Response
+	}{
+		{name: "accepted", password: testPassword, want: Response{Outcome: OutcomeAccepted, Username: "anna", Generation: generation}},
+		{name: "wrong password", password: "wrong", want: Response{Outcome: OutcomeRefused, Generation: generation}},
+		{name: "characters that JSON for HTML would escape", password: strings.Repeat("<", 3900), want: Response{Outcome: OutcomeRefused, Generation: generation}},
+		{name: "password beyond the request bound", password: strings.Repeat("a", 5000), want: Response{Outcome: OutcomeRefused}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := client.Check(t.Context(), Request{Operation: OperationLogin, Username: "anna", Password: tt.password, RemoteAddress: "::1"})
+			if err != nil || got != tt.want {
+				t.Fatalf("Check() = %+v, %v, want %+v", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func testPolicyGeneration() string {
+	policy, _ := policyOf("operators")(context.Background())
+	return policy.Generation
+}
+
+func TestClientRejectsUnusableAnswers(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		answer string
+	}{
+		{name: "no answer"},
+		{name: "not JSON", answer: "accepted\n"},
+		{name: "incomplete line", answer: `{"outcome":"accepted","username":"anna","generation":"g"}`},
+		{name: "unknown outcome", answer: `{"outcome":"maybe","username":"anna","generation":"g"}` + "\n"},
+		{name: "missing outcome", answer: "{}\n"},
+		{name: "accepted without a name", answer: `{"outcome":"accepted","generation":"g"}` + "\n"},
+		{name: "accepted without a generation", answer: `{"outcome":"accepted","username":"anna"}` + "\n"},
+		{name: "oversized", answer: `{"outcome":"accepted","username":"anna","generation":"` + strings.Repeat("g", 5000) + `"}` + "\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := listenUnix(t, func(conn net.Conn) {
+				_, _ = readLine(conn)
+				_, _ = io.WriteString(conn, tt.answer)
+			})
+			got, err := NewClient(path).Check(t.Context(), Request{Operation: OperationLogin, Username: "anna", Password: testPassword})
+			if err == nil || got != (Response{Outcome: OutcomeUnavailable}) || strings.Contains(err.Error(), testPassword) {
+				t.Fatalf("Check() = %+v, %v, want unavailable and an error", got, err)
+			}
+		})
+	}
+}
+
+func TestClientStopsWaiting(t *testing.T) {
+	if _, err := NewClient(filepath.Join(t.TempDir(), "absent")).Check(t.Context(), Request{}); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Check() without a socket: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	path := listenUnix(t, func(conn net.Conn) {
+		_, _ = readLine(conn)
+		cancel()
+		_, _ = conn.Read(make([]byte, 1)) // Ends when the client leaves.
+	})
+	if _, err := NewClient(path).Check(ctx, Request{}); !errors.Is(err, context.Canceled) {
+		t.Errorf("Check() after cancellation: %v", err)
+	}
+}

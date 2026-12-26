@@ -30,7 +30,7 @@ func TestWorkflowUsesOneSharedQualityDefinition(t *testing.T) {
 	assertContains(t, qualityWorkflow, "workflow_call:")
 	assertContains(t, qualityWorkflow, `CGO_ENABLED: "1"`)
 	assertContains(t, qualityWorkflow, "go-version-file: go.mod")
-	assertContains(t, qualityWorkflow, "sudo apt-get install --yes prometheus xz-utils")
+	assertContains(t, qualityWorkflow, "sudo apt-get install --yes libpam0g-dev prometheus xz-utils")
 	assertContains(t, qualityWorkflow, "make lint-install")
 	assertContains(t, qualityWorkflow, `REQUIRE_SHELLCHECK: "1"`)
 	assertContains(t, qualityWorkflow, `run: make ci-quality GOLANGCI_LINT="$(go env GOPATH)/bin/golangci-lint"`)
@@ -105,6 +105,42 @@ func TestFuzzWorkflowGeneratesInputsAndPreservesFailureEvidence(t *testing.T) {
 	assertNotContains(t, fuzzWorkflow, "GOCACHE: ${{ runner.temp }}")
 	assertNotContains(t, ciWorkflow, "make fuzz")
 	assertNotContains(t, qualityWorkflow, "make fuzz")
+}
+
+// The node report needs the PAM headers wherever a workflow builds the module.
+func TestWorkflowsInstallPAMHeaders(t *testing.T) {
+	root := repositoryRoot(t)
+	for _, tt := range []struct {
+		workflow, job, before, required string
+	}{
+		{workflow: "quality.yml", job: "quality", before: "Run shared quality gates", required: "libpam0g-dev"},
+		{workflow: "fuzz.yml", job: "fuzz", before: "Generate fuzz inputs", required: "libpam0g-dev"},
+		{workflow: "release.yml", job: "deb", before: "Build Debian package", required: "libpam0g-dev"},
+		{workflow: "release.yml", job: "rpm", before: "Build RPM package", required: "pam-devel"},
+	} {
+		t.Run(tt.workflow+" "+tt.job, func(t *testing.T) {
+			var document releaseWorkflowDocument
+			if err := yaml.Unmarshal([]byte(readFile(t, filepath.Join(root, ".github/workflows", tt.workflow))), &document); err != nil {
+				t.Fatal(err)
+			}
+			for _, step := range document.Jobs[tt.job].Steps {
+				if step.Name == tt.before {
+					break
+				}
+				if strings.Contains(step.Run, "install --") && slices.Contains(strings.Fields(step.Run), tt.required) {
+					return
+				}
+			}
+			t.Fatalf("no step before %q installs %s", tt.before, tt.required)
+		})
+	}
+}
+
+// Without the macro the PAM binding does not compile on EL8 and EL9, which no
+// Ubuntu job would notice.
+func TestReportBuildDefinesGNUSource(t *testing.T) {
+	makefile := readFile(t, filepath.Join(repositoryRoot(t), "Makefile"))
+	assertContains(t, makeTarget(t, makefile, "build-report"), "-D_GNU_SOURCE")
 }
 
 func TestWorkflowGateStepsCannotIgnoreFailures(t *testing.T) {

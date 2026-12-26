@@ -29,7 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install --yes prometheus xz-utils
+          sudo apt-get install --yes libpam0g-dev prometheus xz-utils
 
           archive="$(mktemp --suffix=.tar.xz)"
           extracted="$(mktemp --directory)"

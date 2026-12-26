@@ -8,6 +8,7 @@
 
 # Project name
 PROJECT_NAME = resman
+REPORT_NAME = resman-report
 VERSION = 1.43.0
 RELEASE = 1
 PROJECT_ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
@@ -51,6 +52,7 @@ DEPS_CORE_MODULES = \
 	github.com/golang-jwt/jwt/v5 \
 	github.com/mattn/go-sqlite3 \
 	github.com/modelcontextprotocol/go-sdk \
+	github.com/msteinert/pam/v2 \
 	github.com/prometheus/client_golang \
 	github.com/shirou/gopsutil/v3 \
 	github.com/tklauser/go-sysconf \
@@ -80,7 +82,7 @@ DEB_GO_LDFLAGS = -ldflags="-s -w -linkmode=external -extldflags=-Wl,-z,relro,-z,
 # PRIMARY TARGETS
 # ============================================================================
 
-.PHONY: all build clean test test-sendmail test-control-cycle-log-summary fuzz test-functional-smolvm-missing-io-startup test-functional-smolvm-mcp-filter-reload test-functional-smolvm-psi-refresh test-functional-smolvm-preflight \
+.PHONY: all build build-report clean test test-sendmail test-control-cycle-log-summary fuzz test-functional-smolvm-missing-io-startup test-functional-smolvm-mcp-filter-reload test-functional-smolvm-psi-refresh test-functional-smolvm-preflight \
 	test-functional-smolvm-unit test-functional-real-kernel-unit test-functional-real-kernel-psi test-functional-real-kernel-block-io test-functional-real-kernel-cpu-points test-functional-final test-functional-final-unit ci-quality ci-test verify-format verify-modules verify-promtool verify-shellcheck verify-contracts lint lint-required lint-install install uninstall rpm deb container-build container-run help
 
 .PHONY: test-functional-systemd239-unit test-functional-systemd239-qemu test-functional-io-device-weight-unit test-functional-io-device-weight-qemu test-functional-io-device-weight-attribution-qemu
@@ -100,6 +102,13 @@ build: deps
 	@echo "Building $(PROJECT_NAME)..."
 	$(GO) build $(GO_FLAGS) $(GO_LDFLAGS) $(GO_TAGS) -o $(PROJECT_NAME)
 	@echo "Build completed: ./$(PROJECT_NAME)"
+
+# Optional node report; needs the PAM headers (libpam0g-dev or pam-devel). The PAM
+# binding uses RTLD_NEXT, which glibc on EL8 and EL9 declares only for _GNU_SOURCE.
+build-report: deps
+	@echo "Building $(REPORT_NAME)..."
+	CGO_CFLAGS="$(CGO_CFLAGS) -D_GNU_SOURCE" $(GO) build $(GO_FLAGS) -ldflags="-s -w" $(GO_TAGS) -o $(REPORT_NAME) ./cmd/$(REPORT_NAME)
+	@echo "Build completed: ./$(REPORT_NAME)"
 
 # Multi-architecture release build
 release: deps test lint
@@ -591,7 +600,7 @@ container-run:
 # Clean build artifacts.
 clean:
 	@echo "Cleaning build artifacts..."
-	rm -rf $(PROJECT_NAME) $(PROJECT_NAME)-static
+	rm -rf $(PROJECT_NAME) $(PROJECT_NAME)-static $(REPORT_NAME)
 	rm -rf $(BUILD_DIR) $(DIST_DIR) coverage.out coverage.html
 	rm -rf $(PROJECT_NAME)-$(VERSION)
 	$(GO) clean
@@ -681,6 +690,7 @@ help:
 	@echo "Available targets:"
 	@echo "  DEVELOPMENT:"
 	@echo "    build        - Build the local binary"
+	@echo "    build-report - Build the optional node report (needs PAM headers)"
 	@echo "    release      - Build release binaries for multiple architectures"
 	@echo "    static       - Build a static binary"
 	@echo "    test         - Run unit tests"

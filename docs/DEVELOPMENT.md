@@ -52,7 +52,8 @@ make ci-quality    # the authoritative local, pull-request, main, and release ga
 `make ci-quality` verifies module tidiness, formatting, build, vet, the mechanical
 contracts, every tracked shell script with ShellCheck, the final-matrix failure
 semantics, `go test -race -cover ./...`, and golangci-lint without a fallback to vet.
-It requires `promtool` and a locally available golangci-lint; `make lint-install` is a
+It requires `promtool`, the PAM development headers (`libpam0g-dev` or `pam-devel`, for the
+node report) and a locally available golangci-lint; `make lint-install` is a
 convenience for installing the project-tested version, not a local version constraint.
 A missing local ShellCheck binary produces a visible warning, while CI installs it and
 sets `REQUIRE_SHELLCHECK=1` so the gate fails closed if it is unavailable. The reusable
@@ -1130,7 +1131,7 @@ archive without Git metadata, every file below the declared shipped paths is sca
 | Every production named struct declaring `sync.Mutex`, `sync.RWMutex`, or `operationgate.Gate` is recorded exactly once in the lock-boundary inventory | 15 | AST field/import scan matched to machine-readable inventory identifiers; test and generated files excluded; no call-graph proof |
 | systemd-owned user slices are mutated only through the runtime-only D-Bus adapter, except for its exact durable `IODeviceWeight` `MAJ:MIN default` completion; other raw user-slice cgroup paths and general unit lifecycle methods are forbidden | 14, 15 | AST scan of production literals, client imports, raw D-Bus members, control-group-path consumers and mutation calls; the adapter permits read-only cgroup verification, its guarded unit-file cleanup and one pinned device-weight reset writer |
 | PID relocation, origin/recovery state and the retired enforcement vocabulary cannot return | 3, 5, 16 | Repository-wide production-Go AST scan rejects direct, concatenated, variable-aliased and `fmt.Sprintf`-constructed `cgroup.procs` or `migration_enabled` strings plus the retired placement API identifiers |
-| PAM, `html/template`, go-echarts and `internal/nodereport` are imported only below `cmd/resman-report` and `internal/nodereport`; those trees import from this module only `internal/reportapi`, `internal/nodereport`, `internal/tlsconfig`, `internal/httpsecurity` and `internal/sdnotify`; `internal/reportapi` imports no package of this module | 22 | AST scan of direct imports in production Go files; package contents are not inspected |
+| PAM, `html/template`, go-echarts, `internal/nodereport` and subpackages of `cmd/resman-report` are imported only below `cmd/resman-report` and `internal/nodereport`; those trees import from this module only `internal/reportapi`, `internal/nodereport`, `internal/tlsconfig`, `internal/httpsecurity` and `internal/sdnotify`; `internal/reportapi` imports no package of this module | 22 | AST scan of direct imports in production Go files; package contents are not inspected |
 | go-sdk is at least v1.7.0; HTTP sets `Stateless: true`; no `MCPGODEBUG`, session storage, or pre-2026-07-28 revision | 11 | module and AST scan, with exact rejection literals allowlisted |
 | Shipped assets contain no stale port/namespace | 13 | scan ports `9100`/`9101` and case-insensitive obsolete product/namespace forms in shipped assets and production Go identifiers/string literals/comments, excluding historical RPM `%changelog` entries and checker fixtures |
 | Production comments, user-facing strings, build help, and current shipped documentation use English | 17 | conservative Italian-language lexical scan of production Go comments/string literals, the Makefile, and shipped assets, excluding test/checker fixtures and historical RPM/DEB changelogs |

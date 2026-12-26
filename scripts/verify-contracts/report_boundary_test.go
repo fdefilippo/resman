@@ -21,6 +21,8 @@ func TestReportBoundary(t *testing.T) {
 		{"go-echarts in daemon", "metrics/x.go", []string{"github.com/go-echarts/go-echarts/v2/charts"}, 1},
 		{"report web in state", "state/x.go", []string{module + "internal/nodereport/web"}, 1},
 		{"report root package in state", "state/x.go", []string{module + "internal/nodereport"}, 1},
+		{"report command subpackage in daemon", "internal/app/x.go", []string{module + "cmd/resman-report/assets"}, 1},
+		{"report command subpackage in main", "main.go", []string{module + "cmd/resman-report/assets"}, 1},
 		{"report command is not a prefix", "cmd/resman-reporter/main.go", []string{"html/template"}, 1},
 		{"report tree is not a prefix", "internal/nodereportx/x.go", []string{"html/template"}, 1},
 		{"database in report web", "internal/nodereport/web/x.go", []string{module + "database"}, 1},

@@ -37,6 +37,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Install PAM headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libpam0g-dev
+
       - name: Generate fuzz inputs
         shell: bash
         run: |
