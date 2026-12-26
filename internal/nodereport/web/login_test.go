@@ -110,6 +110,9 @@ func TestSignIn(t *testing.T) {
 			if log := f.logged(); b.cookies[sessionCookie] != "" || !strings.Contains(log, `level=ERROR msg="Sign-in unavailable" account=anna remote=192.0.2.7`) {
 				t.Fatalf("cookies = %v, log = %s", b.cookies, log)
 			}
+			if err := orDefault(tt.err, errors.New("resman-report-auth@")); strings.Contains(f.logged(), "<nil>") || !strings.Contains(f.logged(), err.Error()) {
+				t.Errorf("the log does not say where the reason is: %s", f.logged())
+			}
 		})
 	}
 

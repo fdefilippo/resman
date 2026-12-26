@@ -61,10 +61,15 @@ func (q inquiry) periodView(path string, keep url.Values) periodView {
 
 // address returns the address of the page at path as it was asked for.
 func (q inquiry) address(path string) string {
+	return address(path, q.periodQuery(), q.keep)
+}
+
+// periodQuery returns the parameters of the period, or none if they are not valid.
+func (q inquiry) periodQuery() url.Values {
 	if q.periodErr != nil {
-		return address(path, q.keep)
+		return nil
 	}
-	return address(path, q.period.query(), q.keep)
+	return q.period.query()
 }
 
 // address returns the address of a page with the parameters of several sets.

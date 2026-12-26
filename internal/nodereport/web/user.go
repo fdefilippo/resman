@@ -57,9 +57,7 @@ func (s *server) readUser(ctx context.Context, q inquiry, uid int) (userReport, 
 	}
 	users, err := s.API.CurrentUsers(ctx)
 	report.currentErr = err
-	if i := slices.IndexFunc(users, func(user reportapi.CurrentUser) bool { return user.UID == uid }); i >= 0 {
-		report.current = &users[i]
-	}
+	report.current = findUser(users, uid)
 	if report.historyErr = q.latest.historyError(); report.historyErr == nil {
 		report.historyErr = s.readUserSeries(ctx, q.period, &report)
 	}
@@ -126,13 +124,13 @@ type userView struct {
 	UID     int
 	Back    string // The list of all users.
 	Period  periodView
+	Live    userNow
 	History userHistory
 }
 
 type userHistory struct {
 	historyPart
 	Name     string
-	Now      *userNow // Nil when nothing is known about it.
 	Totals   []totalView
 	Charts   []*chartView
 	Notes    []string
@@ -141,8 +139,9 @@ type userHistory struct {
 
 // userNow is the current state of a user.
 type userNow struct {
-	Message  *message // Why it is unknown. The rest is then empty.
-	Observed bool     // If not, the rest is empty.
+	livePart
+	Observed bool // If not, the rest is empty.
+	Figures  []figure
 	Class    string
 	Limits   []limitView
 	IO       []figure
@@ -162,25 +161,26 @@ type totalView struct{ Name, Value, Detail, Samples string }
 func (s *server) user(w http.ResponseWriter, r *http.Request, current session.Session) {
 	text, file := strings.CutSuffix(r.PathValue("uid"), ".csv")
 	q := s.inquire(r)
-	uid, err := strconv.ParseUint(text, 10, 32)
-	if err != nil || strconv.FormatUint(uid, 10) != text { // One user has one address.
+	uid, valid := parseUID(text)
+	switch {
+	case !valid:
 		s.unknownUser(w, q, current, "This address does not contain a valid UID.")
-		return
+	case file:
+		s.userCSV(w, r, q, current, uid)
+	default:
+		s.userPage(w, r, q, current, uid)
 	}
-	if file {
-		s.userCSV(w, r, q, current, int(uid))
-		return
-	}
-	s.userPage(w, r, q, current, int(uid))
+}
+
+// parseUID accepts one spelling only, so one user has one address.
+func parseUID(text string) (int, bool) {
+	uid, err := strconv.ParseUint(text, 10, 32)
+	return int(uid), err == nil && strconv.FormatUint(uid, 10) == text
 }
 
 func (s *server) unknownUser(w http.ResponseWriter, q inquiry, current session.Session, reason string) {
-	back := "/users"
-	if q.periodErr == nil {
-		back = address(back, q.period.query())
-	}
 	s.render(w, http.StatusNotFound, "notice.html", "layout", noticeView{
-		layoutView: newLayoutView("/users", "Unknown user", q.latest, current), Message: &message{Text: reason}, Back: back,
+		layoutView: newLayoutView("/users", "Unknown user", q.latest, current), Message: &message{Text: reason}, Back: address("/users", q.periodQuery()),
 	})
 }
 
@@ -194,7 +194,7 @@ func neverRecorded(report userReport) string {
 
 func (s *server) userPage(w http.ResponseWriter, r *http.Request, q inquiry, current session.Session, uid int) {
 	path, name := "/users/"+strconv.Itoa(uid), "UID "+strconv.Itoa(uid)
-	view := userView{UID: uid, Back: "/users", Period: q.periodView(path, nil)}
+	view := userView{UID: uid, Back: address("/users", q.periodQuery()), Period: q.periodView(path, nil)}
 	if q.periodErr == nil {
 		ctx, cancel := context.WithTimeout(r.Context(), reportapi.HistoryTimeout)
 		defer cancel()
@@ -206,8 +206,11 @@ func (s *server) userPage(w http.ResponseWriter, r *http.Request, q inquiry, cur
 		if found := s.userName(ctx, q, report); found != "" {
 			name, view.Named = found, true
 		}
-		view.Back = address("/users", q.period.query())
+		view.Live = s.newUserNow(q, uid, report.current, report.currentErr)
 		view.History = s.newUserHistory(q, report, err, name)
+		if r.Header.Get("HX-Request") == "" {
+			view.History.sayOnce(view.Live.Message)
+		}
 	}
 	view.layoutView, view.Name = newLayoutView("/users", name, q.latest, current), name
 	s.renderSection(w, r, q, "user.html", view, view.History)
@@ -244,22 +247,15 @@ func (s *server) userName(ctx context.Context, q inquiry, report userReport) str
 func (s *server) newUserHistory(q inquiry, report userReport, err error, name string) userHistory {
 	path := "/users/" + strconv.Itoa(report.uid)
 	view := userHistory{historyPart: newHistoryPart(address(path, q.period.query()), q.latest, q.period, q.now, q.zone), Name: name}
-	if err != nil { // From the status, so the part has its message.
+	if err != nil { // From the status.
+		view.Message = nil // The live part explains it.
 		return view
-	}
-	view.Now = newUserNow(report.current)
-	if report.currentErr != nil {
-		s.historyMessage("current users", report.currentErr) // It logs the error.
-		view.Now = &userNow{Message: &message{Problem: true, Title: "The current state cannot be read now", Text: "The limits and I/O counters of this user are unknown. The log of resman-report has the reason."}}
 	}
 	switch {
 	case view.Message != nil: // There is no history at all.
 		return view
 	case report.historyErr != nil:
 		view.fail(s.historyMessage("series", report.historyErr), report.historyErr)
-		if report.currentErr != nil && daemonAway(report.historyErr) {
-			view.Now = nil // One message is enough.
-		}
 		return view
 	}
 	raw, rollup := q.latest.status.RawRetentionDays, q.latest.status.RollupRetentionDays
@@ -284,35 +280,27 @@ func (s *server) newUserHistory(q inquiry, report userReport, err error, name st
 	return view
 }
 
-func newUserNow(user *reportapi.CurrentUser) *userNow {
+// newUserNow describes the user now. Without one, err tells why, or there is no process.
+func (s *server) newUserNow(q inquiry, uid int, user *reportapi.CurrentUser, err error) userNow {
+	view := userNow{livePart: s.newLivePart(q, "/users/"+strconv.Itoa(uid)+"/live", err)}
 	if user == nil {
-		return &userNow{}
+		return view
 	}
 	limit := func(name string, state reportapi.LimitState) limitView {
 		return limitView{Name: name, Eligible: state.Eligible, Requested: state.Requested, Active: state.Active}
 	}
-	size := func(bytes *uint64) string {
-		if bytes == nil {
-			return unknown
-		}
-		value := float64(*bytes)
-		return formatBytes(&value)
+	view.Observed = true
+	view.explainCPU(user.CPUPercent == nil)
+	view.Figures = []figure{
+		{"CPU now, cores", formatCores(user.CPUPercent)}, {"Memory now", formatSize(user.MemoryBytes)}, {"Processes now", formatCounter(user.Processes)},
 	}
-	calls := func(count *uint64) string {
-		if count == nil {
-			return unknown
-		}
-		return formatCount(*count)
+	view.Class = cmp.Or(strings.ReplaceAll(user.CPUPointsClass, "_", " "), unknown)
+	view.Limits = []limitView{limit("CPU", user.CPU), limit("Memory", user.RAM), limit("I/O", user.IO)}
+	view.IO = []figure{
+		{"Read", formatSize(user.IOReadBytes)}, {"Written", formatSize(user.IOWriteBytes)},
+		{"Read calls", formatCounter(user.IOReadCalls)}, {"Write calls", formatCounter(user.IOWriteCalls)},
 	}
-	return &userNow{
-		Observed: true,
-		Class:    cmp.Or(strings.ReplaceAll(user.CPUPointsClass, "_", " "), unknown),
-		Limits:   []limitView{limit("CPU", user.CPU), limit("Memory", user.RAM), limit("I/O", user.IO)},
-		IO: []figure{
-			{"Read", size(user.IOReadBytes)}, {"Written", size(user.IOWriteBytes)},
-			{"Read calls", calls(user.IOReadCalls)}, {"Write calls", calls(user.IOWriteCalls)},
-		},
-	}
+	return view
 }
 
 // userTotals summarises the whole period.

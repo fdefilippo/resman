@@ -22,6 +22,10 @@ const (
 	historyInterval = 300
 
 	maxLatestDecisions = 10
+
+	// overviewTimeout bounds the history of the Overview. The usage of all users alone can
+	// take most of HistoryTimeout, and the three requests after it need up to 5 seconds each.
+	overviewTimeout = reportapi.HistoryTimeout + 10*time.Second
 )
 
 type overviewView struct {
@@ -73,11 +77,12 @@ type liveView struct {
 	Refresh int      // Seconds.
 	Message *message // If set, nothing else is known.
 
-	Limits []string // One line for each kind of limits in force.
-	Mode   string
-	Reason string // Why no limits are applied. Empty when they are.
-	Sample string
-	Zone   string
+	Limits  []string // One line for each kind of limits in force.
+	Mode    string
+	Reason  string // Why no limits are applied. Empty when they are.
+	Sample  string
+	Zone    string
+	Version string // Of the daemon. Empty if it does not say it.
 
 	CPU, Cores              string
 	Memory, MemoryShare     string
@@ -113,7 +118,7 @@ func newLiveView(latest snapshot, now time.Time, zone *time.Location) liveView {
 	limits(status.CPULimitsActive, status.CPULimitsSince, "CPU limits")
 	limits(status.ResourceLimitsActive, status.ResourceLimitsSince, "Memory and I/O limits")
 
-	view.Mode, view.Zone = status.EnforcementMode, zone.String()
+	view.Mode, view.Zone, view.Version = status.EnforcementMode, zone.String(), status.DaemonVersion
 	if status.EnforcementMode == "observation_only" {
 		view.Reason = status.EnforcementReason
 	}
@@ -161,6 +166,9 @@ type historyView struct {
 	Users        []usageRow
 	UserNotes    []string
 
+	HostMessage *message // Instead of the chart, like the next one.
+	HostChart   *chartView
+
 	ChartMessage *message
 	Chart        *chartView
 
@@ -200,7 +208,7 @@ func (s *server) readHistory(ctx context.Context, latest snapshot, period Period
 		return view
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, reportapi.HistoryTimeout)
+	ctx, cancel := context.WithTimeout(ctx, overviewTimeout)
 	defer cancel()
 	usage, err := s.API.Usage(ctx, period.Start, period.End)
 	switch {
@@ -219,6 +227,7 @@ func (s *server) readHistory(ctx context.Context, latest snapshot, period Period
 	if err == nil && beyond(period, now, latest.status.RollupRetentionDays) {
 		view.UserNotes = append(view.UserNotes, fmt.Sprintf("Samples older than %d days are not kept.", latest.status.RollupRetentionDays))
 	}
+	s.addHostCPU(ctx, &view, latest, period, now, zone)
 	s.addDecisions(ctx, &view, period, now, zone)
 	if beyond(period, now, latest.status.RawRetentionDays) {
 		view.DecisionNotes = append(view.DecisionNotes, fmt.Sprintf(decisionsRetention, latest.status.RawRetentionDays))
@@ -258,7 +267,7 @@ func (s *server) addUsers(ctx context.Context, view *historyView, usage reportap
 		view.UsersMessage = noUsers()
 		return
 	}
-	names := displayNames(usage.Users)
+	names := displayNames(usage.Users, usageIdentity)
 	for i, user := range usage.Users {
 		view.Users = append(view.Users, usageRow{
 			Name:       names[i],
@@ -303,6 +312,31 @@ func (s *server) addUsers(ctx context.Context, view *historyView, usage reportap
 	if len(usage.Users) > charted {
 		view.UserNotes = append(view.UserNotes, fmt.Sprintf("The chart shows the %d users with the highest average.", charted))
 	}
+}
+
+// addHostCPU draws the use of the host that the control cycles recorded, which are kept as
+// long as the decisions.
+func (s *server) addHostCPU(ctx context.Context, view *historyView, latest snapshot, period Period, now time.Time, zone *time.Location) {
+	answer, err := s.API.HostCPU(ctx, period.Start, period.End)
+	if err != nil {
+		view.HostMessage = s.historyMessage("host CPU", err)
+		return
+	}
+	series := []ChartSeries{{Name: "Host CPU", Points: answer.Series.Points}}
+	if _, _, found := pointBounds(series); !found {
+		view.HostMessage = &message{Title: "No host CPU use was recorded in this period", Text: "Perhaps ResMan was not running, or the values are no longer kept."}
+		return
+	}
+	bucket := answer.Series.Bucket
+	chart, err := newChartView("host-cpu", "Host CPU", "%", spanSeries(series, bucket, answer.Range), bucket, zone, formatNumber)
+	if err != nil {
+		view.HostMessage = s.historyMessage("host CPU chart", err)
+		return
+	}
+	if days := latest.status.RawRetentionDays; beyond(period, now, days) {
+		chart.Note = fmt.Sprintf("Host CPU values older than %d days are not kept.", days)
+	}
+	view.HostChart = chart
 }
 
 func (s *server) addDecisions(ctx context.Context, view *historyView, period Period, now time.Time, zone *time.Location) {

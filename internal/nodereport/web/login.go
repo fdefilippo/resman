@@ -110,7 +110,7 @@ func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, r, began)
 	default:
 		s.Throttle.Undo(attempt)
-		log.Error("Sign-in unavailable", "error", err)
+		log.Error("Sign-in unavailable", "error", unavailableCheck(err))
 		s.renderLogin(w, r, http.StatusServiceUnavailable, messageUnavailable)
 	}
 }

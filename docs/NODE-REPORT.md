@@ -18,7 +18,8 @@ source repository, explains the reasons.
 - A TLS certificate and its private key. There is no access without HTTPS, and the package
   creates no certificate.
 - `METRICS_DB_ENABLED=true` for everything about the past. It is `false` by default.
-  Without it, the report shows only the current state.
+  Without it, the report shows only the current state: the host on the Overview, and on the
+  page Users everybody who has a process now.
 
 ResMan stores no I/O history: the report shows the current I/O counters of a user, and for
 the past only how often an I/O limit was active.
@@ -98,6 +99,25 @@ After a new start some figures are missing:
   cycles: `POLLING_INTERVAL`, or `PSI_FALLBACK_INTERVAL` while PSI events trigger the cycles.
 - The history begins when the metrics database is enabled. In a chart, a single known
   sample is a dot, and a break in a line means that no sample is known.
+
+## Who uses the host now
+
+The page Users starts with the table "Now". It lists every observed user who has a process, with
+the CPU use in cores, the memory, the number of processes and the limits in force. Whoever uses
+most CPU comes first. A name leads to the page of that user, which has the same figures and the
+I/O counters. The table does not depend on the chosen period, and it does not need the metrics
+database.
+
+The table reads the values again by itself, normally every 30 seconds. ResMan measures the CPU use
+of a user between two looks at the processes. On the first look, and after a time in which nobody
+looked, it is therefore "unknown". It normally appears at the next refresh.
+
+If ResMan does not answer, the table says so. The history that is already on the page stays until
+its own refresh, every 5 minutes for the last 24 hours.
+
+The Overview has two charts for the chosen period: the CPU use of the host, in percent of all
+cores, and that of the three users with the highest average, in cores. The values of the host come
+from the control cycles. ResMan keeps them for `METRICS_DB_RETENTION_DAYS`, 30 days by default.
 
 ## Settings
 
@@ -216,8 +236,9 @@ A sign-in asks for one password. A second factor that needs another question doe
 
 During an outage of the directory service, a sign-in can fail although the password is right.
 The page then says that signing in is not available, with HTTP status 503. The rules of the host
-can also turn the outage into a refusal, which looks like a wrong password. This can happen on
-Debian, where `common-auth` ends in `pam_deny`.
+can also turn the outage into a refusal, which looks like a wrong password, with HTTP status 401.
+In our tests, a stopped SSSD had this effect on Enterprise Linux 8, 9 and 10 and on Debian 12. The
+journal has the answer of PAM.
 
 ## Units and exit codes
 
@@ -249,10 +270,10 @@ journalctl -u resman-report.service -u 'resman-report-auth@*'
 | `The listener cannot be opened` | Another program has the port, or the host does not have the address in `REPORT_BIND_HOST` |
 | `Report access checked`, `outcome=refused` | `reason` tells why: the password, the account, or no allowed group. Groups that the host does not know are named there |
 | `Report access checked`, `outcome=unavailable` | The check could not be completed. `reason` names PAM, the name service or ResMan |
-| `Sign-in unavailable` | The same from the side of the web service, or `resman-report-auth.socket` is not started, or too many people sign in at once |
+| `Sign-in unavailable` | The same from the side of the web service, or `resman-report-auth.socket` is not started, or too many people sign in at once. The field `error` names the cause, or the unit whose journal has it |
 | `Sign-in throttled` | Too many failures of the account or from its address. Wait |
 | `Session ended` | `reason` tells why. If it is only `the account was refused`, the line `Report access checked` with `operation=recheck` has the cause. If this always comes 5 minutes after the sign-in, a rule does not allow `resman-report-recheck` |
-| `Session check unavailable` | The repeated check of a user who is signed in could not be completed. The session goes on, until 30 minutes after the last successful check. The line `Report access checked` tells why |
+| `Session check unavailable` | The repeated check of a user who is signed in could not be completed. The session goes on, until 30 minutes after the last successful check. The line `Report access checked` tells why. If there is none, no check ran, and the field `error` of this line has the cause |
 | `ResMan is not reachable` | `resman` has stopped, or `REPORT_ALLOWED_GROUPS` is now empty. The pages come back by themselves |
 | `http: TLS handshake error`, or an `http2:` error of a connection | A browser or a scanner broke off, or does not accept the certificate. There is one such line a minute at most; `omitted_since_last` counts the others |
 

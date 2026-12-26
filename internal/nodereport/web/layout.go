@@ -83,7 +83,7 @@ func errorMessage(err error) *message {
 	switch {
 	case errors.Is(err, reportapi.ErrProtocolMismatch):
 		return &message{Problem: true, Title: "ResMan has another version",
-			Text: "The resman service and this report do not understand each other, usually after an update. Restart resman-report, and update it if that does not help."}
+			Text: "The resman service and this report do not understand each other, usually after an update. Restart resman first, then resman-report. If that does not help, install both packages in the same version."}
 	case errors.Is(err, errDatabaseClosed):
 		return &message{Problem: true, Title: "The history cannot be read", Text: "The resman service could not open the metrics database when it started. Its log has the reason."}
 	case errors.Is(err, reportapi.ErrHistoryDisabled):
@@ -136,6 +136,23 @@ func formatBytes(bytes *float64) string {
 	})
 }
 
+// formatSize writes an exact number of bytes.
+func formatSize(bytes *uint64) string {
+	if bytes == nil {
+		return unknown
+	}
+	value := float64(*bytes)
+	return formatBytes(&value)
+}
+
+// formatCounter writes a count that can be unknown.
+func formatCounter[T int | int64 | uint64](count *T) string {
+	if count == nil {
+		return unknown
+	}
+	return formatCount(*count)
+}
+
 // formatCount separates the thousands.
 func formatCount[T int | int64 | uint64](count T) string {
 	digits := fmt.Sprint(count)
@@ -176,21 +193,26 @@ func formatAge(age time.Duration) string {
 
 // displayNames returns a different name for each user. Accounts can share a name, and
 // one that no longer exists can have none.
-func displayNames(users []reportapi.UserUsage) []string {
+func displayNames[T any](users []T, identity func(T) (uid int, username string)) []string {
 	count := map[string]int{}
 	for _, user := range users {
-		count[user.Username]++
+		_, username := identity(user)
+		count[username]++
 	}
 	names := make([]string, len(users))
 	for i, user := range users {
+		uid, username := identity(user)
 		switch {
-		case user.Username == "":
-			names[i] = fmt.Sprintf("UID %d", user.UID)
-		case count[user.Username] > 1:
-			names[i] = fmt.Sprintf("%s (UID %d)", user.Username, user.UID)
+		case username == "":
+			names[i] = fmt.Sprintf("UID %d", uid)
+		case count[username] > 1:
+			names[i] = fmt.Sprintf("%s (UID %d)", username, uid)
 		default:
-			names[i] = user.Username
+			names[i] = username
 		}
 	}
 	return names
 }
+
+func usageIdentity(user reportapi.UserUsage) (int, string)     { return user.UID, user.Username }
+func currentIdentity(user reportapi.CurrentUser) (int, string) { return user.UID, user.Username }

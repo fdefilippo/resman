@@ -114,6 +114,7 @@ func (o userOrder) sorted(users []reportapi.UserUsage) []reportapi.UserUsage {
 type usersView struct {
 	layoutView
 	Period  periodView
+	Live    usersNow
 	History usersHistory
 }
 
@@ -142,8 +143,12 @@ func (s *server) users(w http.ResponseWriter, r *http.Request, current session.S
 	q, order := s.inquire(r), parseUserOrder(r.URL.Query())
 	q.keep = order.parameters()
 	view := usersView{layoutView: newLayoutView("/users", "Users", q.latest, current), Period: q.periodView("/users", q.keep)}
+	if r.Header.Get("HX-Request") == "" { // The table of the period is refreshed without the other one.
+		view.Live = s.readUsersNow(r.Context(), q)
+	}
 	if q.periodErr == nil {
 		view.History = s.readUsers(r.Context(), q, order)
+		view.History.sayOnce(view.Live.Message)
 	}
 	s.renderSection(w, r, q, "users.html", view, view.History)
 }
@@ -152,6 +157,10 @@ func (s *server) readUsers(ctx context.Context, q inquiry, order userOrder) user
 	view := usersHistory{
 		historyPart: newHistoryPart(q.address("/users"), q.latest, q.period, q.now, q.zone),
 		Title:       q.period.title(),
+	}
+	if q.latest.err != nil {
+		view.Message = nil // The live part explains it.
+		return view
 	}
 	if view.Message != nil {
 		return view
@@ -187,7 +196,7 @@ func (s *server) readUsers(ctx context.Context, q inquiry, order userOrder) user
 		view.Columns = append(view.Columns, one)
 	}
 	users := order.sorted(usage.Users)
-	for i, name := range displayNames(users) {
+	for i, name := range displayNames(users, usageIdentity) {
 		user := users[i]
 		view.Rows = append(view.Rows, userRow{Name: name, URL: userAddress(user.UID, q.period), Cells: []string{
 			strconv.Itoa(user.UID),

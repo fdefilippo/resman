@@ -26,7 +26,7 @@ func (f *fixture) busyHost() {
 		TimeZone: "Europe/Rome", SampledAt: f.now.Add(-8 * time.Second), EnforcementMode: "systemd_native", BlockReason: "none",
 		CPULimitsActive: true, CPULimitsSince: pointer(f.now.Add(-time.Hour)),
 		HostCPUPercent: pointer(81.4), TotalCores: 16, MemoryUsedMB: pointer(41984.0), MemoryTotalMB: pointer(65536.0),
-		ObservedUsers: 12, LimitedUsers: 3, CPULimitedUsers: 3, IOLimitedUsers: 1,
+		DaemonVersion: "1.2.3-4", ObservedUsers: 12, LimitedUsers: 3, CPULimitedUsers: 3, IOLimitedUsers: 1,
 		History: reportapi.HistoryAvailable, RawRetentionDays: 30, RollupRetentionDays: 365, ObservationMaxGapSeconds: 60,
 	}
 	f.usage = reportapi.Usage{TotalUsers: 2, Users: []reportapi.UserUsage{
@@ -46,7 +46,7 @@ func (f *fixture) busyHost() {
 	f.decisions.Decisions[3].BlockReason = "operator_requested_observation"
 	f.decisions.Decisions[4].BlockReason = "operator_requested_observation"
 	f.current = []reportapi.CurrentUser{{
-		UID: 1001, Username: "rossi", IOReadBytes: pointer(uint64(5 << 30)), IOReadCalls: pointer(uint64(12345)), CPUPointsClass: "best_effort",
+		UID: 1001, Username: "rossi", CPUPercent: pointer(520.0), MemoryBytes: pointer(uint64(12 << 30)), Processes: pointer(1412), IOReadBytes: pointer(uint64(5 << 30)), IOReadCalls: pointer(uint64(12345)), CPUPointsClass: "best_effort",
 		CPU: reportapi.LimitState{Eligible: true, Requested: true}, RAM: reportapi.LimitState{Eligible: true}, IO: reportapi.LimitState{Active: true},
 	}}
 	f.processes = reportapi.Processes{Processes: []reportapi.Process{
@@ -80,25 +80,26 @@ func TestOverview(t *testing.T) {
 		{
 			name: "normal data",
 			want: []string{
-				"CPU limits active since 09:00", "Mode systemd_native", "sample 8 s ago", "times in Europe/Rome",
+				"CPU limits active since 09:00", "Mode systemd_native", "sample 8 s ago", "times in Europe/Rome · ResMan 1.2.3-4",
 				"Host CPU 81 % 16 cores", "Host memory 41.0 / 64.0 GiB 64 % used", "Users observed 12", "Users with active limits 3 CPU 3 · memory 0 · I/O 1",
 				"25 Dec 2026 10:00 to 26 Dec 2026 10:00",
 				"rossi 5.20 8.70 12.5 GiB 34.2 % 2,740 of 2,740", "bianchi 1.30 3.00 unknown 0.0 % 2,610 of 2,640",
+				"Host CPU, %", "Start Host CPU 25 Dec 2026", "26 Dec 2026 07:00 unknown 26 Dec 2026 08:00 63.00 26 Dec 2026 09:00 unknown",
 				"CPU by user, cores", "26 Dec 2026 08:00 2.50 2.50", "26 Dec 2026 07:00 unknown unknown",
 				// The latest first, repeated cycles once, and cycles without a change not at all.
 				"09:00 activate Threshold exceeded: CPU 81.0% of host &gt;= 75% Requested: activate. Applied: none (operator_requested_observation). " +
 					"08:00 release All resources below release thresholds Requested: deactivate. Applied: deactivate. " +
 					"07:00 activate Threshold exceeded: CPU 78.0% of host &gt;= 75% Requested: activate. Applied: activate.",
 			},
-			without: []string{"Nothing changed", "82.0%", "are not kept", "Only the latest", "last control cycle"},
-			calls:   []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
+			without: []string{"Nothing changed", "82.0%", "are not kept", "no longer kept", "Only the latest", "last control cycle"},
+			calls:   []string{"usage", "series cpu_usage_percent [1001 1002]", "host CPU", "decisions"},
 		},
 		{
 			name:    "no users",
 			change:  func(f *fixture) { f.usage = reportapi.Usage{}; f.decisions = reportapi.Decisions{} },
 			want:    []string{"No user was recorded in this period", "No recorded control cycle activated or released limits"},
 			without: []string{"CPU by user"},
-			calls:   []string{"usage", "decisions"},
+			calls:   []string{"usage", "host CPU", "decisions"},
 		},
 		{
 			name: "no users in a period that is no longer kept",
@@ -111,7 +112,7 @@ func TestOverview(t *testing.T) {
 				"No user was recorded in this period", "or the samples are no longer kept", "Samples older than 90 days are not kept", "Decisions older than 30 days are not kept",
 			},
 			without: []string{"CPU limit active: share"},
-			calls:   []string{"usage", "decisions"},
+			calls:   []string{"usage", "host CPU", "decisions"},
 		},
 		{
 			name:    "history disabled",
@@ -157,12 +158,12 @@ func TestOverview(t *testing.T) {
 				f.history = map[string]error{"decisions": fmt.Errorf("%w: %w", reportapi.ErrUnreachable, context.DeadlineExceeded)}
 			},
 			want: []string{"Try again in a minute"}, without: []string{"not reachable"},
-			calls: []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
+			calls: []string{"usage", "series cpu_usage_percent [1001 1002]", "host CPU", "decisions"},
 		},
 		{
 			name:    "protocol mismatch",
 			change:  func(f *fixture) { f.statusErr = fmt.Errorf("%w: daemon 2", reportapi.ErrProtocolMismatch) },
-			want:    []string{"Restart resman-report"},
+			want:    []string{"Restart resman first, then resman-report. If that does not help, install both packages in the same version."},
 			without: []string{"Host CPU", "ResMan is not reachable"},
 		},
 		{
@@ -172,13 +173,13 @@ func TestOverview(t *testing.T) {
 			},
 			want:    []string{"Host CPU unknown cores unknown", "Host memory unknown", "no sample yet"},
 			without: []string{"0 %  ", "0 cores", "81 %", "control cycle, "},
-			calls:   []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
+			calls:   []string{"usage", "series cpu_usage_percent [1001 1002]", "host CPU", "decisions"},
 		},
 		{
 			name:   "host CPU of the last control cycle",
 			change: func(f *fixture) { f.status.HostCPUSampledAt = pointer(f.now.Add(-12 * time.Second)) },
 			want:   []string{"Host CPU 81 % 16 cores · last control cycle, 12 s ago Host memory"},
-			calls:  []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
+			calls:  []string{"usage", "series cpu_usage_percent [1001 1002]", "host CPU", "decisions"},
 		},
 		{
 			name: "host CPU of a control cycle, cores unknown",
@@ -186,13 +187,13 @@ func TestOverview(t *testing.T) {
 				f.status.HostCPUSampledAt, f.status.TotalCores = pointer(f.now.Add(-5*time.Minute)), 0
 			},
 			want:  []string{"Host CPU 81 % cores unknown · last control cycle, 5 min ago Host memory"},
-			calls: []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
+			calls: []string{"usage", "series cpu_usage_percent [1001 1002]", "host CPU", "decisions"},
 		},
 		{
 			name:   "partly unknown memory",
 			change: func(f *fixture) { f.status.MemoryUsedMB = nil },
 			want:   []string{"Host memory unknown of 64.0 GiB"},
-			calls:  []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
+			calls:  []string{"usage", "series cpu_usage_percent [1001 1002]", "host CPU", "decisions"},
 		},
 		{
 			name: "no limits",
@@ -202,7 +203,7 @@ func TestOverview(t *testing.T) {
 			},
 			want:    []string{"No limits active", "applies no limits", "operator_requested_observation"},
 			without: []string{"active since"},
-			calls:   []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
+			calls:   []string{"usage", "series cpu_usage_percent [1001 1002]", "host CPU", "decisions"},
 		},
 		{
 			name: "limits on every resource since another day",
@@ -212,41 +213,67 @@ func TestOverview(t *testing.T) {
 			},
 			want:    []string{"CPU limits active Memory and I/O limits active since 25 Dec 10:00"},
 			without: []string{"CPU limits active since"},
-			calls:   []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
+			calls:   []string{"usage", "series cpu_usage_percent [1001 1002]", "host CPU", "decisions"},
 		},
 		{
 			name:   "period too large",
 			path:   "/?period=30d",
 			change: func(f *fixture) { f.history = map[string]error{"usage": reportapi.ErrHistoryTooLarge} },
-			want:   []string{"Choose a shorter period", "09:00 activate"}, calls: []string{"usage", "decisions"},
+			want:   []string{"Choose a shorter period", "09:00 activate", "Host CPU, %"}, calls: []string{"usage", "host CPU", "decisions"},
 		},
 		{
 			name: "history busy",
 			change: func(f *fixture) {
 				f.history = map[string]error{"series": reportapi.ErrHistoryUnavailable, "decisions": reportapi.ErrHistoryUnavailable}
 			},
-			want: []string{"Try again", "rossi 5.20"}, without: []string{"METRICS_DB_ENABLED", "09:00 activate", "in time"},
-			calls: []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
+			want: []string{"Try again", "rossi 5.20", "Host CPU, % a break", "26 Dec 2026 08:00 63.00", "CPU by user, cores The history cannot be read now"}, without: []string{"METRICS_DB_ENABLED", "09:00 activate", "in time", "2.50 2.50"},
+			calls: []string{"usage", "series cpu_usage_percent [1001 1002]", "host CPU", "decisions"},
+		},
+		{
+			name:    "host CPU fails",
+			change:  func(f *fixture) { f.history = map[string]error{"host CPU": reportapi.ErrHistoryUnavailable} },
+			want:    []string{"Host CPU, % The history cannot be read now", "CPU by user, cores a break", "26 Dec 2026 08:00 2.50 2.50", "09:00 activate"},
+			without: []string{"63.00"},
+			calls:   []string{"usage", "series cpu_usage_percent [1001 1002]", "host CPU", "decisions"},
+		},
+		{
+			name: "no host CPU in the period",
+			change: func(f *fixture) {
+				f.hostCPU = func(_, _ time.Time) reportapi.Series { return reportapi.Series{Bucket: time.Hour} }
+			},
+			want:    []string{"Host CPU, % No host CPU use was recorded in this period", "CPU by user, cores a break"},
+			without: []string{"63.00"},
+			calls:   []string{"usage", "series cpu_usage_percent [1001 1002]", "host CPU", "decisions"},
+		},
+		{
+			name:    "daemon without a version",
+			change:  func(f *fixture) { f.status.DaemonVersion = "" },
+			want:    []string{"times in Europe/Rome Host CPU"},
+			without: []string{"· ResMan"},
+			calls:   []string{"usage", "series cpu_usage_percent [1001 1002]", "host CPU", "decisions"},
 		},
 		{
 			name:    "unexpected answer",
 			change:  func(f *fixture) { f.history = map[string]error{"decisions": errors.New("answered 500 secret detail")} },
 			want:    []string{"The log of resman-report has the reason"},
 			without: []string{"secret detail"},
-			calls:   []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
+			calls:   []string{"usage", "series cpu_usage_percent [1001 1002]", "host CPU", "decisions"},
 		},
 		{
 			name: "incomplete answers",
 			path: "/?period=12m",
 			change: func(f *fixture) {
 				f.status.RollupRetentionDays = 90
+				f.hostCPU = func(_, end time.Time) reportapi.Series {
+					return reportapi.Series{Bucket: 48 * time.Hour, Points: []reportapi.Point{{Start: end.Add(-48 * time.Hour), Value: known(63)}}}
+				}
 				f.usage.TotalUsers, f.usage.Truncated, f.decisions.LimitReached = 1200, true, true
 			},
 			want: []string{
 				"last 12 months", "Only the first 2 of 1,200 users", "Only the latest 5 control cycles", "back to 26 Dec 2026 07:00",
-				"Samples older than 90 days are not kept", "Decisions older than 30 days are not kept",
+				"Samples older than 90 days are not kept", "Decisions older than 30 days are not kept", "Host CPU values older than 30 days are not kept",
 			},
-			calls: []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
+			calls: []string{"usage", "series cpu_usage_percent [1001 1002]", "host CPU", "decisions"},
 		},
 		{
 			name: "invalid period", path: "/?period=custom&from=2026-12-09&to=2026-12-01", code: http.StatusBadRequest,
@@ -355,7 +382,7 @@ func TestOverviewFragments(t *testing.T) {
 		}
 	}
 	history := b.get("/overview/history?period=24h", htmx...).Body.String()
-	if !strings.Contains(history, "rossi") || strings.Contains(history, "<html") || strings.Contains(history, "Host CPU") || !strings.Contains(history, `hx-trigger="every 300s"`) {
+	if !strings.Contains(history, "rossi") || strings.Contains(history, "<html") || strings.Contains(history, "Users observed") || !strings.Contains(history, `hx-trigger="every 300s"`) {
 		t.Errorf("history fragment: %s", history)
 	}
 	// Only 24 hours change fast enough to be read again.
@@ -384,7 +411,7 @@ func TestPagesAreAccessible(t *testing.T) {
 		}
 	}
 	regions := regexp.MustCompile(`<[^>]*tabindex="0"[^>]*>`).FindAllString(page, -1)
-	if len(regions) != 2 {
+	if len(regions) != 3 {
 		t.Fatalf("scroll regions = %q", regions)
 	}
 	for _, region := range regions {

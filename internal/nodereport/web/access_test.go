@@ -200,6 +200,28 @@ func TestNeedlessRechecks(t *testing.T) {
 	})
 }
 
+// The service that checks accounts logs its reason itself.
+func TestUnavailableRecheckNamesTheJournal(t *testing.T) {
+	f := newFixture(t)
+	b := f.signedIn()
+	f.answer(authcheck.OutcomeUnavailable, nil)
+	for _, step := range []struct {
+		wait time.Duration
+		want string
+	}{
+		{5 * time.Minute, `msg="Session check unavailable"`},
+		{14 * time.Minute, `msg="Session check unavailable"`}, // Or the session would end without use.
+		{unconfirmedLimit - 19*time.Minute, `msg="Session ended"`},
+	} {
+		f.advance(step.wait)
+		b.get("/")
+		lines := strings.Split(strings.TrimSpace(f.logged()), "\n")
+		if last := lines[len(lines)-1]; !strings.Contains(last, step.want) || !strings.Contains(last, "resman-report-auth@") || strings.Contains(last, "<nil>") {
+			t.Errorf("after %v the log says: %s", step.wait, last)
+		}
+	}
+}
+
 func TestRecheckQueue(t *testing.T) {
 	f := newFixture(t)
 	b := f.signedIn()

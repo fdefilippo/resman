@@ -32,8 +32,8 @@ const (
 	readTimeout = 10 * time.Second
 	// answerTimeout bounds one request from its headers to the end of its answer.
 	// The slowest one waits for the daemon's status (10 s), for a turn to check the
-	// account (queueTime), for that check (30 s) and for all the history of its page
-	// (reportapi.HistoryTimeout).
+	// account (queueTime), for that check (30 s), for the users now (10 s) and for all the
+	// history of its page (overviewTimeout).
 	answerTimeout  = 2 * time.Minute
 	maxHeaderBytes = 16 << 10
 	// maxStreams bounds the requests that one connection has in progress. Each can hold a
@@ -44,8 +44,6 @@ const (
 
 // API reads the daemon. *reportapi.Client implements it.
 type API interface {
-	AccessPolicy(context.Context) (reportapi.AccessPolicy, error)
-	Listener(context.Context) (reportapi.Listener, error)
 	Status(context.Context) (reportapi.Status, error)
 	CurrentUsers(context.Context) ([]reportapi.CurrentUser, error)
 	Usage(ctx context.Context, start, end time.Time) (reportapi.Usage, error)
@@ -152,8 +150,10 @@ func (s *server) routes() []route {
 		{"GET /overview/live", s.signedIn(s.overviewLive)},
 		{"GET /overview/history", s.signedIn(s.overviewHistory)},
 		{"GET /users", s.signedIn(s.users)},
+		{"GET /users/live", s.signedIn(s.usersLive)},
 		{"GET /users.csv", s.signedIn(s.usersCSV)},
 		{"GET /users/{uid}", s.signedIn(s.user)}, // And /users/{uid}.csv.
+		{"GET /users/{uid}/live", s.signedIn(s.userLive)},
 		{"GET /decisions", s.signedIn(s.decisions)},
 		{"GET /decisions.csv", s.signedIn(s.decisionsCSV)},
 		{"GET /processes", s.signedIn(s.processes)},

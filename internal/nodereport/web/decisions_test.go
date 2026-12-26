@@ -122,7 +122,7 @@ func TestDecisionsAndProcesses(t *testing.T) {
 		})
 	}
 	f, _ := visit(t, "/processes", nil)
-	if want := "processes of <nil>, at least 1h0m0s, 1000 rows"; len(f.calls) == 0 || f.calls[0] != want {
+	if want := "processes of at least 1h0m0s, 1000 rows"; len(f.calls) == 0 || f.calls[0] != want {
 		t.Errorf("calls = %q, want %q", f.calls, want)
 	}
 }

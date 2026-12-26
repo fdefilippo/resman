@@ -110,6 +110,11 @@ func TestNamesAreEscaped(t *testing.T) {
 	}
 }
 
+// section returns a part of a page that is refreshed on its own, or "" if there is none.
+func section(page, id string) string {
+	return regexp.MustCompile(`(?s)<section id="` + id + `".*?</section>`).FindString(page)
+}
+
 func TestHistoryStates(t *testing.T) {
 	for _, path := range []string{"/users", "/users/1001", "/decisions", "/processes"} {
 		for _, tt := range []struct {
@@ -134,7 +139,8 @@ func TestHistoryStates(t *testing.T) {
 				if answer.Code != orDefault(tt.code, http.StatusOK) || !strings.Contains(text(page), tt.want) || strings.Count(page, "<h1") != 1 {
 					t.Errorf("status %d: %s", answer.Code, text(page))
 				}
-				if want := `hx-trigger="every ` + tt.refresh + `s"`; strings.Contains(page, "hx-trigger") != (tt.refresh != "") || tt.refresh != "" && !strings.Contains(page, want) {
+				history := section(page, "history")
+				if want := `hx-trigger="every ` + tt.refresh + `s"`; strings.Contains(history, "hx-trigger") != (tt.refresh != "") || tt.refresh != "" && !strings.Contains(history, want) {
 					t.Errorf("refresh is not %q", tt.refresh)
 				}
 			})
@@ -148,7 +154,7 @@ func TestHistoryRefresh(t *testing.T) {
 	b := f.signedIn()
 	address := regexp.MustCompile(`hx-get="([^"]+)"`)
 	for _, path := range []string{"/users?sort=memory&order=asc", "/users/1001", "/decisions", "/processes"} {
-		match := address.FindStringSubmatch(b.get(path).Body.String())
+		match := address.FindStringSubmatch(section(b.get(path).Body.String(), "history"))
 		if match == nil {
 			t.Fatalf("%s is not refreshed", path)
 		}
@@ -175,6 +181,7 @@ func TestPageLinks(t *testing.T) {
 		"/?period=7d":                          {"/users/1001?period=7d", "/users?period=7d", "/decisions?period=7d"},
 		"/users?period=7d&sort=user&order=asc": {"/users/1001?period=7d", "/users?order=asc&period=24h&sort=user", "/users?from=2026-12-19&order=asc&period=custom&sort=user&to=2026-12-26"},
 		"/users/1001?period=7d":                {"/users?period=7d", "/users/1001?period=30d"},
+		"/users":                               {"/users/1001?period=24h"},
 		"/processes?period=7d":                 {"/users/1001?period=7d"},
 	} {
 		page := strings.ReplaceAll(b.get(path).Body.String(), "&amp;", "&")
@@ -231,7 +238,7 @@ func TestUserPage(t *testing.T) {
 				"rossi", "UID 1001", "Times in Europe/Rome",
 				"CPU average, cores 2.50 highest 2.50 1 of 1 samples known", "CPU limit active", "Memory limit active", "I/O limit active",
 				"CPU, cores", "Processes, count", "Active limits, % of known samples", "26 Dec 2026 08:00 2.50",
-				"CPU Points class best effort",
+				"CPU now, cores 5.20 Memory now 12.0 GiB Processes now 1,412", "CPU Points class best effort",
 				"CPU yes yes no", "Memory yes no no", "I/O no no yes",
 				"Read 5.0 GiB Written unknown", "Read calls 12,345 Write calls unknown", "I/O history is not stored",
 			},
@@ -323,7 +330,7 @@ func TestUserPage(t *testing.T) {
 			name: "daemon stops", change: func(f *fixture) {
 				f.history = map[string]error{"current users": reportapi.ErrUnreachable, "series": reportapi.ErrUnreachable}
 			},
-			want: []string{"UID 1001", "ResMan is not reachable"}, without: []string{"Now"}, calls: series[:2],
+			want: []string{"UID 1001", "Now ResMan is not reachable"}, calls: series[:2],
 		},
 		{name: "not a number", path: "/users/root", code: http.StatusNotFound, want: []string{"Unknown user"}},
 		{name: "negative", path: "/users/-1", code: http.StatusNotFound, want: []string{"Unknown user"}},
@@ -392,7 +399,7 @@ func TestSlowUserName(t *testing.T) {
 
 // A chart is a part of "Over time" on the page of a user, but not on the Overview.
 func TestHeadingsOfCharts(t *testing.T) {
-	for path, want := range map[string]string{"/": `<h2 class="card-title">CPU by user, cores</h2>`, "/users/1001": `<h3 class="card-title">CPU, cores</h3>`} {
+	for path, want := range map[string]string{"/": `<h2 class="card-title">Host CPU, %</h2>`, "/?period=7d": `<h2 class="card-title">CPU by user, cores</h2>`, "/users/1001": `<h3 class="card-title">CPU, cores</h3>`} {
 		if _, answer := visit(t, path, nil); !strings.Contains(answer.Body.String(), want) {
 			t.Errorf("%s has no %s", path, want)
 		}

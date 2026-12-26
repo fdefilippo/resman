@@ -244,9 +244,9 @@ separate enable flag: the group list plus the systemd unit state are sufficient.
 - The source address is the peer's. `X-Forwarded-For` and similar headers are ignored.
 - Content Security Policy allows only same-origin scripts and styles, without
   `unsafe-inline` or `unsafe-eval`; images may also be `data:`, which Tabler's CSS uses.
-  Responses use `no-store`, `nosniff`, `frame-ancestors 'none'` and `no-referrer`. The few answers that Go's HTTP library writes by itself, for example to a
-  request without `Host` or with an unknown `Expect`, carry none of these headers and no
-  content of the report.
+  Responses use `no-store`, `nosniff`, `frame-ancestors 'none'` and `no-referrer`. The few
+  answers that Go's HTTP library writes by itself, for example to a request without `Host`
+  or with an unknown `Expect`, carry none of these headers and no content of the report.
 - Logins, refusals, logouts and CSV downloads are logged with the account and address.
   Passwords, session identifiers and CSRF tokens are never logged. The typed name of
   a failed sign-in can be a password typed in the wrong field. The web service logs it only
@@ -263,11 +263,12 @@ page names. Periods are 24 hours, 7 days, 30 days, 12 months and a custom range.
 +----------------------------------------------------------------------+
 | ResMan  host01   Overview  Users  Decisions  Processes    anna  Exit |
 +----------------------------------------------------------------------+
-| Mode systemd_native | Limits ACTIVE since 14:02 | Sample 8 s ago     |
+| Limits ACTIVE since 14:02 | Mode systemd_native | Sample 8 s ago     |
 | +-----------+ +-----------+ +---------------+ +--------------------+ |
 | | Host CPU  | | Memory    | | Users seen    | | Users limited      | |
 | | 81 %      | | 41/64 GB  | | 12            | | 3                  | |
 | +-----------+ +-----------+ +---------------+ +--------------------+ |
+| Host CPU, % (chart)               CPU by user, cores (chart)         |
 | Top users, last 24 hours                      [24h][7d][30d][12m]    |
 | user      CPU avg   CPU max  Memory avg  CPU limited  Known samples  |
 | rossi     6.2 cores 9.8      12.1 GB     34 %         2880 of 2880   |
@@ -282,24 +283,49 @@ which the daemon derives CPU use (`observation_max_gap_seconds` in its status) w
 shorter, but never more often than every 5 seconds. The history needs long queries, so only
 a page about the last 24 hours reads it again, every 5 minutes. For other periods it is as
 old as the page, which ends with the session after 15 minutes without activity. The history
-requests of a page run one after another and share one limit of 40 seconds. An automatic
-refresh that finds the session ended sends the whole page to the sign-in form.
+requests of a page run one after another, so a page uses one of the 8 places for them. They
+share one limit of 40 seconds, or 50 on the Overview, which asks for four: the usage of all
+users can take 30 seconds, and each of the others 5. An automatic refresh that finds the
+session ended sends the whole page to the sign-in form.
+
+The Overview has two charts for the chosen period, one beside the other: "Host CPU, %", from
+the control cycles, and "CPU by user, cores". They have separate requests, and one that fails
+leaves a message in the place of its own chart. The host values are kept as long as the
+decisions, and a chart of a longer period says so. The line about the state now also has the
+version of the daemon.
 
 The latest decisions come from at most 1000 control cycles. Cycles that kept the limits as
 they were, and cycles that repeat the previous one, are left out.
 
 | Page | Content |
 |---|---|
-| Overview | Enforcement mode, active limits, host CPU and memory, top users, latest decisions |
-| Users | Every observed user over a period: CPU, memory, processes, share of samples with each limit active, known samples; sortable |
-| User detail | CPU, memory, processes and active limits over time, with CPU Points class; current I/O counters |
+| Overview | Enforcement mode, active limits, host CPU and memory now; charts of the host CPU and of the top users; top users, latest decisions |
+| Users | Every user with a process now: CPU, memory, processes, limits in force. Every observed user over a period: CPU, memory, processes, share of samples with each limit active, known samples; sortable |
+| User detail | CPU, memory and processes now, with limits, CPU Points class and I/O counters; CPU, memory, processes and active limits over time |
 | Decisions | Terminal control cycles: decision, reason, outcome, block reason |
 | Processes | Sampled long-lived processes, with observed coverage and gaps |
 
 The Users table can be sorted by each column. Unknown values are last in both directions,
 and equal ones are in UID order. Links to another period keep the order, and the other way
 round. The other pages also refresh their history every 5 minutes for the last 24 hours,
-and only then; the current state of a user is read together with it.
+and only then.
+
+The table "Now" on the Users page comes before the one of the period. It has every user of the
+daemon's current observation, so it works without a history, and each name leads to the page
+of the user. The highest CPU use comes first, unknown values last, and equal ones are in the
+order of the names. Only limits that are observed in force are listed: a requested one is not
+(Rule 2). The page of one user starts with the same figures.
+
+These two parts refresh like the live state of the Overview, at the same interval and apart
+from the history. A refresh costs one request to the daemon for the users, beside the status
+that all sessions share for 5 seconds; neither reads the database. The daemon answers from its
+observation cache, so more readers do not make more scans of the processes. Focus and scroll
+position survive, and so do the table and the charts of the period. If the daemon does not
+answer, only this part says so.
+
+The CPU use of a user needs two observations of a process, as that of the host does. For a
+user there is no value of the last control cycle to show instead. The page then says "unknown"
+and, in one sentence, why and when the value appears.
 
 The Processes page lists processes that had run for at least one hour when last seen, and
 that were observed before the end of the period and after its start. Without that bound

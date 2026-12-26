@@ -9,7 +9,7 @@
 {{with .Message}}{{template "message" .}}{{else}}<p class="report-state">
 {{range .Limits}}<span class="badge bg-orange-lt">{{.}}</span>
 {{else}}<span class="badge bg-secondary-lt">No limits active</span>
-{{end}}<span class="text-secondary">Mode {{.Mode}} · {{.Sample}} · times in {{.Zone}}</span>
+{{end}}<span class="text-secondary">Mode {{.Mode}} · {{.Sample}} · times in {{.Zone}}{{with .Version}} · ResMan {{.}}{{end}}</span>
 </p>
 {{with .Reason}}<p class="text-secondary">ResMan only observes this host and applies no limits. Reason: {{.}}.</p>
 {{end}}<div class="row row-cards mb-3">
@@ -30,9 +30,16 @@
 {{end}}
 {{define "history"}}<section id="history" aria-label="History"{{template "refresh" .}}>
 {{with .Message}}{{template "message" .}}{{else}}{{if .Range}}<p class="text-secondary">{{.Range}}. {{.Read}}</p>
-{{with .Chart}}<div class="mb-3">{{template "chart" .}}</div>
-{{end}}{{with .ChartMessage}}{{template "message" .}}{{end}}
-<div class="row row-cards">
+{{$users := or .Chart .ChartMessage}}<div class="report-charts"><div class="row row-cards mb-3">
+<div class="{{if $users}}col-lg-6{{else}}col-12{{end}}">{{with .HostChart}}{{template "chart" .}}{{else}}<div class="card">
+<div class="card-header"><h2 class="card-title">Host CPU, %</h2></div>
+<div class="card-body">{{template "message" .HostMessage}}</div>
+</div>{{end}}</div>
+{{if $users}}<div class="col-lg-6">{{with .Chart}}{{template "chart" .}}{{else}}<div class="card">
+<div class="card-header"><h2 class="card-title">CPU by user, cores</h2></div>
+<div class="card-body">{{template "message" .ChartMessage}}</div>
+</div>{{end}}</div>
+{{end}}</div></div><div class="row row-cards">
 <div class="col-xl-7"><div class="card">
 <div class="card-header"><h2 class="card-title" id="users-title">Users, {{.Title}}</h2>
 <div class="card-actions"><a href="{{.AllUsers}}">All users</a></div></div>

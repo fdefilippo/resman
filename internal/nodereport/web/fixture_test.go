@@ -48,6 +48,7 @@ type fixture struct {
 	slowUsage bool // Usage lasts until its caller gives up.
 	current   []reportapi.CurrentUser
 	series    func(uid int, metric reportapi.SeriesMetric, start, end time.Time) reportapi.Series // Nil for one point.
+	hostCPU   func(start, end time.Time) reportapi.Series                                         // Nil for one point.
 	decisions reportapi.Decisions                                                                 // Oldest first.
 	maxCycles int                                                                                 // Of one answer, if not zero, instead of the limit of the request.
 	asked     []cycleRequest
@@ -133,6 +134,17 @@ func (a fakeAPI) UserSeries(_ context.Context, uids []int, metric reportapi.Seri
 	return result, err
 }
 
+func (a fakeAPI) HostCPU(_ context.Context, start, end time.Time) (reportapi.HostCPU, error) {
+	err := a.read("host CPU")
+	result := reportapi.HostCPU{Range: reportapi.Range{Start: start, End: end}}
+	if a.hostCPU != nil {
+		result.Series = a.hostCPU(start, end)
+	} else {
+		result.Series = reportapi.Series{Bucket: time.Hour, Points: []reportapi.Point{{Start: end.Add(-2 * time.Hour), Value: known(63)}}}
+	}
+	return result, err
+}
+
 func (a fakeAPI) Decisions(_ context.Context, start, end time.Time, limit int) (reportapi.Decisions, error) {
 	err := a.read("decisions")
 	a.asked = append(a.asked, cycleRequest{start, end, limit})
@@ -156,7 +168,7 @@ func (a fakeAPI) CurrentUsers(context.Context) ([]reportapi.CurrentUser, error) 
 }
 
 func (a fakeAPI) Processes(_ context.Context, query reportapi.ProcessQuery) (reportapi.Processes, error) {
-	err := a.read(fmt.Sprintf("processes of %v, at least %v, %d rows", query.UID, query.MinRuntime, query.Limit))
+	err := a.read(fmt.Sprintf("processes of at least %v, %d rows", query.MinRuntime, query.Limit))
 	if err == nil {
 		err = a.history["processes"]
 	}

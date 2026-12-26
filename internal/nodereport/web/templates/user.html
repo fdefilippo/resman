@@ -3,7 +3,7 @@
 <div class="text-secondary">{{if .Named}}UID {{.UID}} · {{end}}<a href="{{.Back}}">All users</a></div></div>
 {{template "period" .Period}}</div>
 {{template "period-form" .Period}}
-{{if not .Period.Message}}{{template "history" .History}}{{end}}
+{{if not .Period.Message}}{{template "live" .Live}}{{template "history" .History}}{{end}}
 {{end}}
 {{define "history"}}<section id="history" aria-label="{{.Name}}"{{template "refresh" .}}>
 {{template "read" .}}{{with .Message}}{{template "message" .}}{{end}}
@@ -18,10 +18,15 @@
 {{range .Charts}}<div class="col-lg-6">{{template "chart" .}}</div>
 {{end}}</div>
 </div>
-{{end}}{{with .Now}}<div class="report-now"><h2>Now</h2>
-{{if .Message}}{{template "message" .Message}}
-{{else if .Observed}}<div class="row row-cards">
-<div class="col-lg-6"><div class="card">
+{{end}}</section>
+{{end}}
+{{define "live"}}<section id="live" class="report-now" aria-label="Now"{{template "refresh" .}}>
+<h2>Now</h2>
+{{if .Message}}{{template "message" .Message}}{{else}}<p class="text-secondary">{{with .CPUNote}}{{.}} {{end}}{{.Read}}</p>
+{{if .Observed}}<div class="row row-cards mb-3">
+{{range .Figures}}<div class="col-6 col-lg-4"><div class="card card-sm"><div class="card-body"><div class="subheader">{{.Name}}</div>
+<div class="kpi">{{.Value}}</div></div></div></div>
+{{end}}<div class="col-lg-6"><div class="card">
 <div class="card-header"><h3 class="card-title">Limits</h3></div>
 <div class="card-body">CPU Points class <strong>{{.Class}}</strong></div>
 <table class="table card-table">
@@ -42,8 +47,7 @@
 <div class="card-footer text-secondary">Totals since each of these processes started. Calls are read and write system calls. I/O history is not stored: only the share of samples with an active I/O limit is.</div>
 </div></div>
 </div>
-{{else}}<p class="text-secondary">No process of this user is observed now, so there are no current limits or I/O counters.</p>
-{{end}}</div>
-{{end}}</section>
+{{else}}<p class="text-secondary">No process of this user is observed now, so there are no current figures, limits or I/O counters.</p>
+{{end}}{{end}}</section>
 {{end}}
 {{define "yes"}}{{if .}}yes{{else}}no{{end}}{{end}}

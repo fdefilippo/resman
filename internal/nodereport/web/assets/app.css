@@ -185,8 +185,13 @@
     width: 30%;
   }
 
-  .report-charts .row > div {
+  .report-charts .row > div,
+  .report-now .col-lg-6 {
     width: 50%;
+  }
+
+  .report-now .col-6 {
+    width: 33.333%;
   }
 
   /* So the four charts of a user fit on one page. */
@@ -204,7 +209,7 @@
   .card-sm,
   .report-charts,
   .report-charts .card,
-  .report-now,
+  .report-now .card,
   .decision {
     break-inside: avoid;
   }

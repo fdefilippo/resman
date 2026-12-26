@@ -125,11 +125,20 @@ func (s *server) recheck(id string, latest snapshot) {
 		log.Warn("Session ended", "reason", "the account was refused")
 	case s.now().Sub(current.CheckedAt) >= unconfirmedLimit:
 		s.Sessions.Delete(id)
-		log.Warn("Session ended", "reason", "the account could not be checked in time", "error", err)
+		log.Warn("Session ended", "reason", "the account could not be checked in time", "error", unavailableCheck(err))
 	default:
 		s.Sessions.Postpone(id)
-		log.Error("Session check unavailable", "last_accepted", current.CheckedAt, "error", err)
+		log.Error("Session check unavailable", "last_accepted", current.CheckedAt, "error", unavailableCheck(err))
 	}
+}
+
+// unavailableCheck returns why a check gave no decision. An answer without one has no
+// error here: the service that checks accounts logs its reason itself.
+func unavailableCheck(err error) error {
+	if err != nil {
+		return err
+	}
+	return errors.New("the access check was unavailable; the journal of resman-report-auth@ has the reason")
 }
 
 // askAgain waits for a turn, then checks the account from the address at sign-in.
