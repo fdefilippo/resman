@@ -35,7 +35,6 @@ import (
 	"github.com/fdefilippo/resman/config"
 	"github.com/fdefilippo/resman/internal/operationgate"
 	"github.com/fdefilippo/resman/internal/processactivity"
-	"github.com/fdefilippo/resman/internal/processidentity"
 	"github.com/fdefilippo/resman/internal/processpolicy"
 	"github.com/fdefilippo/resman/logging"
 	"github.com/shirou/gopsutil/v3/cpu"
@@ -73,6 +72,7 @@ type UserMetrics struct {
 	IOWriteOps                             uint64  // Total write-family syscalls reported by /proc/PID/io syscw
 	ExecutableIdentityUnavailableProcesses int     // Processes without a trustworthy /proc/PID/exe identity
 	IOUnavailableProcesses                 int     // Processes without a trustworthy I/O decision sample
+	MemoryUnavailableProcesses             int     // Processes without a usable PSS or RSS sample
 	EnforceableUsage                       ProcessSetMetrics
 }
 
@@ -91,6 +91,7 @@ type ProcessSetMetrics struct {
 	IODelta                                ProcessIODelta
 	ExecutableIdentityUnavailableProcesses int
 	IOUnavailableProcesses                 int
+	MemoryUnavailableProcesses             int
 }
 
 // ProcessIODelta contains the sum of per-process counter growth observed since
@@ -122,9 +123,10 @@ type processIOCounters struct {
 }
 
 type processIOSample struct {
-	startTime int64
-	counters  processIOCounters
-	sampledAt time.Time
+	startTime   int64
+	counters    processIOCounters
+	sampledAt   time.Time
+	unavailable bool
 }
 
 // procCache holds temporal CPU and I/O data for all PIDs.
@@ -155,6 +157,7 @@ type processUsage struct {
 	ioDelta                                ProcessIODelta
 	executableIdentityUnavailableProcesses int
 	ioUnavailableProcesses                 int
+	memoryUnavailableProcesses             int
 }
 
 func (u *processUsage) add(sample processUsage) {
@@ -170,6 +173,7 @@ func (u *processUsage) add(sample processUsage) {
 	u.ioDelta.WriteBytes += sample.ioDelta.WriteBytes
 	u.executableIdentityUnavailableProcesses += sample.executableIdentityUnavailableProcesses
 	u.ioUnavailableProcesses += sample.ioUnavailableProcesses
+	u.memoryUnavailableProcesses += sample.memoryUnavailableProcesses
 }
 
 func addProcessSample(data *userData, cfg *config.Config, executable, comm string, sample processUsage) processpolicy.Selection {
@@ -195,6 +199,7 @@ func processSetMetrics(usage processUsage, ema float64) ProcessSetMetrics {
 		IODelta:                                usage.ioDelta,
 		ExecutableIdentityUnavailableProcesses: usage.executableIdentityUnavailableProcesses,
 		IOUnavailableProcesses:                 usage.ioUnavailableProcesses,
+		MemoryUnavailableProcesses:             usage.memoryUnavailableProcesses,
 	}
 }
 
@@ -219,10 +224,6 @@ func boolCount(value bool) int {
 		return 1
 	}
 	return 0
-}
-
-func reportableProcFSFailure(err error) bool {
-	return err != nil && !processidentity.Vanished(err)
 }
 
 // emaCache stores EMA values per UID between cycles.
@@ -1327,6 +1328,7 @@ func (c *Collector) collectProcessMetrics(state *userMetricsSamplingState, procs
 		access: procFSAccessIODecision,
 		policy: "unknown_is_not_zero",
 	}
+	memoryFailures := procFSFailureSummary{access: "process_memory", policy: "unknown_is_not_zero"}
 
 	for _, raw := range c.readProcessSamples(procs, cfg) {
 		pid := raw.pid
@@ -1353,25 +1355,31 @@ func (c *Collector) collectProcessMetrics(state *userMetricsSamplingState, procs
 		startTime := int64(procStat.StartTicks)
 		cpuUsage := updateProcessCPUSample(state, pid, startTime, cpu.TimesStat{User: procStat.UserSeconds, System: procStat.SystemSeconds}, raw.sampledAt)
 		cpuAvg := processCPUAverageFromSample(procStat.UserSeconds+procStat.SystemSeconds, processAge, cfg.GetProcessMinAgeSeconds())
-		var ioDelta ProcessIODelta
-		ioUnavailable := false
-		if raw.ioErr == nil {
-			ioDelta = updateProcessIOSample(state, pid, startTime, raw.io, sampleTime)
-		} else {
-			if reportableProcFSFailure(raw.ioErr) {
-				ioUnavailable = true
-				ioFailures.record(int(pid), raw.ioErr)
-			}
-			discardProcessIOBaseline(state, pid)
+		ioDelta, ioUnavailable := recordProcessIO(state, pid, processIOSample{
+			startTime: startTime, counters: raw.io, sampledAt: sampleTime, unavailable: raw.ioErr != nil,
+		})
+		if raw.ioErr != nil {
+			// The lifetime guard has already ruled out an ordinary process exit.
+			ioFailures.record(int(pid), raw.ioErr)
+		}
+		if raw.memoryErr != nil {
+			memoryFailures.record(int(pid), raw.memoryErr)
 		}
 		activitySamples = append(activitySamples, processactivity.Sample{Identity: processactivity.Identity{BootID: c.processBootID, PID: int(pid), StartTicks: strconv.FormatUint(procStat.StartTicks, 10)}, UID: uid, Executable: raw.identity.Executable, ExecutableAvailable: raw.identityErr == nil, SampledAt: raw.sampledAt, RuntimeAvailable: runtimeAvailable, RuntimeSeconds: processAge, CPUSeconds: procStat.UserSeconds + procStat.SystemSeconds, CPUAvailable: true, MemoryBytes: raw.memoryBytes, MemorySource: raw.memorySource})
-		sample := processUsage{cpuUsage: cpuUsage, cpuUsageAvg: cpuAvg, processCount: 1, memoryUsage: raw.memoryBytes, ioReadBytes: raw.io.readBytes, ioWriteBytes: raw.io.writeBytes, ioReadOps: raw.io.readOps, ioWriteOps: raw.io.writeOps, ioDelta: ioDelta, executableIdentityUnavailableProcesses: boolCount(raw.identityErr != nil), ioUnavailableProcesses: boolCount(ioUnavailable)}
+		sample := processUsage{
+			cpuUsage: cpuUsage, cpuUsageAvg: cpuAvg, processCount: 1, memoryUsage: raw.memoryBytes,
+			ioReadBytes: raw.io.readBytes, ioWriteBytes: raw.io.writeBytes,
+			ioReadOps: raw.io.readOps, ioWriteOps: raw.io.writeOps, ioDelta: ioDelta,
+			executableIdentityUnavailableProcesses: boolCount(raw.identityErr != nil),
+			ioUnavailableProcesses:                 boolCount(ioUnavailable),
+			memoryUnavailableProcesses:             boolCount(raw.memoryErr != nil),
+		}
 		selection := addProcessSample(tempData[uid], cfg, raw.identity.Executable, raw.identity.Comm, sample)
 		if !selection.IdentityTrusted {
 			identityFailures.record(int(pid), raw.identityErr)
 		}
 	}
-	c.reportProcFSFailures(identityFailures, ioFailures)
+	c.reportProcFSFailures(identityFailures, ioFailures, memoryFailures)
 
 	// Convert to UserMetrics with username
 	for uid, data := range tempData {
@@ -1400,6 +1408,7 @@ func (c *Collector) collectProcessMetrics(state *userMetricsSamplingState, procs
 			IOWriteOps:                             data.observed.ioWriteOps,
 			ExecutableIdentityUnavailableProcesses: data.observed.executableIdentityUnavailableProcesses,
 			IOUnavailableProcesses:                 data.observed.ioUnavailableProcesses,
+			MemoryUnavailableProcesses:             data.observed.memoryUnavailableProcesses,
 			EnforceableUsage:                       processSetMetrics(data.enforceable, enforceableEMA),
 		}
 	}
@@ -1480,7 +1489,11 @@ func (c *Collector) GetAllUsersMemoryUsage() uint64 {
 }
 
 func (c *Collector) getProcessMemorySample(pid int, rss uint64, rssAvailable bool) (uint64, processactivity.MemorySource) {
-	file, err := os.Open(filepath.Join(c.procRoot(), strconv.Itoa(pid), "smaps_rollup"))
+	return readProcessMemory(c.procRoot(), pid, rss, rssAvailable)
+}
+
+func readProcessMemory(root string, pid int, rss uint64, rssAvailable bool) (uint64, processactivity.MemorySource) {
+	file, err := os.Open(filepath.Join(root, strconv.Itoa(pid), "smaps_rollup"))
 	if err == nil {
 		defer func() { _ = file.Close() }()
 		if pss, err := parseProcessPSS(file); err == nil {
@@ -1722,34 +1735,25 @@ func updateProcessCPUSample(state *userMetricsSamplingState, pid int32, startTim
 	return 0
 }
 
-func updateProcessIOSample(
-	state *userMetricsSamplingState,
-	pid int32,
-	startTime int64,
-	counters processIOCounters,
-	now time.Time,
-) ProcessIODelta {
-	if state == nil || state.process == nil {
-		return ProcessIODelta{}
-	}
-
+// recordProcessIO returns the interval delta and whether a failed read
+// invalidated either endpoint. A gap marker never supplies counter values.
+func recordProcessIO(state *userMetricsSamplingState, pid int32, current processIOSample) (ProcessIODelta, bool) {
 	state.process.mu.Lock()
 	defer state.process.mu.Unlock()
 
 	previous, exists := state.process.prevProcIO[pid]
-	state.process.prevProcIO[pid] = processIOSample{
-		startTime: startTime,
-		counters:  counters,
-		sampledAt: now,
+	state.process.prevProcIO[pid] = current
+	if !exists || previous.startTime != current.startTime {
+		return ProcessIODelta{}, current.unavailable
 	}
-	if !exists || previous.startTime != startTime {
-		return ProcessIODelta{}
+	if current.unavailable || previous.unavailable {
+		return ProcessIODelta{}, true
 	}
 
 	return ProcessIODelta{
-		ReadBytes:  monotonicCounterDelta(counters.readBytes, previous.counters.readBytes),
-		WriteBytes: monotonicCounterDelta(counters.writeBytes, previous.counters.writeBytes),
-	}
+		ReadBytes:  monotonicCounterDelta(current.counters.readBytes, previous.counters.readBytes),
+		WriteBytes: monotonicCounterDelta(current.counters.writeBytes, previous.counters.writeBytes),
+	}, false
 }
 
 func discardProcessIOBaseline(state *userMetricsSamplingState, pid int32) {

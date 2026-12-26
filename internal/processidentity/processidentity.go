@@ -47,11 +47,9 @@ func Read(procRoot string, pid int) (Identity, error) {
 	return identity, nil
 }
 
-// Vanished reports whether a procfs read failed only because the process
-// exited during the scan. The kernel returns ENOENT once the PID directory is
-// gone and ESRCH while the task is exiting or a zombie whose directory still
-// exists, so both mean "skip this PID" rather than an inspection failure
-// (resman-92x).
+// Vanished recognizes procfs errors consistent with exit (resman-92x).
+// For individual resources such as exe or io, these errors alone do not
+// establish that the process is gone. Check the process lifetime separately.
 func Vanished(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH)
 }

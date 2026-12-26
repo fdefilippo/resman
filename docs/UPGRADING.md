@@ -39,6 +39,20 @@ Read this document before installing the new package. Complete the required acti
 while ResMan is stopped; otherwise the service can correctly refuse startup before the
 operator-authored configuration has been recovered.
 
+## Corrected process accounting after main thread exit (unreleased)
+
+**Visible change.** When a process's main thread exits, the remaining threads
+still contribute CPU, memory and I/O to decisions. ResMan can report the
+executable identity as unavailable. Missing memory or I/O can delay release
+when the corresponding decision input is enabled.
+
+**Cause.** Linux can remove access to the leader's executable and address
+space before the process has finished. Earlier scans dropped the whole PID.
+
+**Action.** No configuration change is required. Check the process activity
+memory source and the decision reason when investigating incomplete coverage.
+Earlier samples are unchanged.
+
 ## ADDED: operational diagnostics (1.43.0)
 
 `resman --check --config FILE` now validates a required regular source with startup

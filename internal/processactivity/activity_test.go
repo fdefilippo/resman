@@ -116,14 +116,15 @@ func TestParseStatPreservesExactIdentity(t *testing.T) {
 	fields[0] = "S"
 	fields[11] = "100"
 	fields[12] = "50"
+	fields[17] = "3"
 	fields[19] = "9007199254740993"
 	fields[21] = "2"
 	body := "42 (job (with) spaces) " + strings.Join(fields, " ")
 	stat, err := ParseStat(body, 100)
-	if err != nil || stat.StartTicks != 9007199254740993 || stat.UserSeconds != 1 || stat.SystemSeconds != 0.5 {
+	if err != nil || stat.State != 'S' || stat.Threads != 3 || stat.StartTicks != 9007199254740993 || stat.UserSeconds != 1 || stat.SystemSeconds != 0.5 {
 		t.Fatalf("stat=%+v err=%v", stat, err)
 	}
-	for _, bad := range []string{"", "42 (bad) S 1", strings.Replace(body, "9007199254740993", "-1", 1)} {
+	for _, bad := range []string{"", "42 (bad) S 1", strings.Replace(body, "9007199254740993", "-1", 1), strings.Replace(body, " 3 ", " -1 ", 1), strings.Replace(body, ") S ", ") ZZ ", 1)} {
 		if _, err := ParseStat(bad, 100); err == nil {
 			t.Fatalf("invalid stat accepted: %s", bad)
 		}

@@ -502,21 +502,22 @@ type SystemMetrics struct {
 	AllUsersCount       int
 
 	// Per-resource eligible-user metrics.
-	CPUEligibleCPUUsage            float64 // Aggregate per-core percentage: 100 is one busy CPU.
-	CPUEligibleMemoryUsage         uint64
-	CPUEligibleUsersCount          int
-	RAMEligibleUsersCount          int
-	IOEligibleUsersCount           int
-	RAMEligibleUsageBytes          uint64
-	IOEligibleReadBPS              float64
-	IOEligibleWriteBPS             float64
-	IOEligibleReadBlockIOPS        float64
-	IOEligibleWriteBlockIOPS       float64
-	IOBlockIOPSSourceAvailable     bool
-	IOBlockIOPSDecisionAt          time.Time
-	IOBlockIOPSDevices             map[blockiops.Device]blockIOPSDeviceBounds
-	IOBlockIOPSUnavailableUsers    int
-	IOEligibleUnavailableProcesses int
+	CPUEligibleCPUUsage             float64 // Aggregate per-core percentage: 100 is one busy CPU.
+	CPUEligibleMemoryUsage          uint64
+	CPUEligibleUsersCount           int
+	RAMEligibleUsersCount           int
+	IOEligibleUsersCount            int
+	RAMEligibleUsageBytes           uint64
+	RAMEligibleUnavailableProcesses int
+	IOEligibleReadBPS               float64
+	IOEligibleWriteBPS              float64
+	IOEligibleReadBlockIOPS         float64
+	IOEligibleWriteBlockIOPS        float64
+	IOBlockIOPSSourceAvailable      bool
+	IOBlockIOPSDecisionAt           time.Time
+	IOBlockIOPSDevices              map[blockiops.Device]blockIOPSDeviceBounds
+	IOBlockIOPSUnavailableUsers     int
+	IOEligibleUnavailableProcesses  int
 
 	// Current procfs coverage failures across all observed processes.
 	ProcFSExecutableIdentityUnavailableProcesses int
@@ -657,6 +658,7 @@ func (m *Manager) collectSystemMetricsForPurpose(decisionSample bool) (*SystemMe
 			IOWriteOps:                             um.IOWriteOps,
 			ExecutableIdentityUnavailableProcesses: um.ExecutableIdentityUnavailableProcesses,
 			IOUnavailableProcesses:                 um.IOUnavailableProcesses,
+			MemoryUnavailableProcesses:             um.MemoryUnavailableProcesses,
 			EnforceableUsage:                       um.EnforceableUsage,
 		}
 		metrics.UserMetrics[uid] = corrected
@@ -669,6 +671,7 @@ func (m *Manager) collectSystemMetricsForPurpose(decisionSample bool) (*SystemMe
 		if corrected.EligibleForRAM {
 			metrics.RAMEligibleUsers = append(metrics.RAMEligibleUsers, uid)
 			metrics.RAMEligibleUsageBytes += um.EnforceableUsage.MemoryUsage
+			metrics.RAMEligibleUnavailableProcesses += um.EnforceableUsage.MemoryUnavailableProcesses
 		}
 		if corrected.EligibleForIO {
 			metrics.IOEligibleUsers = append(metrics.IOEligibleUsers, uid)

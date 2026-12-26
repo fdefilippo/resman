@@ -137,6 +137,7 @@ func (m *mockMetricsCollector) prepareUserMetrics(userMetrics map[int]*metrics.U
 				IOWriteOps:                             sample.IOWriteOps,
 				ExecutableIdentityUnavailableProcesses: sample.ExecutableIdentityUnavailableProcesses,
 				IOUnavailableProcesses:                 sample.IOUnavailableProcesses,
+				MemoryUnavailableProcesses:             sample.MemoryUnavailableProcesses,
 			}
 		}
 	}

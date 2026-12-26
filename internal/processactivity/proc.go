@@ -13,6 +13,8 @@ import (
 
 // ProcStat is one coherent kernel stat read; start ticks never pass through float64.
 type ProcStat struct {
+	State         byte
+	Threads       uint64
 	StartTicks    uint64
 	UserSeconds   float64
 	SystemSeconds float64
@@ -50,17 +52,24 @@ func ParseStat(body string, ticks float64) (ProcStat, error) {
 	if len(fields) < 22 {
 		return ProcStat{}, fmt.Errorf("truncated process stat")
 	}
-	// fields starts at field 3 (state): utime14, stime15, starttime22, rss24.
-	values := make([]uint64, 4)
-	for i, index := range []int{11, 12, 19, 21} {
+	if len(fields[0]) != 1 {
+		return ProcStat{}, fmt.Errorf("invalid process stat state")
+	}
+	// fields starts at field 3 (state): utime14, stime15, num_threads20, starttime22, rss24.
+	var values [5]uint64
+	for i, index := range []int{11, 12, 17, 19, 21} {
 		v, err := strconv.ParseUint(fields[index], 10, 64)
 		if err != nil {
 			return ProcStat{}, fmt.Errorf("invalid process stat field %d: %w", index+3, err)
 		}
 		values[i] = v
 	}
-	if values[3] > math.MaxUint64/uint64(os.Getpagesize()) {
+	if values[4] > math.MaxUint64/uint64(os.Getpagesize()) {
 		return ProcStat{}, fmt.Errorf("process RSS overflows bytes")
 	}
-	return ProcStat{StartTicks: values[2], UserSeconds: float64(values[0]) / ticks, SystemSeconds: float64(values[1]) / ticks, RSSBytes: values[3] * uint64(os.Getpagesize())}, nil
+	return ProcStat{
+		State: fields[0][0], Threads: values[2], StartTicks: values[3],
+		UserSeconds: float64(values[0]) / ticks, SystemSeconds: float64(values[1]) / ticks,
+		RSSBytes: values[4] * uint64(os.Getpagesize()),
+	}, nil
 }

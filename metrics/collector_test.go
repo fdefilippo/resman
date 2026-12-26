@@ -19,13 +19,11 @@ package metrics
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -34,25 +32,10 @@ import (
 	"github.com/shirou/gopsutil/v3/cpu"
 )
 
-func TestReportableProcFSFailureIgnoresProcessExitOnly(t *testing.T) {
-	tests := []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{name: "no error", err: nil, want: false},
-		{name: "process exited", err: fmt.Errorf("read procfs: %w", fs.ErrNotExist), want: false},
-		{name: "process exiting or zombie", err: &fs.PathError{Op: "read", Path: "/proc/42/io", Err: syscall.ESRCH}, want: false},
-		{name: "permission denied", err: fmt.Errorf("read procfs: %w", fs.ErrPermission), want: true},
-		{name: "malformed sample", err: errors.New("required counter missing"), want: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := reportableProcFSFailure(tt.err); got != tt.want {
-				t.Fatalf("reportableProcFSFailure(%v) = %t, want %t", tt.err, got, tt.want)
-			}
-		})
-	}
+// updateProcessIOSample supplies a successful read to counter-only tests.
+func updateProcessIOSample(state *userMetricsSamplingState, pid int32, startTime int64, counters processIOCounters, now time.Time) ProcessIODelta {
+	delta, _ := recordProcessIO(state, pid, processIOSample{startTime: startTime, counters: counters, sampledAt: now})
+	return delta
 }
 
 func TestProcFSFailureSummaryAggregatesPerAccessInsteadOfPerPID(t *testing.T) {

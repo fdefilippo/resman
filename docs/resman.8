@@ -36,8 +36,12 @@ Process exclusion list (PROCESS_EXCLUDE_LIST). Excluded processes remain in
 observed totals but do not contribute to CPU, RAM, or I/O decisions and are not
 moved into limited cgroups. Matching uses only the /proc/PID/exe basename;
 /proc/PID/comm is display-only because a process can rewrite it. If executable
-identity is unavailable, the process remains in observation and ResMan reports an
-explicit error. ResMan never moves a process; systemd-native limits apply to the
+identity is unavailable, the process remains in observation and decision inputs
+and ResMan reports an explicit error. If the main thread exits first, ResMan
+keeps the group CPU and I/O counters and samples shared memory once from a
+surviving thread when possible. Missing memory for an enforceable RAM-eligible
+process blocks release while RAM control is enabled.
+ResMan never moves a process; systemd-native limits apply to the
 authoritative user slice only when the complete resource authority is known.
 .IP \(bu
 Threshold time window to prevent false activations (CPU_THRESHOLD_DURATION)
@@ -368,7 +372,8 @@ An interval without a comparable user/unit/device baseline blocks global release
 The activation rule remains any-of and the release rule all-of.
 .PP
 An unavailable /proc/PID/io sample for an enforceable I/O-eligible process is
-unknown, not zero. Available rates remain a lower bound and may still prove an
+unknown. The first successful read after the gap establishes a new baseline.
+Available rates remain a lower bound and may still prove an
 activation threshold exceeded. Otherwise resman maintains the current state;
 active limits are never released from an incomplete I/O sample. Current
 coverage failures are exported through
