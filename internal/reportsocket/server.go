@@ -33,6 +33,8 @@ const (
 	// historyAnswerTimeout ends a history request early enough to tell its client
 	// why, before reportapi.HistoryTimeout cuts the connection on both sides.
 	historyAnswerTimeout = reportapi.HistoryTimeout - 5*time.Second
+	// requestPoll is how often Stop looks whether the last request ended.
+	requestPoll = 5 * time.Millisecond
 )
 
 // Source supplies the observations that the socket serves. Implementations must
@@ -186,7 +188,7 @@ func (s *Server) Stop(ctx context.Context) error {
 	defer leave()
 	s.stopped = true
 	err = s.close(ctx)
-	if count := s.requests.Load(); count > 0 {
+	if count := s.waitForRequests(ctx); count > 0 {
 		err = errors.Join(err, fmt.Errorf("%d report requests are still running", count))
 	}
 	if err != nil {
@@ -195,6 +197,25 @@ func (s *Server) Stop(ctx context.Context) error {
 	}
 	s.setState(readiness.Disabled)
 	return nil
+}
+
+// waitForRequests waits until no request runs, on this socket or an earlier one,
+// and returns how many still run when ctx expires. It looks at the counter first:
+// close may have used up ctx while the last request ended.
+func (s *Server) waitForRequests(ctx context.Context) int64 {
+	ticker := time.NewTicker(requestPoll)
+	defer ticker.Stop()
+	for {
+		count := s.requests.Load()
+		if count == 0 {
+			return 0
+		}
+		select {
+		case <-ctx.Done():
+			return count
+		case <-ticker.C:
+		}
+	}
 }
 
 func (s *Server) open() error {
@@ -247,7 +268,8 @@ func (e *endpoint) finished() bool {
 
 // close stops accepting, cancels the history requests, lets the others finish
 // until ctx expires, then disconnects their clients. A handler still running after
-// that only reads, and Stop reports it. The caller holds the lifecycle gate.
+// that only reads; Stop waits for it while its own ctx lasts, then reports it. The
+// caller holds the lifecycle gate.
 func (s *Server) close(ctx context.Context) error {
 	closed := s.running
 	if closed == nil {

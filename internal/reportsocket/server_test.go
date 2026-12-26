@@ -577,6 +577,40 @@ func TestStopReportsRequestsStillRunning(t *testing.T) {
 	}
 }
 
+// A handler outlives the connection that Apply or Stop cuts. Stop must wait for
+// one of an earlier socket too, and not report it while it still has time to end.
+func TestStopWaitsForRequestsOfAnEarlierSocket(t *testing.T) {
+	path := socketPath(t)
+	source := &stubSource{block: make(chan struct{}), begun: make(chan struct{}, 1)}
+	server, _ := newTestServer(t, path, 0, source)
+	mustApply(t, server, reportSettings("wheel"))
+	result := make(chan error, 1)
+	go func() {
+		_, err := reportapi.NewClient(path).Status(context.Background())
+		result <- err
+	}()
+	<-source.begun
+	mustApply(t, server, reportSettings())
+	stopped := make(chan error, 1)
+	go func() { stopped <- server.Stop(t.Context()) }()
+	select {
+	case err := <-stopped:
+		t.Errorf("Stop() returned %v before the running request ended", err)
+		close(source.block)
+	case <-time.After(50 * time.Millisecond):
+		close(source.block)
+		if err := <-stopped; err != nil {
+			t.Errorf("Stop() error = %v after the request ended", err)
+		}
+	}
+	if err := <-result; !errors.Is(err, reportapi.ErrUnreachable) {
+		t.Errorf("interrupted request error = %v", err)
+	}
+	for server.requests.Load() > 0 {
+		runtime.Gosched()
+	}
+}
+
 func TestDisablingDisconnectsRunningRequests(t *testing.T) {
 	path := socketPath(t)
 	source := &stubSource{block: make(chan struct{}), begun: make(chan struct{}, 1)}
