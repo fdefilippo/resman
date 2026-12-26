@@ -401,10 +401,10 @@ func TestUpdateProcessCPUSampleCountsConsecutiveDelta(t *testing.T) {
 	state := newUserMetricsSamplingState()
 	now := time.Now()
 
-	if got := updateProcessCPUSample(state, 42, 1000, cpu.TimesStat{User: 1, System: 1}, now); got != 0 {
+	if got, _ := updateProcessCPUSample(state, 42, 1000, cpu.TimesStat{User: 1, System: 1}, now); got != 0 {
 		t.Fatalf("first sample = %f, want 0", got)
 	}
-	got := updateProcessCPUSample(state, 42, 1000, cpu.TimesStat{User: 2.5, System: 1.5}, now.Add(time.Second))
+	got, _ := updateProcessCPUSample(state, 42, 1000, cpu.TimesStat{User: 2.5, System: 1.5}, now.Add(time.Second))
 	if got != 200 {
 		t.Fatalf("second sample = %f, want 200", got)
 	}
@@ -415,10 +415,10 @@ func TestUpdateProcessCPUSampleWaitsForReliableElapsedTime(t *testing.T) {
 	now := time.Now()
 
 	updateProcessCPUSample(state, 42, 1000, cpu.TimesStat{User: 1}, now)
-	if got := updateProcessCPUSample(state, 42, 1000, cpu.TimesStat{User: 1.5}, now.Add(500*time.Millisecond)); got != 0 {
+	if got, _ := updateProcessCPUSample(state, 42, 1000, cpu.TimesStat{User: 1.5}, now.Add(500*time.Millisecond)); got != 0 {
 		t.Fatalf("sub-second CPU delta = %f, want 0", got)
 	}
-	got := updateProcessCPUSample(state, 42, 1000, cpu.TimesStat{User: 2}, now.Add(time.Second))
+	got, _ := updateProcessCPUSample(state, 42, 1000, cpu.TimesStat{User: 2}, now.Add(time.Second))
 	if got != 100 {
 		t.Fatalf("CPU delta after one second = %f, want 100", got)
 	}
@@ -429,11 +429,11 @@ func TestUpdateProcessCPUSampleResetsReusedPID(t *testing.T) {
 	now := time.Now()
 	updateProcessCPUSample(state, 42, 1000, cpu.TimesStat{User: 1}, now)
 
-	got := updateProcessCPUSample(state, 42, 2000, cpu.TimesStat{User: 20}, now.Add(time.Second))
+	got, _ := updateProcessCPUSample(state, 42, 2000, cpu.TimesStat{User: 20}, now.Add(time.Second))
 	if got != 0 {
 		t.Fatalf("first sample for reused PID = %f, want 0", got)
 	}
-	got = updateProcessCPUSample(state, 42, 2000, cpu.TimesStat{User: 21}, now.Add(2*time.Second))
+	got, _ = updateProcessCPUSample(state, 42, 2000, cpu.TimesStat{User: 21}, now.Add(2*time.Second))
 	if got != 100 {
 		t.Fatalf("second sample for reused PID = %f, want 100", got)
 	}
@@ -450,7 +450,7 @@ func TestUpdateProcessCPUSampleRetainsBaselinesAboveLegacyLimit(t *testing.T) {
 	if got := len(state.process.prevProcCPU); got != processCount {
 		t.Fatalf("process cache size = %d, want %d", got, processCount)
 	}
-	got := updateProcessCPUSample(state, 1, 1, cpu.TimesStat{User: 2}, now.Add(time.Second))
+	got, _ := updateProcessCPUSample(state, 1, 1, cpu.TimesStat{User: 2}, now.Add(time.Second))
 	if got != 100 {
 		t.Fatalf("CPU delta after cache growth = %f, want 100", got)
 	}
@@ -495,7 +495,7 @@ func TestObservationSamplesDoNotAdvanceDecisionTemporalState(t *testing.T) {
 				calculateEMA(observationState, 1000, float64(90+i))
 			}
 
-			cpuUsage := updateProcessCPUSample(
+			cpuUsage, _ := updateProcessCPUSample(
 				decisionState,
 				42,
 				1000,
@@ -692,10 +692,10 @@ func TestRetainProcessBaselinesCompactsExitedProcesses(t *testing.T) {
 		t.Fatalf("process I/O cache size = %d, want 2", got)
 	}
 
-	if got := updateProcessCPUSample(state, 1, 1, cpu.TimesStat{User: 2}, now.Add(time.Second)); got != 100 {
+	if got, _ := updateProcessCPUSample(state, 1, 1, cpu.TimesStat{User: 2}, now.Add(time.Second)); got != 100 {
 		t.Fatalf("retained process CPU delta = %f, want 100", got)
 	}
-	if got := updateProcessCPUSample(state, 2, 2, cpu.TimesStat{User: 2}, now.Add(time.Second)); got != 0 {
+	if got, _ := updateProcessCPUSample(state, 2, 2, cpu.TimesStat{User: 2}, now.Add(time.Second)); got != 0 {
 		t.Fatalf("removed process CPU delta = %f, want 0", got)
 	}
 	if got := updateProcessIOSample(state, 1, 1, processIOCounters{writeBytes: 2}, now.Add(time.Second)); got.WriteBytes != 1 {
@@ -1452,7 +1452,7 @@ func TestCleanupPreservesActiveProcessBaselinesAcrossLongSamplingCadences(t *tes
 			}
 			collector.cleanupCacheAt(startedAt.Add(tt.gap))
 
-			cpuUsage := updateProcessCPUSample(
+			cpuUsage, _ := updateProcessCPUSample(
 				state,
 				pid,
 				startTime,
@@ -1511,7 +1511,7 @@ func TestReloadedCacheTTLAndCadencePreserveTheirOwningState(t *testing.T) {
 	if value, valid := collector.getFromCache("new-epoch"); !valid || value != "new" {
 		t.Fatalf("reloaded one-hour cache entry = (%v, %v), want retained", value, valid)
 	}
-	if got := updateProcessCPUSample(
+	if got, _ := updateProcessCPUSample(
 		collector.decisionState,
 		pid,
 		startTime,

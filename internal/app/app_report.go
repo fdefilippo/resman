@@ -171,7 +171,8 @@ func (s *reportSource) CurrentUsers(ctx context.Context) ([]reportapi.CurrentUse
 			UID:      uid,
 			Username: sample.Username,
 			// A new process has no CPU interval yet, but the others still measure
-			// the user. Only a user without any interval has unknown usage.
+			// the user. Usage is unknown when no process has a current interval, as
+			// on the first read after the report was left closed.
 			CPUPercent:   knownIf(sample.CPUUnavailableProcesses < sample.ProcessCount, sample.CPUUsage),
 			MemoryBytes:  &sample.MemoryUsage,
 			Processes:    &sample.ProcessCount,

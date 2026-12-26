@@ -108,7 +108,7 @@ func BenchmarkProcessReadPath240(b *testing.B) {
 						if err != nil {
 							b.Fatal(err)
 						}
-						_ = updateProcessCPUSample(c.decisionState, int32(pid), int64(stat.StartTicks), cpu.TimesStat{User: stat.UserSeconds, System: stat.SystemSeconds}, time.Now())
+						_, _ = updateProcessCPUSample(c.decisionState, int32(pid), int64(stat.StartTicks), cpu.TimesStat{User: stat.UserSeconds, System: stat.SystemSeconds}, time.Now())
 						_ = processCPUAverageFromSample(stat.UserSeconds+stat.SystemSeconds, 1000000-float64(stat.StartTicks)/c.processClockTicks, 60)
 						_, _ = c.getProcessMemorySample(pid, stat.RSSBytes, true)
 						guard, err := c.readProcessStat(root, pid, c.processClockTicks)
@@ -237,7 +237,8 @@ func (c *Collector) getProcessCPUUsageSimpleWithHandle(state *userMetricsSamplin
 		return 0
 	}
 	startTime, _ := proc.CreateTime()
-	return updateProcessCPUSample(state, pid32, startTime, *times, time.Now())
+	usage, _ := updateProcessCPUSample(state, pid32, startTime, *times, time.Now())
+	return usage
 }
 
 // BenchmarkCollectCurrentProcReadOnly reads the current host process population.

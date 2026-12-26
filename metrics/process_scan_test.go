@@ -236,19 +236,19 @@ func TestProcessZeroStartTicksPreserveDeltasAndDetectReuse(t *testing.T) {
 	updateProcessCPUSample(state, 42, 0, first, at)
 	updateProcessIOSample(state, 42, 0, processIOCounters{writeBytes: 100}, at)
 	updateProcessCPUSample(state, 43, 7, first, at)
-	if got := updateProcessCPUSample(state, 42, 0, cpu.TimesStat{User: 2}, at.Add(time.Second)); got != 100 {
+	if got, _ := updateProcessCPUSample(state, 42, 0, cpu.TimesStat{User: 2}, at.Add(time.Second)); got != 100 {
 		t.Fatalf("zero start CPU delta=%v", got)
 	}
 	if got := updateProcessIOSample(state, 42, 0, processIOCounters{writeBytes: 150}, at.Add(time.Second)); got.WriteBytes != 50 {
 		t.Fatalf("zero start IO delta=%+v", got)
 	}
-	if got := updateProcessCPUSample(state, 42, 1, cpu.TimesStat{User: 20}, at.Add(2*time.Second)); got != 0 {
+	if got, _ := updateProcessCPUSample(state, 42, 1, cpu.TimesStat{User: 20}, at.Add(2*time.Second)); got != 0 {
 		t.Fatalf("reuse inherited zero-start CPU: %v", got)
 	}
 	if got := updateProcessIOSample(state, 42, 1, processIOCounters{writeBytes: 900}, at.Add(2*time.Second)); got.WriteBytes != 0 {
 		t.Fatalf("reuse inherited zero-start IO: %+v", got)
 	}
-	if got := updateProcessCPUSample(state, 43, 7, cpu.TimesStat{User: 3}, at.Add(2*time.Second)); got != 100 {
+	if got, _ := updateProcessCPUSample(state, 43, 7, cpu.TimesStat{User: 3}, at.Add(2*time.Second)); got != 100 {
 		t.Fatalf("unrelated PID baseline changed: %v", got)
 	}
 }

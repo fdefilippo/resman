@@ -73,7 +73,7 @@ type UserMetrics struct {
 	IOWriteOps                             uint64  // Total write-family syscalls reported by /proc/PID/io syscw
 	ExecutableIdentityUnavailableProcesses int     // Processes without a trustworthy /proc/PID/exe identity
 	IOUnavailableProcesses                 int     // Processes without a trustworthy I/O decision sample
-	CPUUnavailableProcesses                int     // Processes that contribute no CPU because no usable interval exists yet
+	CPUUnavailableProcesses                int     // Processes without a current CPU interval: no baseline, or an observation baseline that is too old
 	EnforceableUsage                       ProcessSetMetrics
 }
 
@@ -1339,6 +1339,14 @@ func (c *Collector) collectProcessMetrics(state *userMetricsSamplingState, procs
 	systemUptimeSeconds, uptimeAvailable := c.getSystemUptimeSeconds()
 	cfg := c.getConfig()
 
+	// Nothing but its readers advances the observation baseline, so an old one
+	// yields a long average instead of current usage. The usage itself keeps its
+	// meaning for every consumer; only its availability is withdrawn.
+	var cpuMaxGap time.Duration
+	if state == c.observationState {
+		cpuMaxGap = c.observationCPUSampleMaxGap()
+	}
+
 	seenPIDs := make(map[int32]struct{}, len(procs))
 	identityFailures := procFSFailureSummary{
 		access: procFSAccessExecutableIdentity,
@@ -1372,8 +1380,8 @@ func (c *Collector) collectProcessMetrics(state *userMetricsSamplingState, procs
 			processAge = 0
 		}
 		startTime := int64(procStat.StartTicks)
-		cpuAvailable := hasProcessCPUInterval(state, pid, startTime, raw.sampledAt)
-		cpuUsage := updateProcessCPUSample(state, pid, startTime, cpu.TimesStat{User: procStat.UserSeconds, System: procStat.SystemSeconds}, raw.sampledAt)
+		cpuUsage, cpuInterval := updateProcessCPUSample(state, pid, startTime, cpu.TimesStat{User: procStat.UserSeconds, System: procStat.SystemSeconds}, raw.sampledAt)
+		cpuAvailable := cpuInterval > 0 && (cpuMaxGap == 0 || cpuInterval <= cpuMaxGap)
 		cpuAvg := processCPUAverageFromSample(procStat.UserSeconds+procStat.SystemSeconds, processAge, cfg.GetProcessMinAgeSeconds())
 		var ioDelta ProcessIODelta
 		ioUnavailable := false
@@ -1708,16 +1716,10 @@ func retainEMAUsers(state *userMetricsSamplingState, active map[int]*UserMetrics
 	}
 }
 
-// hasProcessCPUInterval reports whether updateProcessCPUSample can measure this
-// process, so that a missing baseline is distinguishable from an idle process.
-func hasProcessCPUInterval(state *userMetricsSamplingState, pid int32, startTime int64, now time.Time) bool {
-	state.process.mu.Lock()
-	defer state.process.mu.Unlock()
-	previous, exists := state.process.prevProcTime[pid]
-	return exists && state.process.procStartTime[pid] == startTime && now.Sub(previous) >= minProcessCPUInterval
-}
-
-func updateProcessCPUSample(state *userMetricsSamplingState, pid int32, startTime int64, times cpu.TimesStat, now time.Time) float64 {
+// updateProcessCPUSample returns the CPU usage since the previous sample of the
+// process and the interval that it covers. A zero interval means that no usable
+// baseline exists, so the zero usage beside it is unknown rather than idle.
+func updateProcessCPUSample(state *userMetricsSamplingState, pid int32, startTime int64, times cpu.TimesStat, now time.Time) (float64, time.Duration) {
 	state.process.mu.Lock()
 	defer state.process.mu.Unlock()
 
@@ -1731,7 +1733,7 @@ func updateProcessCPUSample(state *userMetricsSamplingState, pid int32, startTim
 		if prevTime, ok := state.process.prevProcTime[pid]; ok {
 			interval := now.Sub(prevTime)
 			if interval < minProcessCPUInterval {
-				return 0
+				return 0, 0
 			}
 			elapsed := interval.Seconds()
 
@@ -1742,9 +1744,9 @@ func updateProcessCPUSample(state *userMetricsSamplingState, pid int32, startTim
 			state.process.procStartTime[pid] = startTime
 
 			if delta <= 0 {
-				return 0
+				return 0, interval
 			}
-			return (delta / elapsed) * cpuPercentMultiplier
+			return (delta / elapsed) * cpuPercentMultiplier, interval
 		}
 	}
 
@@ -1752,7 +1754,7 @@ func updateProcessCPUSample(state *userMetricsSamplingState, pid int32, startTim
 	state.process.prevProcCPU[pid] = times
 	state.process.prevProcTime[pid] = now
 	state.process.procStartTime[pid] = startTime
-	return 0
+	return 0, 0
 }
 
 func updateProcessIOSample(
