@@ -15,6 +15,8 @@ import (
 	"testing/iotest"
 	"testing/synctest"
 	"time"
+
+	"github.com/fdefilippo/resman/internal/reportapi"
 )
 
 func testChecker(pam PAM) Checker {
@@ -161,6 +163,119 @@ func TestServeAnswersWithinItsBound(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// TestServeLogsNoPasswordTypedAsName covers both the user and the reason.
+func TestServeLogsNoPasswordTypedAsName(t *testing.T) {
+	const typed = "Summer2026!"
+	outage := errors.New("directory did not answer")
+	for _, tt := range []struct {
+		name      string
+		operation Operation
+		username  string
+		password  string
+		failed    map[string]error
+		policy    error
+		hang      bool
+		outcome   Outcome
+		logged    bool
+	}{
+		{name: "refused", username: typed, password: "wrong", outcome: OutcomeRefused},
+		{name: "refused before PAM", username: typed, outcome: OutcomeRefused},
+		{name: "unknown after PAM", username: typed, password: testPassword, outcome: OutcomeRefused},
+		{name: "name service outage", username: typed, password: "wrong", failed: map[string]error{typed: outage}, outcome: OutcomeUnavailable},
+		{name: "daemon stopped", username: typed, password: "wrong", policy: reportapi.ErrUnreachable, outcome: OutcomeUnavailable},
+		{name: "timed out", username: typed, password: testPassword, hang: true, outcome: OutcomeUnavailable},
+		{name: "unknown operation", operation: "chauthtok", username: typed, outcome: OutcomeRefused},
+
+		{name: "existing account refused", username: "DOMAIN\\Anna", password: "wrong", outcome: OutcomeRefused, logged: true},
+		{name: "existing account timed out", username: "DOMAIN\\Anna", password: testPassword, hang: true, outcome: OutcomeUnavailable, logged: true},
+		{name: "plausible name", username: "ghost", password: "wrong", outcome: OutcomeRefused, logged: true},
+		{name: "recheck", operation: OperationRecheck, username: "DOMAIN\\Gone", outcome: OutcomeRefused, logged: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				groups := testGroups()
+				groups.users["DOMAIN\\Anna"] = 1002
+				groups.failed = tt.failed
+				pam := &fakePAM{}
+				if tt.hang {
+					pam.hang = make(chan struct{})
+					defer close(pam.hang)
+				}
+				checker := Checker{PAM: pam, Policy: policyOf("operators"), Groups: groups}
+				if tt.policy != nil {
+					checker.Policy = func(context.Context) (reportapi.AccessPolicy, error) { return reportapi.AccessPolicy{}, tt.policy }
+				}
+				request := Request{Operation: tt.operation, Username: tt.username, Password: tt.password, RemoteAddress: "192.0.2.7"}
+				if request.Operation == "" {
+					request.Operation = OperationLogin
+				}
+				var output, logged bytes.Buffer
+				if err := Serve(t.Context(), strings.NewReader(requestLine(t, request)), &output, checker, slog.New(slog.NewJSONHandler(&logged, nil))); err != nil {
+					t.Fatal(err)
+				}
+				if response := decodeResponse(t, output.String()); response.Outcome != tt.outcome {
+					t.Errorf("outcome = %q, want %q", response.Outcome, tt.outcome)
+				}
+				var line struct{ User, Reason string }
+				if err := json.Unmarshal(logged.Bytes(), &line); err != nil {
+					t.Fatal(err)
+				}
+				want := tt.username
+				if !tt.logged {
+					want = unloggedName
+				}
+				if line.User != want || (!tt.logged && strings.Contains(logged.String(), tt.username)) {
+					t.Errorf("log = %s, want user %q", &logged, want)
+				}
+			})
+		})
+	}
+}
+
+func TestCheckable(t *testing.T) {
+	valid := Request{Operation: OperationLogin, Username: "anna", Password: testPassword, RemoteAddress: "192.0.2.7"}
+	for name, tt := range map[string]struct {
+		change func(*Request)
+		want   bool
+	}{
+		"valid":              {func(*Request) {}, true},
+		"empty name":         {func(r *Request) { r.Username = "" }, false},
+		"empty password":     {func(r *Request) { r.Password = "" }, false},
+		"longest name":       {func(r *Request) { r.Username = strings.Repeat("a", 256) }, true},
+		"oversized name":     {func(r *Request) { r.Username = strings.Repeat("a", 257) }, false},
+		"oversized password": {func(r *Request) { r.Password = strings.Repeat("a", 4096) }, false},
+	} {
+		request := valid
+		tt.change(&request)
+		if got := request.Checkable(); got != tt.want {
+			t.Errorf("%s: Checkable() = %v, want %v", name, got, tt.want)
+		}
+	}
+}
+
+func TestLoggedNames(t *testing.T) {
+	for typed, want := range map[string]string{
+		"anna":                            "anna",
+		"_backup-1":                       "_backup-1",
+		"anna.rossi@example.com":          "anna.rossi@example.com",
+		"machine$":                        "machine$",
+		"":                                unloggedName,
+		"Summer2026":                      unloggedName,
+		"p4ss word":                       unloggedName,
+		"s3cret!":                         unloggedName,
+		"12345678":                        unloggedName,
+		"anna\nmsg=forged":                unloggedName,
+		"anna\n":                          unloggedName,
+		"DOMAIN\\anna":                    unloggedName,
+		strings.Repeat("a", 33):           unloggedName,
+		"anna@" + strings.Repeat("a", 65): unloggedName,
+	} {
+		if got := LoggedName(typed); got != want {
+			t.Errorf("LoggedName(%q) = %q, want %q", typed, got, want)
+		}
 	}
 }
 

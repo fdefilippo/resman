@@ -1,10 +1,12 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // The browser accepts a name with this prefix only from this host over HTTPS, for
@@ -18,10 +20,14 @@ const (
 // also when the browser escapes every byte.
 const maxFormBytes = 16 << 10
 
+// formTime bounds the arrival of a form, which is far shorter than an answer.
+const formTime = 10 * time.Second
+
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
 	"frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
 
-// setSecurityHeaders applies to every response. A handler of embedded assets may
+// setSecurityHeaders applies to every response of the handler. net/http answers some
+// malformed requests by itself, without these headers. A handler of embedded assets may
 // replace Cache-Control, and nothing else.
 func setSecurityHeaders(header http.Header) {
 	header.Set("Content-Security-Policy", contentSecurityPolicy)
@@ -51,17 +57,38 @@ func sameOrigin(r *http.Request) bool {
 
 // readForm parses the body of a form that this site sent. Otherwise it answers the
 // request and returns false.
-func readForm(w http.ResponseWriter, r *http.Request) bool {
+func (s *server) readForm(w http.ResponseWriter, r *http.Request) bool {
 	if !sameOrigin(r) {
 		http.Error(w, "This request did not come from a page of this site.", http.StatusForbidden)
 		return false
 	}
+	if err := setReadDeadline(w, time.Now().Add(s.formTime)); err != nil {
+		s.internalError(w, "Limit the time of a form", err)
+		return false
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
 	if err := r.ParseForm(); err != nil {
+		// The short deadline stays, so the rest of the body cannot hold us either.
 		http.Error(w, "This form cannot be read.", http.StatusBadRequest)
 		return false
 	}
+	// Nothing is left to read. net/http also removes the deadline here by itself, but
+	// does not document it.
+	if err := setReadDeadline(w, time.Time{}); err != nil {
+		s.internalError(w, "Restore the time of a request", err)
+		return false
+	}
 	return true
+}
+
+// setReadDeadline replaces the read deadline of one request; the zero time removes
+// it. A writer without a connection has none.
+func setReadDeadline(w http.ResponseWriter, deadline time.Time) error {
+	err := http.NewResponseController(w).SetReadDeadline(deadline)
+	if errors.Is(err, http.ErrNotSupported) {
+		return nil
+	}
+	return err
 }
 
 // remoteAddress returns the address of the peer without its port, IPv4 also when

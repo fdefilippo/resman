@@ -15,6 +15,7 @@ import (
 
 const (
 	maxSessions   = 256
+	maxPerAccount = 8
 	idleLimit     = 15 * time.Minute
 	absoluteLimit = 8 * time.Hour
 	tokenBytes    = 32
@@ -49,7 +50,7 @@ func (s Session) GoString() string { return s.String() }
 // LogValue implements slog.LogValuer.
 func (s Session) LogValue() slog.Value { return slog.StringValue(s.String()) }
 
-// Store holds at most 256 sessions. It is safe for concurrent use.
+// Store holds at most 256 sessions, and at most 8 of one account. It is safe for concurrent use.
 type Store struct {
 	now    func() time.Time
 	random io.Reader
@@ -64,16 +65,20 @@ func NewStore(now func() time.Time) *Store {
 	return &Store{now: now, random: rand.Reader, sessions: make(map[string]*list.Element), order: list.New()}
 }
 
-// Create starts a session for an account that was accepted just now. A full store
-// drops the session that has been unused for longest.
-func (s *Store) Create(username, remote, generation string) (Session, error) {
+// Create starts a session for an account that was accepted just now. It takes the
+// place of the browser's previous session, whose identifier is replaced, if any.
+//
+// An account that has too many sessions loses its own one that has been unused for
+// longest. Otherwise a full store drops the one unused for longest of all. Create
+// returns the session that it dropped, or nil.
+func (s *Store) Create(replaced, username, remote, generation string) (Session, *Session, error) {
 	id, err := newToken(s.random)
 	if err != nil {
-		return Session{}, err
+		return Session{}, nil, err
 	}
 	csrf, err := newToken(s.random)
 	if err != nil {
-		return Session{}, err
+		return Session{}, nil, err
 	}
 	now := s.now()
 	created := Session{
@@ -83,19 +88,27 @@ func (s *Store) Create(username, remote, generation string) (Session, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var own []*list.Element // Sessions of the account, unused for longest first.
 	for element := s.order.Back(); element != nil; {
 		previous := element.Prev()
-		if held(element).expired(now) {
+		switch session := held(element); {
+		case session.ID == replaced || session.expired(now):
 			s.remove(element)
+		case session.Username == username:
+			own = append(own, element)
 		}
 		element = previous
 	}
-	if len(s.sessions) >= maxSessions {
-		s.remove(s.order.Back())
+	var evicted *Session
+	switch {
+	case len(own) >= maxPerAccount:
+		evicted = s.remove(own[0])
+	case len(s.sessions) >= maxSessions:
+		evicted = s.remove(s.order.Back())
 	}
 	stored := created
 	s.sessions[id] = s.order.PushFront(&stored)
-	return created, nil
+	return created, evicted, nil
 }
 
 // Get returns a live session. Only an interactive request counts as use: an
@@ -152,10 +165,12 @@ func (s *Store) update(id string, change func(*Session)) {
 	}
 }
 
-// remove drops a stored session. The caller holds mu.
-func (s *Store) remove(element *list.Element) {
-	delete(s.sessions, held(element).ID)
+// remove drops a stored session and returns it. The caller holds mu.
+func (s *Store) remove(element *list.Element) *Session {
+	session := held(element)
+	delete(s.sessions, session.ID)
 	s.order.Remove(element)
+	return session
 }
 
 // NewToken returns 256 random bits as text for a cookie or a form.

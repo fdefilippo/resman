@@ -10,6 +10,8 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"regexp"
+	"sync/atomic"
 	"time"
 )
 
@@ -41,7 +43,12 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, checker Checker, lo
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 
-	request, response, reason := answer(ctx, in, checker)
+	var known atomic.Bool
+	request, response, reason := answer(ctx, in, checker, &known)
+	user := request.Username
+	if request.Operation != OperationRecheck && !known.Load() {
+		user = LoggedName(user)
+	}
 	level := slog.LevelInfo
 	switch response.Outcome {
 	case OutcomeRefused:
@@ -50,7 +57,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, checker Checker, lo
 		level = slog.LevelError
 	}
 	log.Log(ctx, level, "Report access checked", "outcome", response.Outcome, "reason", reason,
-		"operation", request.Operation, "user", request.Username, "account", response.Username, "remote", request.RemoteAddress)
+		"operation", request.Operation, "user", user, "account", response.Username, "remote", request.RemoteAddress)
 
 	line, err := encodeLine(response)
 	if err != nil {
@@ -62,7 +69,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, checker Checker, lo
 	return nil
 }
 
-func answer(ctx context.Context, in io.Reader, checker Checker) (Request, Response, string) {
+func answer(ctx context.Context, in io.Reader, checker Checker, known *atomic.Bool) (Request, Response, string) {
 	type received struct {
 		request Request
 		err     error
@@ -86,7 +93,7 @@ func answer(ctx context.Context, in io.Reader, checker Checker) (Request, Respon
 		reason   string
 	}
 	checked, err := await(ctx, func() result {
-		response, reason := checker.Check(ctx, input.request)
+		response, reason := checker.Check(ctx, input.request, known)
 		return result{response, reason}
 	})
 	if err != nil {
@@ -141,6 +148,28 @@ func encodeLine(message any) ([]byte, error) {
 		return nil, fmt.Errorf("encode an access check message: %w", err)
 	}
 	return line.Bytes(), nil
+}
+
+const unloggedName = "(not logged)"
+
+// accountName is the common syntax of local accounts, with dots and a domain for
+// directory ones. It leaves out capital letters and most symbols on purpose.
+var accountName = regexp.MustCompile(`^[a-z_][a-z0-9_.-]{0,31}\$?(@[a-z0-9.-]{1,64})?$`)
+
+// LoggedName returns a typed name for a log. The name can be a password typed in
+// the wrong field, so anything that does not look like an account is left out.
+func LoggedName(typed string) string {
+	if !accountName.MatchString(typed) {
+		return unloggedName
+	}
+	return typed
+}
+
+// Checkable reports whether the service would check a request at all. It refuses
+// others without asking PAM, for example with an empty or an oversized field.
+func (r Request) Checkable() bool {
+	line, err := encodeLine(r)
+	return err == nil && len(line) <= maxLineBytes && invalidRequest(r) == ""
 }
 
 // Client asks the authentication service. It is safe for concurrent use.

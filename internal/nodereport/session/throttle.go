@@ -3,6 +3,8 @@ package session
 import (
 	"container/list"
 	"crypto/sha256"
+	"net/netip"
+	"strings"
 	"sync"
 	"time"
 )
@@ -10,9 +12,13 @@ import (
 const (
 	maxThrottled     = 1024
 	throttleLifetime = 15 * time.Minute // Since the last failure.
-	freeFailures     = 4                // The next one causes the first wait.
 	firstWait        = time.Second
 	longestWait      = time.Minute
+
+	// The failure with this number causes the first wait. Many users can share an
+	// address, behind NAT or an SSH tunnel, so an address has more of them.
+	accountFailures = 5
+	addressFailures = 20
 )
 
 // Throttle makes sign-ins wait after repeated failures. It counts the failures of
@@ -28,15 +34,51 @@ type Throttle struct {
 
 // throttleKey holds a digest, because a name has any length and can be a password
 // typed in the wrong field.
-type throttleKey [sha256.Size]byte
+type throttleKey struct {
+	digest    [sha256.Size]byte
+	tolerated int // Failures without a wait; it also separates the two kinds.
+}
 
-func accountKey(username string) throttleKey { return sha256.Sum256([]byte("account " + username)) }
-func addressKey(remote string) throttleKey   { return sha256.Sum256([]byte("address " + remote)) }
+// accountKey ignores case, as directories do. Two local accounts that differ only
+// in case share their waits.
+func accountKey(username string) throttleKey {
+	return throttleKey{sha256.Sum256([]byte(strings.ToLower(username))), accountFailures - 1}
+}
+
+// addressKey is the same for all addresses that one host can usually choose from:
+// an IPv6 /64 network and the loopback network of IPv4.
+func addressKey(remote string) throttleKey {
+	if address, err := netip.ParseAddr(remote); err == nil {
+		bits := address.BitLen()
+		switch {
+		case address.Is6():
+			bits = 64
+		case address.IsLoopback():
+			bits = 8
+		}
+		if network, err := address.Prefix(bits); err == nil {
+			remote = network.String()
+		}
+	}
+	return throttleKey{sha256.Sum256([]byte(remote)), addressFailures - 1}
+}
 
 type failures struct {
 	key   throttleKey
 	count int
 	last  time.Time
+}
+
+// wait returns the rest of the wait that the failures cause.
+func (f *failures) wait(now time.Time) time.Duration {
+	if f.expired(now) || f.count <= f.key.tolerated {
+		return 0
+	}
+	wait := firstWait
+	for doubled := f.key.tolerated + 1; doubled < f.count && wait < longestWait; doubled++ {
+		wait *= 2
+	}
+	return max(0, min(wait, longestWait)-now.Sub(f.last))
 }
 
 // NewThrottle returns an empty throttle that reads the time from now.
@@ -79,15 +121,7 @@ func (t *Throttle) wait(key throttleKey, now time.Time) time.Duration {
 	if !found {
 		return 0
 	}
-	entry := element.Value.(*failures)
-	if entry.expired(now) || entry.count <= freeFailures {
-		return 0
-	}
-	wait := firstWait
-	for doubled := freeFailures + 1; doubled < entry.count && wait < longestWait; doubled++ {
-		wait *= 2
-	}
-	return max(0, min(wait, longestWait)-now.Sub(entry.last))
+	return element.Value.(*failures).wait(now)
 }
 
 // count adds a failure to one key. The caller holds mu.
@@ -98,7 +132,7 @@ func (t *Throttle) count(key throttleKey, now time.Time) {
 	element, found := t.entries[key]
 	if !found {
 		if len(t.entries) >= maxThrottled {
-			t.remove(t.order.Back())
+			t.remove(t.leastUseful(now))
 		}
 		element = t.order.PushFront(&failures{key: key})
 		t.entries[key] = element
@@ -107,6 +141,17 @@ func (t *Throttle) count(key throttleKey, now time.Time) {
 	entry.count++
 	entry.last = now
 	t.order.MoveToFront(element)
+}
+
+// leastUseful returns the oldest entry that makes nobody wait now, or the oldest of
+// all. Otherwise a flood of other names would end a wait. The caller holds mu.
+func (t *Throttle) leastUseful(now time.Time) *list.Element {
+	for element := t.order.Back(); element != nil; element = element.Prev() {
+		if element.Value.(*failures).wait(now) == 0 {
+			return element
+		}
+	}
+	return t.order.Back()
 }
 
 // remove drops one key. The caller holds mu.

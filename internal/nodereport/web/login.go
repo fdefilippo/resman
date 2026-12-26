@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strconv"
 	"time"
 
@@ -20,6 +19,11 @@ const (
 	messageUnavailable = "Signing in is not available at the moment. Try again later."
 	messageStaleForm   = "The form was no longer valid. Sign in again."
 )
+
+// refusalTime is the least time from the start of a check to a refusal. PAM delays a
+// wrong password, but nothing delays a missing group, so without it the speed of the
+// answer would tell that the password was right.
+const refusalTime = 5 * time.Second
 
 type loginView struct{ Message, CSRF string }
 
@@ -53,7 +57,7 @@ func validToken(r *http.Request, expected string) bool {
 }
 
 func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
-	if !readForm(w, r) {
+	if !s.readForm(w, r) {
 		return
 	}
 	if !validToken(r, cookieValue(r, loginCookie)) {
@@ -66,7 +70,7 @@ func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username := r.PostForm.Get("username")
-	log := s.Log.With("account", loggedName(username), "remote", remote)
+	log := s.Log.With("account", authcheck.LoggedName(username), "remote", remote)
 
 	if wait := s.Throttle.Delay(username, remote); wait > 0 {
 		seconds := int64((wait + time.Second - 1) / time.Second)
@@ -76,9 +80,17 @@ func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("Too many sign-ins have failed. Wait %d seconds, then try again.", seconds))
 		return
 	}
-	response, err := s.askPassword(r.Context(), authcheck.Request{
+	request := authcheck.Request{
 		Operation: authcheck.OperationLogin, Username: username, Password: r.PostForm.Get("password"), RemoteAddress: remote,
-	})
+	}
+	began := time.Now()
+	if !request.Checkable() {
+		// It guesses no password, so the throttle does not count it.
+		log.Warn("Sign-in refused", "reason", "a field is empty, too long or malformed")
+		s.refuse(w, r, began)
+		return
+	}
+	response, err := s.askPassword(r.Context(), request)
 	switch {
 	case err == nil && response.Outcome == authcheck.OutcomeAccepted:
 		s.Throttle.Succeeded(username, remote)
@@ -86,10 +98,22 @@ func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
 	case err == nil && response.Outcome == authcheck.OutcomeRefused:
 		s.Throttle.Failed(username, remote)
 		log.Warn("Sign-in refused")
-		s.renderLogin(w, r, http.StatusUnauthorized, messageRefused)
+		s.refuse(w, r, began)
 	default:
 		log.Error("Sign-in unavailable", "error", err)
 		s.renderLogin(w, r, http.StatusServiceUnavailable, messageUnavailable)
+	}
+}
+
+// refuse answers a refused sign-in, but not before refusalTime has passed since the
+// check began. The failure is already counted, and no slot is held.
+func (s *server) refuse(w http.ResponseWriter, r *http.Request, began time.Time) {
+	timer := time.NewTimer(time.Until(began.Add(s.refusalTime)))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		s.renderLogin(w, r, http.StatusUnauthorized, messageRefused)
+	case <-r.Context().Done(): // Nobody waits for the answer.
 	}
 }
 
@@ -111,12 +135,14 @@ func (s *server) askPassword(ctx context.Context, request authcheck.Request) (au
 // startSession always creates a new identifier and ends the browser's previous
 // session, so nobody can choose an identifier in advance.
 func (s *server) startSession(w http.ResponseWriter, r *http.Request, remote string, accepted authcheck.Response) {
-	created, err := s.Sessions.Create(accepted.Username, remote, accepted.Generation)
+	created, evicted, err := s.Sessions.Create(cookieValue(r, sessionCookie), accepted.Username, remote, accepted.Generation)
 	if err != nil {
 		s.internalError(w, "Create a session", err)
 		return
 	}
-	s.Sessions.Delete(cookieValue(r, sessionCookie))
+	if evicted != nil {
+		s.Log.Warn("Session ended", "account", evicted.Username, "remote", evicted.Remote, "reason", "too many sessions")
+	}
 	s.Log.Info("Sign-in accepted", "account", created.Username, "remote", remote)
 	setCookie(w, sessionCookie, created.ID)
 	clearCookie(w, loginCookie)
@@ -125,7 +151,7 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, remote str
 
 // signOut does not check the account again: leaving must always work.
 func (s *server) signOut(w http.ResponseWriter, r *http.Request) {
-	if !readForm(w, r) {
+	if !s.readForm(w, r) {
 		return
 	}
 	if current, live := s.Sessions.Get(cookieValue(r, sessionCookie), false); live {
@@ -138,19 +164,4 @@ func (s *server) signOut(w http.ResponseWriter, r *http.Request) {
 	}
 	clearCookie(w, sessionCookie)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
-}
-
-const unloggedName = "(not logged)"
-
-// accountName is the common syntax of local accounts, with dots and a domain for
-// directory ones. It leaves out capital letters and most symbols on purpose.
-var accountName = regexp.MustCompile(`^[a-z_][a-z0-9_.-]{0,31}\$?(@[a-z0-9.-]{1,64})?$`)
-
-// loggedName returns a typed name for the log. The name can be a password typed in
-// the wrong field, so anything that does not look like an account is left out.
-func loggedName(typed string) string {
-	if !accountName.MatchString(typed) {
-		return unloggedName
-	}
-	return typed
 }

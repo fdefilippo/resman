@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"os/user"
 	"strconv"
+	"strings"
 )
 
 // ErrUnknown means that the name service answered and has no such entry. Any
-// other GroupResolver error means that it could not answer.
+// other GroupResolver error means that it could not answer. Their texts omit the
+// name of a user that was not found, because it can be a mistyped password.
 var ErrUnknown = errors.New("unknown to the name service")
 
 // GroupResolver reads accounts and groups from the name service.
@@ -83,12 +85,21 @@ func (systemGroups) GroupID(name string) (uint32, error) {
 func lookupUser(name string) (*user.User, error) {
 	account, err := user.Lookup(name)
 	if _, unknown := errors.AsType[user.UnknownUserError](err); unknown {
-		return nil, fmt.Errorf("user %q is %w", name, ErrUnknown)
+		return nil, fmt.Errorf("the user is %w", ErrUnknown)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("look up user %q: %w", name, err)
+		return nil, lookupError(name, err)
 	}
 	return account, nil
+}
+
+// lookupError keeps the cause of an os/user error without the user name.
+func lookupError(name string, err error) error {
+	cause, found := strings.CutPrefix(err.Error(), "user: lookup username "+name+": ")
+	if !found {
+		cause = "the name service failed"
+	}
+	return fmt.Errorf("look up the user: %s", cause)
 }
 
 func parseID(text string) (uint32, error) {

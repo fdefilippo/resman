@@ -1,9 +1,11 @@
 package web
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -92,6 +94,52 @@ func TestOnlySignInAndSignOutAcceptPost(t *testing.T) {
 	}
 }
 
+func TestSlowForms(t *testing.T) {
+	for _, http2 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("HTTP/2=%v", http2), func(t *testing.T) {
+			f := newFixture(t)
+			f.handler.formTime = 250 * time.Millisecond
+			site := httptest.NewUnstartedServer(f.handler)
+			site.EnableHTTP2 = http2
+			site.Config = NewServer(f.handler, nil, slog.New(slog.DiscardHandler))
+			site.StartTLS()
+			defer site.Close()
+			post := func(body io.Reader) *http.Response {
+				t.Helper()
+				request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, site.URL+"/login", body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				request.AddCookie(&http.Cookie{Name: loginCookie, Value: "token"})
+				response, err := site.Client().Do(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = response.Body.Close()
+				if (response.ProtoMajor == 2) != http2 {
+					t.Fatalf("protocol %s", response.Proto)
+				}
+				return response
+			}
+
+			body, writer := io.Pipe()
+			defer func() { _ = writer.Close() }()
+			go func() { _, _ = io.WriteString(writer, "csrf=token&username=anna") }()
+			if response := post(body); response.StatusCode != http.StatusBadRequest {
+				t.Errorf("unfinished form: status %d", response.StatusCode)
+			}
+
+			// The deadline of the form must not end the request that follows it.
+			f.answer(authcheck.OutcomeRefused, nil)
+			f.handler.refusalTime = 3 * f.handler.formTime
+			if response := post(strings.NewReader("csrf=token&username=anna&password=x")); response.StatusCode != http.StatusUnauthorized {
+				t.Errorf("slow answer: status %d", response.StatusCode)
+			}
+		})
+	}
+}
+
 func TestServerTimeouts(t *testing.T) {
 	server := NewServer(http.NotFoundHandler(), nil, slog.New(slog.DiscardHandler))
 	// The slowest answer: the daemon's status, the queue, one check, one report.
@@ -100,12 +148,7 @@ func TestServerTimeouts(t *testing.T) {
 	if server.WriteTimeout <= slowest {
 		t.Errorf("write timeout %v, want more than %v", server.WriteTimeout, slowest)
 	}
-	// With HTTP/1.1 net/http cancels a request that is still being answered when
-	// the read timeout ends.
-	if server.ReadTimeout < server.WriteTimeout {
-		t.Errorf("read timeout %v is below the write timeout %v", server.ReadTimeout, server.WriteTimeout)
-	}
-	if server.ReadHeaderTimeout <= 0 || server.ReadHeaderTimeout > 10*time.Second || server.IdleTimeout <= 0 || server.MaxHeaderBytes <= 0 {
+	if server.ReadTimeout <= 0 || formTime > 10*time.Second || server.ReadHeaderTimeout <= 0 || server.ReadHeaderTimeout > 10*time.Second || server.IdleTimeout <= 0 || server.MaxHeaderBytes <= 0 {
 		t.Errorf("unbounded server: %+v", server)
 	}
 	if !server.DisableGeneralOptionsHandler {

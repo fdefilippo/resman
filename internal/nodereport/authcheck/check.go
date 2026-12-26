@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode"
 
 	"github.com/fdefilippo/resman/internal/reportapi"
@@ -76,9 +77,12 @@ type Checker struct {
 	Groups GroupResolver
 }
 
-// Check decides one request. The reason is for the journal only: it never
-// contains the password, and the browser must not see it.
-func (c Checker) Check(ctx context.Context, request Request) (Response, string) {
+// Check decides one request. The reason is for the journal only: it contains neither
+// the password nor a user name that does not exist, and the browser must not see it.
+//
+// Check sets known as soon as the user name turns out to be an account. The caller
+// may read it while Check still runs.
+func (c Checker) Check(ctx context.Context, request Request, known *atomic.Bool) (Response, string) {
 	if problem := invalidRequest(request); problem != "" {
 		return Response{Outcome: OutcomeRefused}, problem
 	}
@@ -86,12 +90,12 @@ func (c Checker) Check(ctx context.Context, request Request) (Response, string) 
 	if err != nil {
 		return Response{Outcome: OutcomeUnavailable}, fmt.Sprintf("read the access policy: %v", err)
 	}
-	username, outcome, reason := c.decide(request, policy.Groups)
+	username, outcome, reason := c.decide(request, policy.Groups, known)
 	return Response{Outcome: outcome, Username: username, Generation: policy.Generation}, reason
 }
 
 // decide returns the canonical name only with OutcomeAccepted.
-func (c Checker) decide(request Request, allowed []string) (string, Outcome, string) {
+func (c Checker) decide(request Request, allowed []string, known *atomic.Bool) (string, Outcome, string) {
 	if len(allowed) == 0 {
 		return "", OutcomeRefused, "no group is allowed to sign in"
 	}
@@ -102,7 +106,10 @@ func (c Checker) decide(request Request, allowed []string) (string, Outcome, str
 	case err != nil:
 		return "", OutcomeUnavailable, err.Error()
 	case uid == 0:
+		known.Store(true)
 		return "", OutcomeRefused, "UID 0 cannot sign in"
+	default:
+		known.Store(true)
 	}
 
 	var username string
@@ -120,7 +127,7 @@ func (c Checker) decide(request Request, allowed []string) (string, Outcome, str
 		return "", OutcomeRefused, "PAM returned an unusable account name"
 	}
 
-	outcome, reason := c.authorize(username, allowed)
+	outcome, reason := c.authorize(username, allowed, known)
 	if outcome != OutcomeAccepted {
 		username = ""
 	}
@@ -132,11 +139,12 @@ func (c Checker) decide(request Request, allowed []string) (string, Outcome, str
 // other names. An allowed name unknown to the name service grants nothing and is
 // part of the reason: the daemon does not resolve names, so nothing else reports
 // it.
-func (c Checker) authorize(username string, allowed []string) (Outcome, string) {
+func (c Checker) authorize(username string, allowed []string, known *atomic.Bool) (Outcome, string) {
 	account, err := c.Groups.Account(username)
 	if err != nil {
 		return lookupFailure(err)
 	}
+	known.Store(true) // PAM translated the typed name into this account.
 	if account.UID == 0 {
 		return OutcomeRefused, "UID 0 cannot sign in"
 	}

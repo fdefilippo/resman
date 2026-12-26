@@ -175,14 +175,17 @@ separate enable flag: the group list plus the systemd unit state are sufficient.
 
 - Server-side sessions with random identifiers, lost on service restart. They expire
   after 15 minutes idle and 8 hours in total **[proposal]**. Automatic refresh does not
-  count as activity.
+  count as activity. One account has at most 8 sessions: a further sign-in ends its own
+  session that has been unused for longest, so no account can sign the others out. The
+  service holds at most 256 sessions and then ends the one unused for longest of all.
 - Account validity and group membership are checked again every 5 minutes and after a
   change of `REPORT_ALLOWED_GROUPS`. A refused check ends the session. An unavailable
   check does not, until 30 minutes have passed since the last accepted one
   **[proposal]**. New sign-ins always need a completed check.
 - The web service learns of a changed `REPORT_ALLOWED_GROUPS` from the daemon's status,
-  which all sessions share for 5 seconds. The first request more than 5 seconds after the
-  change triggers the check, or later by the time the daemon takes to answer. While the
+  which all sessions share for 5 seconds after it arrives. The first request more than 5
+  seconds after the change triggers the check, or later by the time that the daemon took
+  for the shared answer, at most 10 seconds. While the
   daemon does not answer, only the 5-minute check and the 30-minute limit apply. A check
   that could not be completed is repeated after 30 seconds at the earliest.
 - At most 4 sign-ins and 3 repeated checks run at a time, below the 8 connections of the
@@ -195,16 +198,31 @@ separate enable flag: the group list plus the systemd unit state are sufficient.
   needs the token.
 - Failed logins are throttled per account and per source address in bounded, expiring
   state. There is no global lockout; host policy such as `pam_faillock` still applies.
-  The fifth failure causes a wait of 1 second, which doubles up to 60 seconds. A success
-  clears the count of the account, not that of the address.
+  The fifth failure of an account, or the twentieth from an address, causes a wait of 1
+  second, which doubles up to 60 seconds. Many users can share an address, behind NAT or
+  an SSH tunnel, so an address has more attempts. An IPv6 /64 network counts as one
+  address, and so does 127.0.0.0/8; account names count without regard to case. A success
+  clears the count of the account, not that of the address. When the state is full, an
+  entry that makes nobody wait leaves first. An empty or oversized field is refused
+  without counting.
+- A refused sign-in is answered no earlier than 5 seconds after its check began. PAM
+  delays a wrong password but nothing delays a missing group, so the speed of the answer
+  would tell that the password was right. A refusal that PAM itself takes longer for is
+  not covered. During an outage of the directory service, a right password can still be
+  told from a wrong one, because the group check then ends as unavailable; this is
+  accepted.
 - The source address is the peer's. `X-Forwarded-For` and similar headers are ignored.
 - Content Security Policy allows only same-origin scripts and styles, without
   `unsafe-inline` or `unsafe-eval`; images may also be `data:`, which Tabler's CSS uses. Responses use `no-store`, `nosniff`, `frame-ancestors 'none'` and
-  `no-referrer`.
+  `no-referrer`. The few answers that Go's HTTP library writes by itself, for example to a
+  request without `Host` or with an unknown `Expect`, carry none of these headers and no
+  content of the report.
 - Logins, refusals, logouts and CSV downloads are logged with the account and address.
-  Passwords, session identifiers and CSRF tokens are never logged. The web service logs
-  the typed name of a failed sign-in only if it looks like an account name, because it can
-  be a password typed in the wrong field.
+  Passwords, session identifiers and CSRF tokens are never logged. The typed name of
+  a failed sign-in can be a password typed in the wrong field. The web service logs it only
+  if it looks like an account name; the authentication service also logs it if the account
+  exists. Neither gives another name in its reason. A repeated check logs the canonical
+  name of its session. PAM modules write their own logs, which ResMan does not control.
 
 ## Pages
 

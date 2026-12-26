@@ -3,10 +3,12 @@ package web
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/fdefilippo/resman/internal/nodereport/authcheck"
@@ -60,7 +62,8 @@ func TestSignIn(t *testing.T) {
 			{"locked account", "bruno", authcheck.Response{Outcome: authcheck.OutcomeRefused, Generation: "g1"}},
 			{"missing group", "carla", authcheck.Response{Outcome: authcheck.OutcomeRefused, Username: "carla", Generation: "g1"}},
 			{"unknown account", "nobody-here", authcheck.Response{Outcome: authcheck.OutcomeRefused}},
-			{"empty name", "", authcheck.Response{Outcome: authcheck.OutcomeRefused}},
+			{"empty name", "", authcheck.Response{Outcome: authcheck.OutcomeAccepted}}, // The service is not asked.
+			{"oversized name", strings.Repeat("a", 257), authcheck.Response{Outcome: authcheck.OutcomeAccepted}},
 		} {
 			f := newFixture(t)
 			f.answerWith(func(context.Context, authcheck.Request) (authcheck.Response, error) { return tt.response, nil })
@@ -263,8 +266,10 @@ func TestSignInThrottle(t *testing.T) {
 	f.answer(authcheck.OutcomeRefused, nil)
 	b := f.browser()
 	for range 6 {
-		if answer := b.signInAs("anna"); answer.Code != http.StatusUnauthorized {
-			t.Fatalf("status %d", answer.Code)
+		for _, username := range []string{"anna", "nobody-here"} {
+			if answer := b.signInAs(username); answer.Code != http.StatusUnauthorized {
+				t.Fatalf("status %d", answer.Code)
+			}
 		}
 		f.advance(time.Second)
 	}
@@ -294,7 +299,7 @@ func TestSignInThrottle(t *testing.T) {
 	if bodies[0] != bodies[1] {
 		t.Fatalf("the answers differ:\n%s\n%s", bodies[0], bodies[1])
 	}
-	if got := len(f.checks()); got != 6 {
+	if got := len(f.checks()); got != 12 {
 		t.Fatalf("%d checks, want none while waiting", got)
 	}
 	log := f.logged()
@@ -305,6 +310,102 @@ func TestSignInThrottle(t *testing.T) {
 	f.advance(2 * time.Second)
 	if answer := b.signInAs("anna"); answer.Code != http.StatusSeeOther {
 		t.Fatalf("after the wait: status %d", answer.Code)
+	}
+}
+
+func TestUncheckableInputIsNotCounted(t *testing.T) {
+	f := newFixture(t)
+	b := f.browser()
+	for range 30 {
+		for _, change := range []url.Values{{"username": {""}}, {"username": {strings.Repeat("a", 257)}}, {"password": {""}}, {"password": {strings.Repeat("x", 5000)}}} {
+			form := url.Values{"csrf": {b.token(b.get("/login"))}, "username": {"anna"}, "password": {testPassword}}
+			maps.Copy(form, change)
+			if answer := b.post("/login", form); answer.Code != http.StatusUnauthorized {
+				t.Fatalf("status %d", answer.Code)
+			}
+		}
+	}
+	if answer := b.signInAs("anna"); answer.Code != http.StatusSeeOther || len(f.checks()) != 1 {
+		t.Fatalf("status %d, %d checks", answer.Code, len(f.checks()))
+	}
+}
+
+func TestRefusalTime(t *testing.T) {
+	type check struct {
+		outcome authcheck.Outcome
+		takes   time.Duration
+	}
+	for _, tt := range []struct {
+		name     string
+		check    check
+		username string
+		want     time.Duration
+	}{
+		{"missing group", check{authcheck.OutcomeRefused, 0}, "anna", 5 * time.Second},
+		{"wrong password", check{authcheck.OutcomeRefused, 2 * time.Second}, "anna", 5 * time.Second},
+		{"slow refusal", check{authcheck.OutcomeRefused, 7 * time.Second}, "anna", 7 * time.Second},
+		{"empty name", check{authcheck.OutcomeAccepted, 0}, "", 5 * time.Second},
+		{"accepted", check{authcheck.OutcomeAccepted, time.Second}, "anna", time.Second},
+		{"unavailable", check{authcheck.OutcomeUnavailable, time.Second}, "anna", time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t)
+				f.handler.refusalTime = refusalTime
+				f.answerWith(func(context.Context, authcheck.Request) (authcheck.Response, error) {
+					<-time.After(tt.check.takes)
+					return authcheck.Response{Outcome: tt.check.outcome, Username: "anna", Generation: "g1"}, nil
+				})
+				start := time.Now()
+				f.browser().signInAs(tt.username)
+				if got := time.Since(start); got != tt.want {
+					t.Fatalf("answered after %v, want %v", got, tt.want)
+				}
+			})
+		})
+	}
+
+	t.Run("while waiting", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := newFixture(t)
+			f.handler.refusalTime = refusalTime
+			f.answer(authcheck.OutcomeRefused, nil)
+			b := f.browser()
+			form := url.Values{"csrf": {b.token(b.get("/login"))}, "username": {"anna"}, "password": {"wrong"}}
+			ctx, leave := context.WithCancel(t.Context())
+			start, done := time.Now(), make(chan struct{})
+			go func() {
+				defer close(done)
+				b.send(b.request(http.MethodPost, "/login", form).WithContext(ctx))
+			}()
+			synctest.Wait()
+			// The failure is counted and logged, and the slot is free.
+			for range 4 {
+				f.handler.Throttle.Failed("anna", testRemote)
+			}
+			if f.handler.Throttle.Delay("anna", testRemote) == 0 || !strings.Contains(f.logged(), "Sign-in refused") || len(f.handler.signInSlots) != 0 {
+				t.Errorf("slots = %d, log = %s", len(f.handler.signInSlots), f.logged())
+			}
+			leave()
+			<-done
+			if waited := time.Since(start); waited != 0 {
+				t.Errorf("the wait went on for %v after the browser left", waited)
+			}
+		})
+	})
+}
+
+func TestEvictionIsLogged(t *testing.T) {
+	f := newFixture(t)
+	first := f.signedIn()
+	for range 8 {
+		f.signedIn()
+	}
+	if answer := first.get("/"); answer.Code != http.StatusSeeOther {
+		t.Fatalf("status %d", answer.Code)
+	}
+	if log := f.logged(); strings.Count(log, `level=WARN msg="Session ended" account=anna remote=192.0.2.7 reason="too many sessions"`) != 1 {
+		t.Fatalf("log = %s", log)
 	}
 }
 
@@ -346,27 +447,6 @@ func TestSignInConcurrency(t *testing.T) {
 }
 
 func TestLoggedNames(t *testing.T) {
-	for typed, want := range map[string]string{
-		"anna":                            "anna",
-		"_backup-1":                       "_backup-1",
-		"anna.rossi@example.com":          "anna.rossi@example.com",
-		"machine$":                        "machine$",
-		"":                                unloggedName,
-		"Summer2026":                      unloggedName,
-		"p4ss word":                       unloggedName,
-		"s3cret!":                         unloggedName,
-		"12345678":                        unloggedName,
-		"anna\nmsg=forged":                unloggedName,
-		"anna\n":                          unloggedName,
-		"DOMAIN\\anna":                    unloggedName,
-		strings.Repeat("a", 33):           unloggedName,
-		"anna@" + strings.Repeat("a", 65): unloggedName,
-	} {
-		if got := loggedName(typed); got != want {
-			t.Errorf("loggedName(%q) = %q, want %q", typed, got, want)
-		}
-	}
-
 	f := newFixture(t)
 	f.answer(authcheck.OutcomeRefused, nil)
 	f.secrets = append(f.secrets, "Summer2026!")

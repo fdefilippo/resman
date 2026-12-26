@@ -79,6 +79,8 @@ type server struct {
 	signInSlots  chan struct{}
 	recheckSlots chan struct{}
 	queueTime    time.Duration
+	formTime     time.Duration
+	refusalTime  time.Duration
 	rechecks     flights[string, struct{}] // By session identifier.
 }
 
@@ -108,6 +110,8 @@ func newServer(options Options, now func() time.Time) (*server, error) {
 		signInSlots:  make(chan struct{}, signInSlots),
 		recheckSlots: make(chan struct{}, recheckSlots),
 		queueTime:    queueTime,
+		formTime:     formTime,
+		refusalTime:  refusalTime,
 	}
 	for _, route := range s.routes() {
 		s.mux.HandleFunc(route.pattern, route.handler)
@@ -142,13 +146,11 @@ func NewServer(handler http.Handler, tlsConfig *tls.Config, log *slog.Logger) *h
 		Handler:           handler,
 		TLSConfig:         tlsConfig,
 		ReadHeaderTimeout: headerTimeout,
-		// With HTTP/1.1 the end of the read timeout cancels the request that is
-		// being answered, so it must not come before the write timeout.
-		ReadTimeout:    answerTimeout,
-		WriteTimeout:   answerTimeout,
-		IdleTimeout:    idleTimeout,
-		MaxHeaderBytes: maxHeaderBytes,
-		ErrorLog:       slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		ReadTimeout:       answerTimeout, // A form has less time: see formTime.
+		WriteTimeout:      answerTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 		// Otherwise net/http answers "OPTIONS *" itself, without our headers.
 		DisableGeneralOptionsHandler: true,
 	}

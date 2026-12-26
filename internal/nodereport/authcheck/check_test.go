@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/fdefilippo/resman/internal/reportapi"
@@ -64,7 +65,7 @@ func lookup[T any](f fakeGroups, entries map[string]T, name string) (T, error) {
 		return entry, err
 	}
 	if !known {
-		return entry, fmt.Errorf("%w: %s", ErrUnknown, name)
+		return entry, ErrUnknown
 	}
 	return entry, nil
 }
@@ -176,7 +177,7 @@ func TestChecker(t *testing.T) {
 			if tt.policy != nil {
 				policy = func(context.Context) (reportapi.AccessPolicy, error) { return reportapi.AccessPolicy{}, tt.policy }
 			}
-			response, reason := Checker{PAM: &tt.pam, Policy: policy, Groups: groups}.Check(t.Context(), tt.request)
+			response, reason := Checker{PAM: &tt.pam, Policy: policy, Groups: groups}.Check(t.Context(), tt.request, new(atomic.Bool))
 
 			want := Response{Outcome: tt.want, Username: tt.username}
 			if tt.policy == nil && response.Generation != "" {
@@ -228,6 +229,22 @@ func TestSystemGroups(t *testing.T) {
 	for call, err := range map[string]error{"UserID": userErr, "Account": accountErr, "GroupID": groupErr} {
 		if !errors.Is(err, ErrUnknown) {
 			t.Errorf("%s() error = %v, want ErrUnknown", call, err)
+		}
+		if call != "GroupID" && strings.Contains(err.Error(), absent) {
+			t.Errorf("%s() error %q contains the typed name", call, err)
+		}
+	}
+}
+
+func TestLookupErrorsOmitTheName(t *testing.T) {
+	const typed = "Summer2026!"
+	for _, tt := range []struct{ err, want string }{
+		// The form of os/user, which formats its cause as text.
+		{"user: lookup username " + typed + ": input/output error", "look up the user: input/output error"},
+		{"another form naming " + typed, "look up the user: the name service failed"},
+	} {
+		if got := lookupError(typed, errors.New(tt.err)); got.Error() != tt.want {
+			t.Errorf("lookupError(%q) = %q, want %q", tt.err, got, tt.want)
 		}
 	}
 }

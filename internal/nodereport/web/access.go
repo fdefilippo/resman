@@ -80,7 +80,7 @@ func (s *server) recheckIfDue(ctx context.Context, current session.Session) erro
 
 // due decides whether an account must be checked now. A change of the allowed
 // groups is noticed by the first request that comes statusLifetime after it, or
-// later by the time the daemon takes to answer.
+// later by the time that the daemon took for the shared answer.
 func (s *server) due(current session.Session, latest snapshot) bool {
 	now := s.now()
 	age := now.Sub(current.CheckedAt)
@@ -142,13 +142,15 @@ func (s *server) askAgain(current session.Session) (authcheck.Response, error) {
 
 // snapshot is one answer of the daemon.
 type snapshot struct {
-	status reportapi.Status
-	err    error
-	asked  time.Time // The answer is not older than this.
+	status   reportapi.Status
+	err      error
+	asked    time.Time // The answer is not older than this.
+	answered time.Time // The answer is shared for statusLifetime from here.
 }
 
 // statusCache shares the daemon's status between all requests. An error is kept
-// for the same time, so a daemon that hangs does not delay every page.
+// for the same time, so a daemon that hangs does not delay every page. The time
+// starts with the answer, which can take longer than the lifetime itself.
 type statusCache struct {
 	api     API
 	log     *slog.Logger
@@ -175,7 +177,7 @@ func (c *statusCache) known() (snapshot, bool) {
 	now := c.now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.latest, now.Sub(c.latest.asked) < statusLifetime
+	return c.latest, now.Sub(c.latest.answered) < statusLifetime
 }
 
 func (c *statusCache) fetch() snapshot {
@@ -185,6 +187,7 @@ func (c *statusCache) fetch() snapshot {
 	}
 	next := snapshot{asked: c.now()}
 	next.status, next.err = c.api.Status(context.Background())
+	next.answered = c.now()
 	switch {
 	case next.err != nil && previous.err == nil:
 		c.log.Warn("ResMan is not reachable", "error", next.err)

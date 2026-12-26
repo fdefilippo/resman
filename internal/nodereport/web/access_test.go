@@ -247,6 +247,32 @@ func TestAutomaticRefreshDoesNotExtendTheSession(t *testing.T) {
 	}
 }
 
+func TestSlowDaemon(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		err  error
+	}{
+		{"hangs until the client gives up", reportapi.ErrUnreachable},
+		{"answers late", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			b := f.signedIn()
+			f.daemon("g1", tt.err)
+			f.statusTime = 10 * time.Second
+			for page := range 3 {
+				if answer := b.get("/"); answer.Code != http.StatusOK || f.statuses != 1 {
+					t.Fatalf("page %d: status %d after %d requests to the daemon, want one", page, answer.Code, f.statuses)
+				}
+			}
+			f.advance(5 * time.Second)
+			if b.get("/"); f.statuses != 2 {
+				t.Fatalf("%d requests to the daemon, want 2", f.statuses)
+			}
+		})
+	}
+}
+
 func TestStatusCache(t *testing.T) {
 	f := newFixture(t)
 	first, second := f.signedIn(), f.signedIn()

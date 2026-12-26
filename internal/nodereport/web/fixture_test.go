@@ -33,7 +33,8 @@ type fixture struct {
 	now        time.Time
 	generation string
 	statusErr  error
-	statuses   int // Calls of Status.
+	statuses   int           // Calls of Status.
+	statusTime time.Duration // Of each of them.
 	requests   []authcheck.Request
 	check      func(context.Context, authcheck.Request) (authcheck.Response, error)
 	log        bytes.Buffer
@@ -56,6 +57,7 @@ func (a fakeAPI) Status(context.Context) (reportapi.Status, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.statuses++
+	a.now = a.now.Add(a.statusTime)
 	if a.statusErr != nil {
 		return reportapi.Status{}, a.statusErr
 	}
@@ -84,6 +86,7 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	handler.refusalTime = 0
 	f.handler = handler
 	t.Cleanup(func() {
 		logged := f.logged()

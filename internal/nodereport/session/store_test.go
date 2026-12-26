@@ -20,7 +20,7 @@ func (c *clock) advance(d time.Duration) { c.now = c.now.Add(d) }
 
 func create(t *testing.T, store *Store, username string) Session {
 	t.Helper()
-	created, err := store.Create(username, "192.0.2.7", "generation-1")
+	created, _, err := store.Create("", username, "192.0.2.7", "generation-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,8 +98,8 @@ func TestSessionEviction(t *testing.T) {
 	t.Run("expired sessions leave first", func(t *testing.T) {
 		now := newClock()
 		store := NewStore(now.Now)
-		for range limit - 1 {
-			create(t, store, "expired")
+		for i := range limit - 1 {
+			create(t, store, fmt.Sprintf("expired%d", i))
 		}
 		now.advance(10 * time.Minute)
 		kept := create(t, store, "anna")
@@ -107,6 +107,73 @@ func TestSessionEviction(t *testing.T) {
 		create(t, store, "bruno")
 		if _, live := store.Get(kept.ID, false); !live || len(store.sessions) != 2 || store.order.Len() != 2 {
 			t.Fatalf("live = %v, %d sessions, %d in order; want 2", live, len(store.sessions), store.order.Len())
+		}
+	})
+}
+
+func TestSessionsPerAccount(t *testing.T) {
+	const limit = 8
+	store := NewStore(newClock().Now)
+	bruno := create(t, store, "bruno").ID
+	var ids []string
+	for range limit {
+		created, evicted, err := store.Create("", "anna", "192.0.2.7", "g")
+		if err != nil || evicted != nil {
+			t.Fatalf("evicted %v, error %v", evicted, err)
+		}
+		ids = append(ids, created.ID)
+	}
+	store.Get(ids[0], true) // Now the second one is unused for longest.
+	created, evicted, err := store.Create("", "anna", "192.0.2.8", "g")
+	if err != nil || evicted == nil || evicted.ID != ids[1] {
+		t.Fatalf("evicted %v, error %v", evicted, err)
+	}
+	ids = append(ids, created.ID)
+	for i, id := range ids {
+		if _, live := store.Get(id, false); live != (i != 1) {
+			t.Errorf("session %d: live = %v", i, live)
+		}
+	}
+	if _, live := store.Get(bruno, false); !live {
+		t.Error("another account lost its session")
+	}
+}
+
+func TestSessionReplacement(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		fill  func(i int) string
+		count int
+	}{
+		{"full store", func(i int) string { return fmt.Sprintf("user%d", i) }, 256},
+		{"full account", func(int) string { return "anna" }, 8},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := NewStore(newClock().Now)
+			var ids []string
+			for i := range tt.count {
+				ids = append(ids, create(t, store, tt.fill(i)).ID)
+			}
+			replaced := ids[tt.count-1]
+			if _, evicted, err := store.Create(replaced, "anna", "192.0.2.7", "g"); err != nil || evicted != nil {
+				t.Fatalf("evicted %v, error %v", evicted, err)
+			}
+			for _, id := range ids {
+				if _, live := store.Get(id, false); live != (id != replaced) {
+					t.Fatalf("live = %v, replaced = %v", live, id == replaced)
+				}
+			}
+		})
+	}
+	t.Run("a failure keeps the old session", func(t *testing.T) {
+		store := NewStore(newClock().Now)
+		old := create(t, store, "anna").ID
+		store.random = brokenRandom{}
+		if _, _, err := store.Create(old, "anna", "192.0.2.7", "g"); err == nil {
+			t.Fatal("no error")
+		}
+		if _, live := store.Get(old, false); !live {
+			t.Fatal("the old session ended")
 		}
 	})
 }
@@ -136,7 +203,7 @@ func (brokenRandom) Read([]byte) (int, error) { return 0, errors.New("no entropy
 func TestSessionNeedsRandomness(t *testing.T) {
 	store := NewStore(newClock().Now)
 	store.random = brokenRandom{}
-	if created, err := store.Create("anna", "192.0.2.7", "g"); err == nil || created.ID != "" || len(store.sessions) != 0 {
+	if created, _, err := store.Create("", "anna", "192.0.2.7", "g"); err == nil || created.ID != "" || len(store.sessions) != 0 {
 		t.Fatalf("session = %v, error = %v, stored = %d", created, err, len(store.sessions))
 	}
 }
