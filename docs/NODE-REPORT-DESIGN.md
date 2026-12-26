@@ -1,0 +1,351 @@
+# Node report dashboard design
+
+Status: approved by the maintainer on 2026-12-26. No code implements it yet.
+
+Statements marked **[proposal]** are design calls made by the author of this document and
+accepted with it, not requirements the maintainer stated first.
+
+## Intent
+
+An operator of one ResMan host opens a web page on that host, signs in with a system
+account, and reads what ResMan observed and decided: which users consumed CPU and memory,
+when CPU, memory and I/O limits applied, and why. No Prometheus, Grafana or MCP client
+is needed.
+
+Requirements stated by the maintainer:
+
+- one dashboard per ResMan host, not a central one;
+- strictly read-only, for reporting;
+- interface built with [Tabler](https://github.com/tabler/tabler), htmx 4 and
+  go-echarts charts;
+- system PAM authentication, authorised by groups named in a new configuration key;
+- a separate service in this repository (approach B below), on a dedicated branch.
+
+## Goals, non-goals and anti-goals
+
+Goals:
+
+- current state, per-user CPU and memory over a period, decisions with their reasons, and
+  sampled process activity, readable in a browser;
+- the same data downloadable as CSV and printable from the browser **[proposal]**;
+- unknown or missing measurements shown as unknown, never as zero.
+
+Non-goals: editing configuration, activating or releasing limits, multi-host views,
+alerting, scheduled or mailed reports, PDF generation, per-user self-service views, a
+public API. Multi-host operation and configuration editing remain the scope of the
+separate `resman-console` product.
+
+Anti-goals, any of which makes this a failure even if the pages work:
+
+- a fault, overload or compromise of the report affects enforcement;
+- the daemon process loads PAM modules or serves HTML;
+- hosts that do not want the report receive a new listener, dependency or package.
+
+## Approaches considered
+
+| Approach | Trade-off | Outcome |
+|---|---|---|
+| A. Listener inside the daemon | Least code and direct data access, but PAM modules and browser traffic enter the root process that enforces limits; a crashing module stops enforcement | Rejected |
+| B. Separate service in this repository | Isolated from enforcement and optional; more parts to build and test | **Chosen by the maintainer** |
+| C. Cockpit module | Login, sessions and TLS already exist, but Cockpit becomes a prerequisite and the group key and Tabler fit poorly | Rejected |
+
+## Processes and trust boundaries
+
+```text
+browser --HTTPS--> resman-report.service           user resman-report, no capability
+                     |            |
+                     |            +--unix socket--> resman-report-auth@.service
+                     |                              root, one short process per check, PAM
+                     |                                         |
+                     +--------------unix socket----------------+--> resman.service
+                                    typed, read-only                (enforcement daemon)
+```
+
+`resman-report` is one new binary with two subcommands, `serve` and `authenticate`. It
+is the only binary linked with libpam. It uses `github.com/msteinert/pam/v2`
+(BSD-2-Clause) **[proposal]**.
+
+### Report socket in the daemon
+
+- The daemon listens on `/run/resman-report/daemon.sock` only while
+  `REPORT_ALLOWED_GROUPS` is not empty. It creates the directory itself, so early boot
+  ordering is unaffected.
+- Authorisation uses kernel peer credentials (`SO_PEERCRED`), never socket mode alone.
+  UID 0 and the `resman-report` system user are accepted; any other peer is closed
+  before a request is read. The user is resolved when a connection arrives, because the
+  package may be installed after the daemon starts. The daemon has no `CAP_CHOWN`, so
+  the design does not depend on changing socket ownership.
+- The protocol is HTTP/1.1 with JSON bodies, `GET` only, under `/v1/`. Request size,
+  response size, row counts, concurrent connections and deadlines are bounded.
+- Opening the socket is an optional feature boundary (Rules 8 and 12): failure is
+  reported in the log and in readiness details, and never stops enforcement.
+- Handlers read existing observation surfaces. They never start a decision sample,
+  advance a decision baseline or hold a state lock during I/O (Rules 15 and 20).
+  Repeated page loads share one observation refresh per cache lifetime.
+
+### Web service
+
+`resman-report serve` runs as the `resman-report` system user with an empty capability
+set and a strict systemd sandbox. It cannot read `/etc/resman`, the database or
+`/etc/shadow`. The unit is ordered after `resman.service` but does not require it, start
+it or stop it.
+
+The listener settings come from the daemon, so the service cannot listen until the
+report socket answers. If the socket is absent at start, the process logs the reason and
+exits with a temporary failure; systemd retries every 10 seconds without a start limit
+**[proposal]**. It signals readiness only once its HTTPS listener is open. If the daemon
+disappears later, the service keeps running and signed-in users see "ResMan is not
+reachable", not empty tables.
+
+### Authentication service
+
+`resman-report-auth.socket` uses `Accept=yes`: systemd starts one
+`resman-report-auth@.service` instance per check, with a bounded number of concurrent
+instances. Only the `resman-report` user can connect. A PAM module that crashes or
+hangs affects one check.
+
+A separate root component is necessary. From the `pam_unix` source, an unprivileged
+caller verifying another account goes through `unix_chkpwd`, which drops to the
+caller's identity on a user mismatch and then cannot read a root-only shadow file.
+This is a reading of upstream source, not yet a test result; the functional gate below
+must confirm the chosen design on real hosts.
+
+One check performs, in order:
+
+1. fetch the effective allowed groups from the daemon socket;
+2. run `pam_authenticate`, then `pam_acct_mgmt`, through the PAM service
+   `resman-report`;
+3. resolve primary and supplementary groups through NSS and require membership of at
+   least one allowed group.
+
+A second operation, the recheck, takes an account name and no password. It repeats the
+account and group steps for an existing session. It uses its own PAM service,
+`resman-report-recheck`, whose account stack omits `pam_faillock`: that module can clear
+its failure count when called for account management, and a periodic recheck must not
+do that.
+
+The answer is accepted, refused or unavailable. Unavailable means the check could not be
+completed, for example because the daemon or directory service did not answer. The
+precise reason goes to the journal, never to the browser. Locked and expired accounts are refused. A conversation asking for
+anything other than one password is refused, so interactive second factors are
+unsupported in this version **[proposal]**. UID 0 cannot sign in **[proposal]**.
+
+The capability set of this unit is fixed by functional evidence on each supported
+distribution, starting from `CAP_DAC_READ_SEARCH` and `CAP_AUDIT_WRITE`. Account lockout
+through `pam_faillock` writes per-user files and may also need `CAP_DAC_OVERRIDE`; the
+lockout test decides. Each retained capability names the call that needs it (Rule 12).
+
+## Configuration
+
+All keys live in `/etc/resman/resman.conf`. The daemon stays the only parser, because
+environment overrides belong to its unit; it hands effective values to the other two
+processes over the report socket.
+
+| Key | Default | Lifecycle | Meaning |
+|---|---|---|---|
+| `REPORT_ALLOWED_GROUPS` | empty | dynamic | Comma-separated exact group names. Empty disables the report socket and admits nobody |
+| `REPORT_BIND_HOST` | `127.0.0.1` | restart-required | Listener address |
+| `REPORT_BIND_PORT` | `1975` | restart-required | Listener port, 1024 to 65535 |
+| `REPORT_TLS_CERT_FILE` | `/etc/resman-report/tls/server.crt` | restart-required | Certificate chain |
+| `REPORT_TLS_KEY_FILE` | `/etc/resman-report/tls/server.key` | restart-required | Private key, readable by the `resman-report` group |
+
+Only the first key was requested; the other four are **[proposal]**. There is no
+separate enable flag: the group list plus the systemd unit state are sufficient.
+
+- Group names are exact, not regular expressions. A name unknown to NSS grants nothing
+  and is logged; it does not invalidate the daemon configuration, because a directory
+  service may be unavailable at boot.
+- `REPORT_ALLOWED_GROUPS` is not editable through the MCP configuration editor, so the
+  editor credential cannot decide who signs in **[proposal]**.
+- Changing a listener or TLS key requires restarting `resman`, then `resman-report`.
+- HTTPS is mandatory, loopback included, with TLS 1.2 or later. Missing or unreadable
+  TLS material stops `resman-report` with status 78. No certificate is generated
+  silently.
+- History needs `METRICS_DB_ENABLED=true`, which stays `false` by default. When it is
+  off, history pages say so and name the key.
+
+## Sessions and browser safety
+
+- Server-side sessions with random identifiers, lost on service restart. They expire
+  after 15 minutes idle and 8 hours in total **[proposal]**. Automatic refresh does not
+  count as activity.
+- Account validity and group membership are checked again every 5 minutes and after a
+  change of `REPORT_ALLOWED_GROUPS`. A refused check ends the session. An unavailable
+  check does not, until 30 minutes have passed since the last accepted one
+  **[proposal]**. New sign-ins always need a completed check.
+- Cookies use the `__Host-` prefix, `Secure`, `HttpOnly` and `SameSite=Strict`. Login
+  and logout, the only `POST` routes, require a CSRF token and a same-origin request.
+- Failed logins are throttled per account and per source address in bounded, expiring
+  state. There is no global lockout; host policy such as `pam_faillock` still applies.
+- Content Security Policy allows only same-origin scripts and styles, without
+  `unsafe-inline` or `unsafe-eval`; images may also be `data:`, which Tabler's CSS uses. Responses use `no-store`, `nosniff`, `frame-ancestors 'none'` and
+  `no-referrer`.
+- Logins, refusals, logouts and CSV downloads are logged with the account and address.
+  Passwords, session identifiers and CSRF tokens are never logged.
+
+## Pages
+
+The interface is English, following Rule 17. Times use the host time zone, which every
+page names. Periods are 24 hours, 7 days, 30 days, 12 months and a custom range.
+
+```text
++----------------------------------------------------------------------+
+| ResMan  host01   Overview  Users  Decisions  Processes    anna  Exit |
++----------------------------------------------------------------------+
+| Mode systemd_native | Limits ACTIVE since 14:02 | Sample 8 s ago     |
+| +-----------+ +-----------+ +---------------+ +--------------------+ |
+| | Host CPU  | | Memory    | | Users seen    | | Users limited      | |
+| | 81 %      | | 41/64 GB  | | 12            | | 3                  | |
+| +-----------+ +-----------+ +---------------+ +--------------------+ |
+| Top users, last 24 hours                      [24h][7d][30d][12m]    |
+| user      CPU avg   CPU max  Memory avg  CPU limited  Known samples  |
+| rossi     6.2 cores 9.8      12.1 GB     34 %         2880 of 2880   |
+| bianchi   1.1 cores 4.0      3.4 GB      0 %          2610 of 2640   |
+| Latest decisions                                                     |
+| 14:02  ACTIVATE  eligible CPU 81% >= 75% for 90 s     applied        |
++----------------------------------------------------------------------+
+```
+
+| Page | Content |
+|---|---|
+| Overview | Enforcement mode, active limits, host CPU and memory, top users, latest decisions |
+| Users | Every observed user over a period: CPU, memory, processes, share of samples with each limit active, known samples; sortable |
+| User detail | CPU, memory, processes and active limits over time, with CPU Points class; current I/O counters |
+| Decisions | Terminal control cycles: decision, reason, outcome, block reason |
+| Processes | Sampled long-lived processes, with observed coverage and gaps |
+
+Each table offers a CSV download of the same rows. CSV cells that a spreadsheet would
+interpret as a formula are neutralised, because user and process names are untrusted.
+
+Requested, applied and eligible states stay separate columns (Rule 2). Gaps break a chart
+line.
+
+Aggregates are weighted by sample, not by time, matching the existing rollups. The page
+shows known samples out of recorded samples and never calls this time coverage. A period
+with no row for a user means the user was not recorded; the page does not claim to know
+whether the user was absent or ResMan was stopped. Limited shares are given separately
+for CPU, memory and I/O, because rollups cannot reconstruct a combined share.
+
+## Data access
+
+Existing MCP handlers are not reused as a transport. A neutral package,
+`internal/reportapi`, defines the response types shared by daemon and web service. The
+new binary may import only that package and packages without enforcement logic; a
+contract check enforces this.
+
+Three limits of the current storage shape the work:
+
+- **One connection.** The database manager uses a single serialised connection, so a
+  long report query would delay persistence. File-backed databases get a separate
+  read-only connection, which WAL mode supports, with a deadline and at most two
+  concurrent queries. The in-memory database keeps the existing serialised path.
+- **Row limits.** Thirty days at the default 30-second interval is about 86,000 rows per
+  user. New queries aggregate in SQL into a bounded number of time buckets and compute
+  the all-user ranking in one statement.
+- **Rollups cover only expired raw data.** Periods beyond raw retention combine raw rows
+  and hourly rollups using sums and counts, never averages of averages. Decisions,
+  process activity, CPU Points class and limit values are not rolled up. Beyond
+  `METRICS_DB_RETENTION_DAYS`, 30 by default, pages state that they are unavailable.
+
+Host CPU history comes from the control history, which records whether each value was
+measured. The host CPU and load columns of `system_metrics` carry no such marker, so an
+old zero may be an unknown value; the report does not chart them.
+
+**I/O history is not stored today.** The database records when I/O limits were active,
+but not bytes or operations per user. The first version therefore shows current I/O
+counters and the historical share of samples with an I/O limit active, and needs no
+schema change. Storing I/O volumes requires a database migration in the daemon, with no
+data before the upgrade, and is a separate piece of work **[proposal]**.
+
+## Interface assets
+
+- `@tabler/core` 1.8.6 CSS and JavaScript (MIT), the Tabler icons used (MIT) and
+  `htmx.org` 4.0.2 (Zero-Clause BSD) are committed with origin, version, checksum and
+  licence, then embedded in the binary. There is no CDN request and no Node.js build
+  step.
+- Tabler's customary chart library, ApexCharts, is not used. Its current licence depends
+  on the size of the organisation using it, and restricts sublicensing, which does not
+  fit a GPL package.
+- Charts use [go-echarts](https://github.com/go-echarts/go-echarts) v2.7.3 (MIT), chosen
+  by the maintainer, with the Apache ECharts 6.1.0 browser library (Apache-2.0,
+  compatible with GPLv3). The `common` build is vendored: about 240 KB compressed,
+  against 369 KB for the full build. Its notice file ships with the package.
+- go-echarts builds the typed chart options in Go. Its HTML templates are not used,
+  because they emit inline scripts and load assets from a remote host by default. The
+  server writes the options as escaped JSON in the page, and one small static script
+  starts and disposes of charts when htmx replaces a fragment. Options contain data
+  only, never JavaScript functions.
+- ECharts tooltips use the `richText` mode. The default HTML mode writes inline style
+  attributes, which the Content Security Policy blocks. go-echarts has no typed field for
+  this, so it is set on the option map before encoding.
+- Pages use `html/template`. htmx drives fragment replacement and the periodic Overview
+  refresh. Links, forms and tables work without JavaScript; charts do not, so every
+  chart has its figures in a table on the same page **[proposal]**.
+- htmx runs without expressions evaluated from attributes, without attribute
+  inheritance, history storage or injected indicator styles, in same-origin mode. It
+  therefore needs neither `unsafe-eval` nor `unsafe-inline`.
+
+## Changes to repository rules
+
+Rule 22 currently forbids a console executable, PAM service and HTML template in this
+repository and its packages. It is amended, not removed, in the first change of this
+branch. Its fourth clause becomes:
+
+> This repository **MUST NOT** contain a multi-host or configuration-editing console, a
+> proprietary entitlement check or console-owned state. The only browser interface it
+> may ship is the optional read-only report of the local host. That report **MUST** run
+> outside the daemon process, **MUST NOT** expose any operation that changes
+> configuration, limits or history, and **MUST** be packaged separately. The daemon
+> binary, the `resman` RPM and DEB and the privileged container image **MUST NOT**
+> contain an HTML template, browser asset or PAM dependency.
+
+The matching Definition of Done entry changes with it. Rule 22 has no mechanical check
+today; this work adds one for the daemon's imports and for package contents.
+
+## Packaging
+
+- A new `resman-report` RPM and DEB, built from the same source with the same
+  `VERSION-RELEASE`, requires the identical `resman` version. The `resman` package gains
+  no dependency.
+- It ships the binary, three systemd units, the `resman-report` system user, PAM service
+  files suited to Enterprise Linux and Debian, `/etc/resman-report/tls`, a manual page
+  and third-party notices.
+- Installation enables nothing. The operator sets the group key, provides a certificate
+  and enables the units; the documentation gives the exact procedure.
+- The container image does not include the report.
+- This is a new feature, so the release that carries it increments `MINOR`.
+
+## Verification
+
+- Unit and contract tests: empty group list, unknown group, primary and supplementary
+  membership, peer-credential refusal, missing database, unknown samples, bucket
+  arithmetic across the raw and rollup boundary, CSV neutralisation, session expiry,
+  CSRF, throttling bounds.
+- Isolation tests: report queries at maximum concurrency do not delay a control cycle or
+  database persistence beyond a stated bound; report reads leave decision state
+  unchanged; killing either report process leaves enforcement unchanged.
+- Architectural checks: the daemon binary does not link libpam, the report binary imports
+  no enforcement package, and no route changes state except login and logout.
+- Functional tests with the packaged services and real PAM on Enterprise Linux 8, 9 and
+  10 and on Debian: local account, SSSD account, wrong password, repeated failures up to
+  lockout, locked account, expired account, missing group, group removed during a
+  session, daemon stopped before start and during a session.
+- Browser tests: no external request, no Content Security Policy violation with charts and
+  tooltips in use, no chart left behind after fragment replacement, usable in light and
+  dark themes, on a narrow screen and in print.
+
+## Delivery order
+
+Each step leaves the branch releasable, with its tests and documentation.
+
+1. Rule 22 amendment, configuration keys and the daemon report socket with status data.
+2. Read-only database connection and aggregated history queries.
+3. The `resman-report` binary: authentication service, sessions and login page.
+4. Report pages, charts and CSV.
+5. RPM and DEB packages, documentation and functional evidence.
+
+## Left to the builder
+
+Internal package layout, exact JSON field names, bucket sizes, query plans, chart options,
+visual composition within Tabler, and numeric bounds not stated here, provided each
+bound is documented and tested.
