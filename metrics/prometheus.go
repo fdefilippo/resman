@@ -1786,13 +1786,16 @@ func (exp *PrometheusExporter) GetMetricsEndpoint() string {
 // SetControlDecisionInterval publishes the freshness budget from the control
 // loop's observed runtime cadence, including PSI fallback and reload changes.
 func (exp *PrometheusExporter) SetControlDecisionInterval(interval time.Duration) {
-	if interval > 0 && exp.controlDecisionMaxAge != nil {
+	if exp != nil && interval > 0 && exp.controlDecisionMaxAge != nil {
 		exp.controlDecisionMaxAge.Set(3 * interval.Seconds())
 	}
 }
 
 // ObserveDecisionSuspension reports intentional suspension without renewing a sample.
 func (exp *PrometheusExporter) ObserveDecisionSuspension(until time.Time) {
+	if exp == nil {
+		return
+	}
 	timestamp := float64(0)
 	if !until.IsZero() {
 		timestamp = float64(until.UnixNano()) / 1e9
