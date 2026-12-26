@@ -11,7 +11,7 @@
 # - Standalone SMTP sendmail helper
 
 Name:    resman
-Version: 1.43.0
+Version: 1.43.1
 Release: 1%{?dist}
 Summary: Dynamic CPU, RAM and IO resource management tool using cgroups v2 with memory.high and io controller support
 
@@ -85,7 +85,7 @@ v1.37.0: share one sample-scoped process-authority inventory across CPU, RAM and
 v1.38.0: add capability-probed relative block-I/O weights with independent leases.
 v1.39.0: let an operator declare observation where the cpu controller cannot be delegated.
 
-Read /usr/share/doc/resman/UPGRADING.md before upgrading from 1.25.x through 1.42.0 to 1.43.0.
+Read /usr/share/doc/resman/UPGRADING.md before upgrading from 1.25.x through 1.43.0 to 1.43.1.
 
 **IMPORTANT: CGO is required for this package**
 
@@ -320,6 +320,10 @@ echo "Please review /etc/resman/resman.conf before starting the service."
 %doc %{_docdir}/%{name}/scripts/
 
 %changelog
+* Sat Dec 26 2026 Francesco Defilippo <francesco@defilippo.org> - 1.43.1-1
+- Fix a crash in the first control cycle when ENABLE_PROMETHEUS is false, the default (since 1.43.0).
+- Return active users in UID order from MCP tools, resources, reports and prompts.
+
 * Mon Nov 09 2026 Francesco Defilippo <francesco@defilippo.org> - 1.43.0-1
 - Ship certified block-IOPS bounds, coverage, source and freshness dashboards and alerts.
 - Diagnose CPU activation from authoritative requested and verified plan state.
