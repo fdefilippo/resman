@@ -9,6 +9,7 @@ its packages and the container image do not contain them.
 | `htmx.min.js` | 4.0.2 | npm `htmx.org`, `dist/htmx.min.js` | 0BSD | `fd25ba3fe5e44768756f23862a6daa4f928192199a121e825e882e719bc8aabd` |
 | `echarts.common.min.js` | 6.1.0 | npm `echarts`, `dist/echarts.common.min.js` | Apache-2.0 | `61f13280aba3161f77fc801bf5f9c786f55f10432153a0683fc5cc0700b013d5` |
 | `licenses/tabler.txt` | 1.8.6 | GitHub `tabler/tabler`, tag `@tabler/core@1.8.6`, `LICENSE` | MIT | `4f88a82d13be3c5c63a12c5631eae914aa4381b6dc17641bf1ab85f3f8f6c8a5` |
+| `licenses/bootstrap.txt` | 5.3.8 | npm `bootstrap`, `LICENSE`; `tabler.min.css` is compiled from a copy of its SCSS files | MIT | `4620c84ad5ce8602ff65640ed6b7c8b78ebb9e036584f0ebc1ccc88206a4bb51` |
 | `licenses/tabler-icons.txt` | 3.62.0 | npm `@tabler/icons`, `LICENSE` | MIT | `b740a1d46122672da62833e97f7e7c8a13fa85cbc7445b584b297cc00dde93db` |
 | `licenses/htmx.txt` | 4.0.2 | npm `htmx.org`, `LICENSE` | 0BSD | `d3d2456f76414f2456104660ebd65aff1c04cd7966b942bdabd63f3cdb316a38` |
 | `licenses/echarts.txt` | 6.1.0 | npm `echarts`, `LICENSE` | Apache-2.0 | `634293835b43a6dd2094fa39182a3d9a6b9ca43b7fdb9ac354e8037af2a3093a` |
@@ -20,6 +21,11 @@ its packages and the container image do not contain them.
 `alert-triangle` and `info-circle` (MIT). `echarts.common.min.js` also contains helper
 functions of `tslib` (0BSD), whose notice is in the file itself.
 
+Tabler no longer depends on the `bootstrap` package. It keeps the SCSS files of Bootstrap
+in `scss/bootstrap` of its own package, without their version. The changelog of
+`@tabler/core`, in `core/CHANGELOG.md` at the tag above, names it: "Added Bootstrap 5.3.8
+to the core source tree".
+
 ## Update
 
 1. Download the package tarball from `registry.npmjs.org` and compare its SHA-512 with
@@ -30,6 +36,8 @@ functions of `tslib` (0BSD), whose notice is in the file itself.
      `sha512-GAnd989Zdn/Vsdddi2qTyMYrAjCcdkU2+Wmct2YCU4VOJEbYO0f4jbK2GnuQLsCFCezcTV/IHe3o8WteVNgSSg==`
    - `htmx.org` 4.0.2:
      `sha512-rt+yUQwgQXLhpMZQZmT97vP9wiThqfTyxsPy60WntlQHKyS0o4uBCbcdNWOTh6n5LCCPuI8WYSQedP1K7xaQlQ==`
+   - `bootstrap` 5.3.8, for its licence. Look for a newer version in the changelog of Tabler:
+     `sha512-HP1SZDqaLDPwsNiqRqi5NcP0SSXciX2s9E+RyqJIIqGo+vJeN5AJVM98CXmW/Wux0nQ5L7jeWUdplCEf0Ee+tg==`
    - `echarts` 6.1.0:
      `sha512-q0yaFPggC9FUdsWH4blavRWFmxdrIodbkoKNAjJudAI6CA9gNPxHtV2RcZNEepZVlk4yvBYkOkbk6HIVpIyHZA==`
    - `zrender` 6.1.0:

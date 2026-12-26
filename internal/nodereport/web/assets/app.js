@@ -65,7 +65,10 @@
     }
   };
 
+  // What the user did to an element that a refresh replaces, by the id of the element.
   const openDetails = new Set();
+  const scrolled = new Map();
+  let focused = "";
 
   // A chart lives on after its element is gone, unless it is disposed of.
   const beforeSwap = ({ detail }) => {
@@ -79,6 +82,12 @@
       for (const details of target.querySelectorAll("details[open]")) {
         openDetails.add(details.id);
       }
+      if (target.contains(document.activeElement)) {
+        focused = document.activeElement.id;
+      }
+      for (const region of target.querySelectorAll(".table-scroll[id]")) {
+        scrolled.set(region.id, [region.scrollLeft, region.scrollTop]);
+      }
     }
   };
 
@@ -87,11 +96,40 @@
       document.getElementById(id)?.setAttribute("open", "");
     }
     openDetails.clear();
+    for (const [id, [left, top]] of scrolled) {
+      document.getElementById(id)?.scrollTo({ left, top, behavior: "instant" });
+    }
+    scrolled.clear();
+    // htmx does this too, but too early for an element in details that were open.
+    if (focused && document.activeElement.id !== focused) {
+      document.getElementById(focused)?.focus({ preventScroll: true });
+    }
+    focused = "";
     drawNewCharts();
+    announceProblems();
   };
 
-  const showRefreshFailed = (failed) => {
-    document.getElementById("refresh-failed").hidden = !failed;
+  // A refresh inserts the same message again and again. Only a change is announced.
+  const announceProblems = () => {
+    const region = document.getElementById("problems");
+    const headings = document.querySelectorAll("main section [data-problem] .alert-heading");
+    const text = [...headings].map((heading) => heading.textContent).join(". ");
+    if (region.textContent !== text) {
+      region.textContent = text;
+    }
+  };
+
+  // The parts of a page refresh on their own, so one that works must not hide the notice
+  // about another one.
+  const failedParts = new Set();
+
+  const refreshEnded = (part, failed) => {
+    if (failed) {
+      failedParts.add(part);
+    } else {
+      failedParts.delete(part);
+    }
+    document.getElementById("refresh-failed").hidden = failedParts.size === 0;
   };
 
   applyTheme();
@@ -104,8 +142,15 @@
     window.addEventListener("resize", resizeCharts);
     document.addEventListener("htmx:before:swap", beforeSwap);
     document.addEventListener("htmx:after:swap", afterSwap);
-    document.addEventListener("htmx:after:request", ({ detail }) => showRefreshFailed(detail.ctx.response.status >= 400));
-    document.addEventListener("htmx:error", () => showRefreshFailed(true));
+    document.addEventListener("htmx:after:request", ({ detail }) => {
+      refreshEnded(detail.ctx.sourceElement.id, detail.ctx.response.status >= 400);
+    });
+    document.addEventListener("htmx:error", ({ detail }) => {
+      if (detail.ctx) { // Otherwise it is not about a request.
+        refreshEnded(detail.ctx.sourceElement.id, true);
+      }
+    });
+    announceProblems();
   });
   prefersDark.addEventListener("change", applyTheme);
 })();

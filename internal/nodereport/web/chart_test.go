@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"html/template"
 	"slices"
 	"strings"
@@ -56,8 +57,8 @@ func TestLineChart(t *testing.T) {
 	}
 	hostile := `</script><img src=x>`
 	series := []ChartSeries{
-		{Name: "rossi", Points: []reportapi.Point{at(0, 1), at(1, 2.00049), at(3, 4)}},
-		{Name: hostile, Points: []reportapi.Point{at(1, 0), {Start: start.Add(2 * bucket), Value: reportapi.Aggregate{Samples: 3}}, at(4, 5)}},
+		{Name: "rossi", Key: 1002, Points: []reportapi.Point{at(0, 1), at(1, 2.00049), at(3, 4)}},
+		{Name: hostile, Key: 1001, Points: []reportapi.Point{at(1, 0), {Start: start.Add(2 * bucket), Value: reportapi.Aggregate{Samples: 3}}, at(4, 5)}},
 	}
 	encoded, err := LineChart("CPU by user", "cores", series, bucket, zone)
 	if err != nil {
@@ -86,7 +87,7 @@ func TestLineChart(t *testing.T) {
 		t.Errorf("option = %+v", chart.Option)
 	}
 
-	// The colours belong to the users, in every order, and start from the first one.
+	// The colours belong to the users, in every order.
 	reversed, err := LineChart("CPU by user", "cores", []ChartSeries{series[1], series[0]}, bucket, zone)
 	if err != nil {
 		t.Fatal(err)
@@ -96,9 +97,6 @@ func TestLineChart(t *testing.T) {
 		chart.Dark[0] != other.Dark[1] || chart.Dark[1] != other.Dark[0] || chart.Option.Color[0] == chart.Option.Color[1] {
 		t.Errorf("colours = %v and %v, dark %v and %v", chart.Option.Color, other.Option.Color, chart.Dark, other.Dark)
 	}
-	if !slices.Contains(chart.Option.Color, "#257de0") || !slices.Contains(chart.Option.Color, "#f47230") || !slices.Contains(chart.Dark, "#338ced") {
-		t.Errorf("colours = %v, dark %v", chart.Option.Color, chart.Dark)
-	}
 
 	single, err := LineChart("CPU", "cores", series[:1], bucket, zone)
 	if err != nil || decodeChart(t, single).Option.Legend.Show {
@@ -106,21 +104,59 @@ func TestLineChart(t *testing.T) {
 	}
 }
 
+func TestSeriesColours(t *testing.T) {
+	blue, orange, green := lightColours[0], lightColours[1], lightColours[2]
+	for _, tt := range []struct {
+		name string
+		keys []int
+		want []string
+	}{
+		{"one user", []int{1001}, []string{green}},
+		{"three users", []int{1002, 1000, 1001}, []string{blue, orange, green}},
+		// 1005 replaces 1002, and nobody else changes.
+		{"another third user", []int{1005, 1000, 1001}, []string{blue, orange, green}},
+		{"a third user joins", []int{1000, 1001}, []string{orange, green}},
+		// 1003 wants the colour of 1000 and takes the free one, in every order.
+		{"collision", []int{1003, 1001, 1000}, []string{blue, green, orange}},
+		{"collision in another order", []int{1000, 1003, 1001}, []string{orange, blue, green}},
+		// A user without a collision keeps the colour, also after two that collide.
+		{"collision before a higher UID", []int{1000, 1003, 1004}, []string{orange, blue, green}},
+		{"all collide", []int{1006, 1003, 1000}, []string{green, blue, orange}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			series := make([]ChartSeries, len(tt.keys))
+			for i, key := range tt.keys {
+				series[i] = ChartSeries{Name: fmt.Sprint(key), Key: key}
+			}
+			light, dark, err := seriesColours(series)
+			if err != nil || !slices.Equal(light, tt.want) {
+				t.Fatalf("colours = %v, %v; want %v", light, err, tt.want)
+			}
+			for i := range light {
+				if slices.Index(lightColours[:], light[i]) != slices.Index(darkColours[:], dark[i]) {
+					t.Errorf("dark colours = %v do not match %v", dark, light)
+				}
+			}
+		})
+	}
+}
+
 func TestLineChartRefusals(t *testing.T) {
 	start := time.Date(2026, 12, 25, 14, 0, 0, 0, time.UTC)
 	one := []reportapi.Point{{Start: start, Value: known(1)}}
-	six := make([]ChartSeries, 6)
-	for i := range six {
-		six[i] = ChartSeries{Name: string(rune('a' + i)), Points: one}
+	four := make([]ChartSeries, 4)
+	for i := range four {
+		four[i] = ChartSeries{Name: string(rune('a' + i)), Key: i, Points: one}
 	}
 	for name, tt := range map[string]struct {
 		series []ChartSeries
 		bucket time.Duration
 	}{
-		"no width":     {six[:1], 0},
+		"no width":     {four[:1], 0},
 		"no points":    {[]ChartSeries{{Name: "a"}}, time.Minute},
-		"six users":    {six, time.Minute},
-		"same name":    {[]ChartSeries{six[0], six[0]}, time.Minute},
+		"four users":   {four, time.Minute},
+		"same name":    {[]ChartSeries{four[0], {Name: "a", Key: 7, Points: one}}, time.Minute},
+		"same key":     {[]ChartSeries{four[0], {Name: "z", Points: one}}, time.Minute},
 		"endless axis": {[]ChartSeries{{Name: "a", Points: append(one, reportapi.Point{Start: start.AddDate(1, 0, 0)})}}, time.Minute},
 	} {
 		if chart, err := LineChart("t", "u", tt.series, tt.bucket, time.UTC); err == nil {

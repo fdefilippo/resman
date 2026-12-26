@@ -98,7 +98,7 @@ func newServer(options Options, now func() time.Time) (*server, error) {
 	if options.API == nil || options.Auth == nil || options.Sessions == nil || options.Throttle == nil || options.Log == nil {
 		return nil, errors.New("the report handler needs an API, an authenticator, sessions, a throttle and a log")
 	}
-	files, err := loadAssets(assetFiles)
+	files, err := embeddedAssets()
 	if err != nil {
 		return nil, err
 	}

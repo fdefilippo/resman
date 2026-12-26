@@ -1,7 +1,7 @@
-{{define "message"}}<div class="alert {{if .Problem}}alert-warning{{else}}alert-info{{end}}"{{if .Problem}} role="alert"{{end}}>
+{{define "message"}}<div class="alert {{if .Problem}}alert-warning{{else}}alert-info{{end}}"{{if .Problem}} data-problem{{end}}>
 <div class="alert-icon">{{if .Problem}}{{template "icon-problem"}}{{else}}{{template "icon-info"}}{{end}}</div>
 <div>
-{{with .Title}}<h4 class="alert-heading">{{.}}</h4>
+{{with .Title}}<div class="alert-heading">{{.}}</div>
 {{end}}<div class="alert-description">{{.Text}}</div>
 </div>
 </div>

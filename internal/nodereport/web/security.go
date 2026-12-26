@@ -22,8 +22,8 @@ const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 
 	"frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
 
 // setSecurityHeaders applies to every response of the handler. net/http answers some
-// malformed requests by itself, without these headers. A handler of embedded assets may
-// replace Cache-Control, and nothing else.
+// malformed requests by itself, without these headers. Only the handler of the embedded
+// assets replaces one, Cache-Control, and only it may compress: see assets.
 func setSecurityHeaders(header http.Header) {
 	header.Set("Content-Security-Policy", contentSecurityPolicy)
 	header.Set("Cache-Control", "no-store")

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,18 +16,26 @@ import (
 	"github.com/fdefilippo/resman/internal/reportapi"
 )
 
-// The colours of the series, in order, on a light and on a dark page.
+// maxSeries is a limit of the reader. Lines cross, so every pair of colours must differ,
+// also with a red-green colour vision deficiency. A fourth colour of the palette is too
+// close to one of these three.
+const maxSeries = 3
+
+// The colours of the series on a light and on a dark page. Two of the light ones have a
+// contrast below 3:1 with the page, so a chart always comes with its figures.
 var (
-	lightColours = []string{"#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"}
-	darkColours  = []string{"#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b"}
+	lightColours = [maxSeries]string{"#257de0", "#f47230", "#00b894"}
+	darkColours  = [maxSeries]string{"#338ced", "#e76624", "#00a888"}
 )
 
 // maxChartBuckets exceeds what the daemon returns for one series.
 const maxChartBuckets = 1000
 
-// ChartSeries is one line of a chart: the averages of its points. Names must differ.
+// ChartSeries is one line of a chart: the averages of its points. Names must differ,
+// and so must keys.
 type ChartSeries struct {
 	Name   string
+	Key    int // Chooses the colour. For a user, the UID.
 	Points []reportapi.Point
 }
 
@@ -48,8 +57,8 @@ type richTooltip struct {
 // element. The result has data only: app.js parses it as JSON, so nothing in it can
 // become a function. A bucket without a known value interrupts the line.
 //
-// The colours follow the names of the series, not their order, so a user keeps the
-// same colour when the ranking changes.
+// The colours follow the keys of the series, not their order, so a user keeps the same
+// colour when the ranking changes: see seriesColours.
 func LineChart(title, unit string, series []ChartSeries, bucket time.Duration, zone *time.Location) (template.JS, error) {
 	grid, err := newChartGrid(series, bucket)
 	if err != nil {
@@ -88,22 +97,43 @@ func LineChart(title, unit string, series []ChartSeries, bucket time.Duration, z
 	return template.JS(encoded), nil
 }
 
-// seriesColours gives the first colours to the names in alphabetical order.
+// seriesColours gives each series the colour of its key modulo the number of colours.
+// If several want the same one, the lowest key gets it, and the others get the free ones
+// in the order of their keys. So a user who joins or leaves can change the colour only of
+// users in a collision.
 func seriesColours(series []ChartSeries) (light, dark []string, err error) {
-	if len(series) > len(lightColours) {
-		return nil, nil, fmt.Errorf("%d series, but only %d colours", len(series), len(lightColours))
+	if len(series) > maxSeries {
+		return nil, nil, fmt.Errorf("%d series, but only %d colours", len(series), maxSeries)
 	}
-	names := make([]string, 0, len(series))
-	for _, one := range series {
-		names = append(names, one.Name)
+	order, names := make([]int, len(series)), map[string]bool{}
+	for i, one := range series {
+		order[i], names[one.Name] = i, true
 	}
-	slices.Sort(names)
-	if len(slices.Compact(slices.Clone(names))) != len(names) {
+	slices.SortFunc(order, func(a, b int) int { return cmp.Compare(series[a].Key, series[b].Key) })
+	for i := 1; i < len(order); i++ {
+		if series[order[i-1]].Key == series[order[i]].Key {
+			return nil, nil, errors.New("two series have the same key")
+		}
+	}
+	if len(names) != len(series) {
 		return nil, nil, errors.New("two series have the same name")
 	}
-	for _, one := range series {
-		position, _ := slices.BinarySearch(names, one.Name)
-		light, dark = append(light, lightColours[position]), append(dark, darkColours[position])
+
+	var taken [maxSeries]bool
+	light, dark = make([]string, len(series)), make([]string, len(series))
+	assign := func(i, slot int) {
+		taken[slot], light[i], dark[i] = true, lightColours[slot], darkColours[slot]
+	}
+	var displaced []int
+	for _, i := range order {
+		if slot := (series[i].Key%maxSeries + maxSeries) % maxSeries; taken[slot] {
+			displaced = append(displaced, i)
+		} else {
+			assign(i, slot)
+		}
+	}
+	for _, i := range displaced {
+		assign(i, slices.Index(taken[:], false))
 	}
 	return light, dark, nil
 }

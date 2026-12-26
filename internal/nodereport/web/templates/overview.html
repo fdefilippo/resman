@@ -1,5 +1,5 @@
 {{define "content"}}<div class="report-title">
-<h2 class="page-title">Overview</h2>
+<h1 class="page-title">Overview</h1>
 {{template "period" .Period}}</div>
 {{template "live" .Live}}
 {{template "period-form" .Period}}
@@ -34,9 +34,9 @@
 {{end}}{{with .ChartMessage}}{{template "message" .}}{{end}}
 <div class="row row-cards">
 <div class="col-xl-7"><div class="card">
-<div class="card-header"><h3 class="card-title" id="users-title">Users, {{.Title}}</h3></div>
+<div class="card-header"><h2 class="card-title" id="users-title">Users, {{.Title}}</h2></div>
 {{with .UsersMessage}}<div class="card-body">{{template "message" .}}</div>
-{{end}}{{if .Users}}<div class="table-scroll" tabindex="0" role="region" aria-labelledby="users-title">
+{{end}}{{if .Users}}<div class="table-scroll" id="users-scroll" tabindex="0" role="region" aria-labelledby="users-title">
 <table class="table table-vcenter card-table">
 <thead><tr><th scope="col">User</th><th class="text-end" scope="col">CPU avg, cores</th><th class="text-end" scope="col">CPU max</th><th class="text-end" scope="col">Memory avg</th><th class="text-end" scope="col">CPU limit active</th><th class="text-end" scope="col">Known samples</th></tr></thead>
 <tbody>
@@ -44,10 +44,10 @@
 {{end}}</tbody>
 </table>
 </div>
-<div class="card-footer text-secondary">CPU limit active: share of the samples with a limit in force. Known samples: those with a CPU value, of all recorded.{{range .UserNotes}} {{.}}{{end}}</div>
+{{end}}{{if or .Users .UserNotes}}<div class="card-footer text-secondary">{{if .Users}}CPU limit active: share of the samples with a limit in force. Known samples: those with a CPU value, of all recorded. {{end}}{{range .UserNotes}}{{.}} {{end}}</div>
 {{end}}</div></div>
 <div class="col-xl-5"><div class="card">
-<div class="card-header"><h3 class="card-title">Latest decisions</h3></div>
+<div class="card-header"><h2 class="card-title">Latest decisions</h2></div>
 {{with .DecisionsMessage}}<div class="card-body">{{template "message" .}}</div>
 {{else}}{{range .Decisions}}<div class="decision">
 <div class="decision-time">{{.Time}}</div>

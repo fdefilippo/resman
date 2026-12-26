@@ -14,8 +14,9 @@ const (
 )
 
 const (
-	// MaxHistoryRange bounds the time between start and end.
-	MaxHistoryRange = 366 * 24 * time.Hour
+	// MaxHistoryRange bounds the time between start and end: 366 days, of which one can
+	// have 25 hours.
+	MaxHistoryRange = 366*24*time.Hour + time.Hour
 	// MaxRows bounds the users, decisions or processes of one response.
 	MaxRows = 1000
 	// MaxSeriesUsers bounds the users of one series request.

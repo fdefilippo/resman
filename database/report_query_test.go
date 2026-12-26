@@ -477,8 +477,8 @@ func TestSeriesBuckets(t *testing.T) {
 			start, end time.Time
 			valid      bool
 		}{
-			{"longest accepted", start, start.Add(366 * 24 * time.Hour), true},
-			{"too long", start, start.Add(366*24*time.Hour + time.Nanosecond), false},
+			{"longest accepted", start, start.Add(366*24*time.Hour + time.Hour), true},
+			{"too long", start, start.Add(366*24*time.Hour + time.Hour + time.Nanosecond), false},
 			{"inverted", start, start.Add(-time.Second), false},
 			{"empty", start, start, false},
 			{"no start", time.Time{}, start, false},

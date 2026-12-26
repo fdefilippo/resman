@@ -88,6 +88,19 @@ func TestOverview(t *testing.T) {
 			calls:   []string{"usage", "decisions"},
 		},
 		{
+			name: "no users in a period that is no longer kept",
+			path: "/?period=12m",
+			change: func(f *fixture) {
+				f.status.RollupRetentionDays = 90
+				f.usage, f.decisions = reportapi.Usage{}, reportapi.Decisions{}
+			},
+			want: []string{
+				"No user was recorded in this period", "or the samples are no longer kept", "Samples older than 90 days are not kept", "Decisions older than 30 days are not kept",
+			},
+			without: []string{"CPU limit active: share"},
+			calls:   []string{"usage", "decisions"},
+		},
+		{
 			name:    "history disabled",
 			change:  func(f *fixture) { f.status.History = reportapi.HistoryDisabled },
 			want:    []string{"Host CPU 81 %", "METRICS_DB_ENABLED"},
@@ -144,7 +157,7 @@ func TestOverview(t *testing.T) {
 			change: func(f *fixture) {
 				f.status.HostCPUPercent, f.status.MemoryUsedMB, f.status.MemoryTotalMB, f.status.TotalCores, f.status.SampledAt = nil, nil, nil, 0, time.Time{}
 			},
-			want:    []string{"Host CPU unknown", "Host memory unknown", "no sample yet"},
+			want:    []string{"Host CPU unknown cores unknown", "Host memory unknown", "no sample yet"},
 			without: []string{"0 %  ", "0 cores", "81 %"},
 			calls:   []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
 		},
@@ -185,7 +198,7 @@ func TestOverview(t *testing.T) {
 			change: func(f *fixture) {
 				f.history = map[string]error{"series": reportapi.ErrHistoryUnavailable, "decisions": reportapi.ErrHistoryUnavailable}
 			},
-			want: []string{"Try again", "rossi 5.20"}, without: []string{"METRICS_DB_ENABLED", "09:00 activate"},
+			want: []string{"Try again", "rossi 5.20"}, without: []string{"METRICS_DB_ENABLED", "09:00 activate", "in time"},
 			calls: []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
 		},
 		{
@@ -254,7 +267,7 @@ func orDefault[T comparable](value, standard T) T {
 	return value
 }
 
-func TestOverviewChartsAtMostFiveUsers(t *testing.T) {
+func TestOverviewChartsAtMostThreeUsers(t *testing.T) {
 	f := newFixture(t)
 	f.busyHost()
 	template := f.usage.Users[0]
@@ -268,10 +281,10 @@ func TestOverviewChartsAtMostFiveUsers(t *testing.T) {
 	f.usage.Users[1].Username, f.usage.Users[2].Username = "user2001", ""
 	f.usage.TotalUsers = 7
 	page := text(f.signedIn().get("/").Body.String())
-	if want := "series cpu_usage_percent [2001 2002 2003 2004 2005]"; !slices.Contains(f.calls, want) {
+	if want := "series cpu_usage_percent [2001 2002 2003]"; !slices.Contains(f.calls, want) {
 		t.Errorf("calls = %q, want %q", f.calls, want)
 	}
-	for _, want := range []string{"user2007", "the 5 users with the highest average", "user2001 (UID 2001)", "user2001 (UID 2002)", "UID 2003"} {
+	for _, want := range []string{"user2007", "the 3 users with the highest average", "user2001 (UID 2001)", "user2001 (UID 2002)", "UID 2003"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("no %q in %s", want, page)
 		}
@@ -330,6 +343,37 @@ func TestOverviewFragments(t *testing.T) {
 	away := b.get("/overview/history?period=7d", htmx...).Body.String()
 	if !strings.Contains(away, `hx-trigger="every 30s"`) || !strings.Contains(away, `hx-get="/overview/history?period=7d"`) || len(f.calls) != 0 {
 		t.Errorf("history without a daemon after %q: %s", f.calls, away)
+	}
+}
+
+// Focus and scroll position survive a refresh only in elements with an id.
+func TestPagesAreAccessible(t *testing.T) {
+	f := newFixture(t)
+	f.busyHost()
+	login, page := f.browser().get("/login").Body.String(), f.signedIn().get("/").Body.String()
+	for name, content := range map[string]string{"login": login, "overview": page} {
+		if count := strings.Count(content, "<h1"); count != 1 {
+			t.Errorf("%s has %d h1 elements", name, count)
+		}
+	}
+	regions := regexp.MustCompile(`<[^>]*tabindex="0"[^>]*>`).FindAllString(page, -1)
+	if len(regions) != 2 {
+		t.Fatalf("scroll regions = %q", regions)
+	}
+	for _, region := range regions {
+		if !strings.Contains(region, ` id="`) {
+			t.Errorf("no id in %s", region)
+		}
+	}
+	// app.js announces a problem once. An alert in a fragment would repeat it.
+	f.advance(statusLifetime)
+	f.daemon("g1", reportapi.ErrUnreachable)
+	live := f.signedIn().get("/overview/live", "HX-Request", "true").Body.String()
+	if !strings.Contains(live, "data-problem") || strings.Contains(live, "role=\"alert\"") || strings.Contains(live, "role=\"status\"") {
+		t.Errorf("fragment: %s", live)
+	}
+	if !strings.Contains(page, `<div id="problems" class="visually-hidden" role="status"></div>`) {
+		t.Error("the page has no place to announce a problem")
 	}
 }
 

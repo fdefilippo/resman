@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	maxReportRange  = 366 * 24 * time.Hour
+	maxReportRange  = 366*24*time.Hour + time.Hour // One of the days can have 25 hours.
 	maxReportPoints = 300
 )
 

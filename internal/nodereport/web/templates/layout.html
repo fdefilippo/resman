@@ -34,7 +34,8 @@
 <main class="page-wrapper">
 <div class="page-body">
 <div class="container-xl">
-<div id="refresh-failed" hidden>{{template "message" .RefreshFailed}}</div>
+<div id="refresh-failed" role="alert" hidden>{{template "message" .RefreshFailed}}</div>
+<div id="problems" class="visually-hidden" role="status"></div>
 {{template "content" .}}</div>
 </div>
 </main>

@@ -12,6 +12,7 @@ const (
 	defaultPeriod = "24h"
 	customPeriod  = "custom"
 	dateLayout    = "2006-01-02" // Of a date field.
+	maxPeriodDays = 366
 )
 
 // Period is the time range of a page. It excludes End.
@@ -59,25 +60,46 @@ func parseCustomPeriod(from, to string, now time.Time) (Period, error) {
 	if from == "" || to == "" {
 		return Period{}, periodError("Choose the first and the last day of the period.")
 	}
-	start, startErr := time.ParseInLocation(dateLayout, from, now.Location())
-	last, lastErr := time.ParseInLocation(dateLayout, to, now.Location())
+	// Days of the calendar, counted in UTC, where all have the same length.
+	firstDay, startErr := time.Parse(dateLayout, from)
+	lastDay, lastErr := time.Parse(dateLayout, to)
 	if startErr != nil || lastErr != nil {
 		return Period{}, periodError("A day of the period is not a valid date, such as 2026-12-31.")
 	}
-	// The calendar decides how long a day is: 23 or 25 hours when the clock changes.
-	end := last.AddDate(0, 0, 1)
+	start, end := startOfDay(firstDay, now.Location()), startOfDay(lastDay.AddDate(0, 0, 1), now.Location())
 	if end.After(now) {
 		end = now
 	}
 	switch {
-	case last.Before(start):
+	case lastDay.Before(firstDay):
 		return Period{}, periodError("The last day is before the first one.")
 	case now.Sub(start) < time.Minute: // The daemon answers for whole minutes.
 		return Period{}, periodError("This period has not begun yet.")
-	case end.Sub(start) > reportapi.MaxHistoryRange:
+	case lastDay.Sub(firstDay) >= maxPeriodDays*24*time.Hour || end.Sub(start) > reportapi.MaxHistoryRange:
 		return Period{}, periodError("A period can have at most 366 days.")
 	}
 	return Period{Key: customPeriod, Start: start, End: end}, nil
+}
+
+// startOfDay returns the first instant of a day, given as its midnight in UTC. That is
+// not always 00:00: where the clock changes at midnight, it can skip that time, or show
+// it twice.
+func startOfDay(day time.Time, zone *time.Location) time.Time {
+	year, month, date := day.Date()
+	evening := time.Date(year, month, date, 0, 0, 0, 0, zone).Add(-12 * time.Hour)
+	midnight := func(at time.Time) time.Time { // By the clock in use at that time.
+		_, offset := at.Zone()
+		return day.Add(-time.Duration(offset) * time.Second).In(zone)
+	}
+	first := midnight(evening)
+	_, change := evening.ZoneBounds()
+	if change.IsZero() || first.Before(change) {
+		return first
+	}
+	if first = midnight(change); first.Before(change) {
+		return change // The clock skipped midnight.
+	}
+	return first
 }
 
 // days returns the first and the last day of a period as date fields.

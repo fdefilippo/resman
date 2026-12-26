@@ -30,13 +30,13 @@ type layoutView struct {
 	Path, Title         string
 	Host, Account, CSRF string
 	Navigation          []navigationItem
-	RefreshFailed       message // Shown by app.js.
+	RefreshFailed       message // Shown by app.js while the last refresh of a part failed.
 }
 
 func newLayoutView(path, title string, latest snapshot, current session.Session) layoutView {
 	return layoutView{
 		Path: path, Title: title, Host: latest.status.Host, Account: current.Username, CSRF: current.CSRF, Navigation: navigation,
-		RefreshFailed: message{Problem: true, Title: "This page is not up to date", Text: "The last automatic refresh failed. The page tries again by itself."},
+		RefreshFailed: message{Problem: true, Title: "This page is not up to date", Text: "The last automatic refresh of the page, or of a part of it, failed. The page tries again by itself."},
 	}
 }
 
@@ -87,7 +87,7 @@ func errorMessage(err error) *message {
 	case errors.Is(err, reportapi.ErrHistoryTooLarge):
 		return &message{Problem: true, Title: "This period is too long", Text: "The host has too much history to read it at once. Choose a shorter period."}
 	case errors.Is(err, reportapi.ErrHistoryUnavailable):
-		return &message{Problem: true, Title: "The history did not answer in time", Text: "Try again in a minute, or choose a shorter period."}
+		return &message{Problem: true, Title: "The history cannot be read now", Text: "Try again in a minute, or choose a shorter period."}
 	case errors.Is(err, reportapi.ErrUnreachable):
 		return &message{Problem: true, Title: "ResMan is not reachable", Text: "The resman service on this host does not answer, so nothing is known about its state."}
 	default:

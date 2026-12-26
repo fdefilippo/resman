@@ -123,6 +123,7 @@ func newLiveView(latest snapshot, now time.Time, zone *time.Location) liveView {
 	}
 
 	view.CPU = formatUnknown(status.HostCPUPercent, func(v float64) string { return fmt.Sprintf("%.0f %%", v) })
+	view.Cores = "cores unknown"
 	if status.TotalCores > 0 {
 		view.Cores = fmt.Sprintf("%d cores", status.TotalCores)
 	}
@@ -262,7 +263,7 @@ func (s *server) historyMessage(name string, err error) *message {
 // ones, which use most CPU.
 func (s *server) addUsers(ctx context.Context, view *historyView, usage reportapi.Usage, period Period, zone *time.Location) {
 	if len(usage.Users) == 0 {
-		view.UsersMessage = &message{Title: "No user was recorded in this period", Text: "Perhaps ResMan was not running, or no user that it observes had a process."}
+		view.UsersMessage = &message{Title: "No user was recorded in this period", Text: "Perhaps ResMan was not running, no user that it observes had a process, or the samples are no longer kept."}
 		return
 	}
 	names := displayNames(usage.Users)
@@ -280,7 +281,7 @@ func (s *server) addUsers(ctx context.Context, view *historyView, usage reportap
 		view.UserNotes = append(view.UserNotes, fmt.Sprintf("Only the first %s of %s users are listed.", formatCount(len(usage.Users)), formatCount(usage.TotalUsers)))
 	}
 
-	charted := min(len(usage.Users), len(lightColours))
+	charted := min(len(usage.Users), maxSeries)
 	uids := make([]int, charted)
 	for i := range uids {
 		uids[i] = usage.Users[i].UID
@@ -295,7 +296,7 @@ func (s *server) addUsers(ctx context.Context, view *historyView, usage reportap
 	for i, uid := range uids {
 		one := answer.Users[uid]
 		bucket = max(bucket, one.Bucket)
-		series[i] = ChartSeries{Name: names[i], Points: scalePoints(one.Points, 0.01)}
+		series[i] = ChartSeries{Name: names[i], Key: uid, Points: scalePoints(one.Points, 0.01)}
 	}
 	if _, _, found := pointBounds(series); !found {
 		return // The samples were removed since the first answer.

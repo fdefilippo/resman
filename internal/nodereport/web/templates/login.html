@@ -9,7 +9,8 @@
 <form class="card card-md" method="post" action="/login">
 <div class="card-body">
 <h2 class="h2 text-center mb-4">Sign in with an account of this host</h2>
-{{with .Message}}{{template "message" .}}{{end}}<input type="hidden" name="csrf" value="{{.CSRF}}">
+{{with .Message}}<div role="alert">{{template "message" .}}</div>
+{{end}}<input type="hidden" name="csrf" value="{{.CSRF}}">
 <div class="mb-3"><label class="form-label" for="username">Account</label>
 <input class="form-control" id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></div>
 <div class="mb-3"><label class="form-label" for="password">Password</label>

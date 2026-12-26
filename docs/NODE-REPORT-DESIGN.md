@@ -321,9 +321,14 @@ data before the upgrade, and is a separate piece of work **[proposal]**.
 - `@tabler/core` 1.8.6 CSS (MIT), the Tabler icons used (MIT) and `htmx.org` 4.0.2
   (Zero-Clause BSD) are committed with origin, version, checksum and licence, then
   embedded in the binary. There is no CDN request and no Node.js build step. The
-  JavaScript of Tabler is left out: no page uses a component that needs it. The files
-  are served without a session, at an address that contains their checksum, and are the
-  only answers that a browser may store.
+  JavaScript of Tabler is left out: no page uses a component that needs it. Its CSS is
+  compiled from Bootstrap 5.3.8 (MIT), whose notice is included. The files are served
+  without a session, at an address that contains their checksum, and are the only answers
+  that a browser may store.
+- The CSS, JavaScript and SVG files are compressed with gzip once, at the start, and sent
+  so to browsers that accept it: about 350 KB instead of 1.5 MB. Pages are never
+  compressed. They hold the form token beside text that a request can influence, so the
+  length of a compressed page could give the token away.
 - Tabler's customary chart library, ApexCharts, is not used. Its current licence depends
   on the size of the organisation using it, and restricts sublicensing, which does not
   fit a GPL package.
@@ -336,6 +341,12 @@ data before the upgrade, and is a separate piece of work **[proposal]**.
   server writes the options as escaped JSON in the page, and one small static script
   starts and disposes of charts when htmx replaces a fragment. Options contain data
   only, never JavaScript functions.
+- A chart has at most three lines. Lines cross, so every pair of colours must differ,
+  also for readers with a red-green colour vision deficiency, and a fourth colour of the
+  palette is too close to one of the three.
+  The Overview therefore charts the three users with the highest average; its table lists
+  all of them. A colour belongs to a user, by UID, and not to a rank: when one user
+  replaces another, the rest keep theirs, unless two want the same colour.
 - ECharts tooltips use the `richText` mode. The default HTML mode writes inline style
   attributes, which the Content Security Policy blocks. go-echarts has no typed field for
   this, so it is set on the option map before encoding.
