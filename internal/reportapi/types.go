@@ -85,9 +85,12 @@ type Status struct {
 	ResourceLimitsSince  *time.Time `json:"resource_limits_since"`
 
 	HostCPUPercent *float64 `json:"host_cpu_percent"` // Share of all cores, 0 to 100.
-	TotalCores     int      `json:"total_cores"`
-	MemoryUsedMB   *float64 `json:"memory_used_mb"`
-	MemoryTotalMB  *float64 `json:"memory_total_mb"`
+	// HostCPUSampledAt is set only when HostCPUPercent comes from the latest control
+	// cycle, because no live value was available. It is in terms of Now.
+	HostCPUSampledAt *time.Time `json:"host_cpu_sampled_at"`
+	TotalCores       int        `json:"total_cores"`
+	MemoryUsedMB     *float64   `json:"memory_used_mb"`
+	MemoryTotalMB    *float64   `json:"memory_total_mb"`
 
 	ObservedUsers int `json:"observed_users"`
 	// Users with at least one limit in force, then with each kind of limit.

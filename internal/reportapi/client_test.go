@@ -104,7 +104,7 @@ func TestClientDecodesEveryRoute(t *testing.T) {
 	policy := NewAccessPolicy([]string{"wheel"})
 	listener := Listener{Host: "127.0.0.1", Port: 1975, CertFile: "/c", KeyFile: "/k"}
 	status := Status{Host: "host01", Now: since, SampledAt: since, CPULimitsActive: true, CPULimitsSince: &since,
-		HostCPUPercent: &cpu, TotalCores: 4, PolicyGeneration: policy.Generation}
+		HostCPUPercent: &cpu, HostCPUSampledAt: &since, TotalCores: 4, PolicyGeneration: policy.Generation}
 	users := []CurrentUser{{UID: 1000, Username: "anna", CPUPercent: &cpu, MemoryBytes: &memory, Processes: &processes,
 		IOReadBytes: &read, CPU: LimitState{Eligible: true, Requested: true}, CPUPointsClass: "guaranteed"}}
 	routes := map[string]any{PathAccessPolicy: policy, PathListener: listener, PathStatus: status, PathCurrentUsers: users}

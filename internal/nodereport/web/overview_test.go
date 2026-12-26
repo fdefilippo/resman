@@ -90,7 +90,7 @@ func TestOverview(t *testing.T) {
 					"08:00 release All resources below release thresholds Requested: deactivate. Applied: deactivate. " +
 					"07:00 activate Threshold exceeded: CPU 78.0% of host &gt;= 75% Requested: activate. Applied: activate.",
 			},
-			without: []string{"Nothing changed", "82.0%", "are not kept", "Only the latest"},
+			without: []string{"Nothing changed", "82.0%", "are not kept", "Only the latest", "last control cycle"},
 			calls:   []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
 		},
 		{
@@ -171,8 +171,22 @@ func TestOverview(t *testing.T) {
 				f.status.HostCPUPercent, f.status.MemoryUsedMB, f.status.MemoryTotalMB, f.status.TotalCores, f.status.SampledAt = nil, nil, nil, 0, time.Time{}
 			},
 			want:    []string{"Host CPU unknown cores unknown", "Host memory unknown", "no sample yet"},
-			without: []string{"0 %  ", "0 cores", "81 %"},
+			without: []string{"0 %  ", "0 cores", "81 %", "control cycle, "},
 			calls:   []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
+		},
+		{
+			name:   "host CPU of the last control cycle",
+			change: func(f *fixture) { f.status.HostCPUSampledAt = pointer(f.now.Add(-12 * time.Second)) },
+			want:   []string{"Host CPU 81 % 16 cores · last control cycle, 12 s ago Host memory"},
+			calls:  []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
+		},
+		{
+			name: "host CPU of a control cycle, cores unknown",
+			change: func(f *fixture) {
+				f.status.HostCPUSampledAt, f.status.TotalCores = pointer(f.now.Add(-5*time.Minute)), 0
+			},
+			want:  []string{"Host CPU 81 % cores unknown · last control cycle, 5 min ago Host memory"},
+			calls: []string{"usage", "series cpu_usage_percent [1001 1002]", "decisions"},
 		},
 		{
 			name:   "partly unknown memory",

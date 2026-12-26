@@ -320,8 +320,12 @@ without cycles, because the last 24 hours move on. Of cycles that finished in th
 nanosecond, those beyond the limit of a page are not listed.
 
 The live CPU use of the host needs two observations, and only readers of the live state make
-them. It is therefore unknown on the first look, and again after a time without any, until
-the page refreshes itself.
+them. It is therefore not available on the first look, nor again after a time without any,
+until the page refreshes itself. The status then has the host CPU that the latest control
+cycle recorded, with its time, and the page states its age. The daemon only reads the record
+in memory; it takes no decision sample for the report. The value is unknown if that cycle has
+none or began more than two control intervals ago. The age comes from the monotonic clock, so
+a change of the system time does not alter it.
 
 The CPU use of the eligible users is unknown in a cycle without a measurement of the host
 CPU. The first cycle after a start has no earlier sample to compare with; the daemon stores

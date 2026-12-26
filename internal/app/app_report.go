@@ -20,6 +20,9 @@ const (
 	reportServiceUser = "resman-report"
 	reportStopTimeout = 5 * time.Second
 	localtimeLink     = "/etc/localtime"
+	// maxHostCPUCycles is the age, in intervals between control cycles, up to which
+	// the host CPU of the latest cycle still describes the host now.
+	maxHostCPUCycles = 2
 )
 
 // WithReportSocket offers read-only data to the separately packaged node report
@@ -93,6 +96,7 @@ type reportCollectorSource interface {
 type reportStateSource interface {
 	GetStatus() state.RuntimeStatus
 	GetUserLimitState(uid int, username string) state.UserLimitState
+	GetControlHistory(limit int) []state.ControlCycleEntry
 }
 
 // reportSource translates in-memory daemon state for the report socket.
@@ -103,6 +107,7 @@ type reportSource struct {
 	version   string
 	host      string
 	timeZone  string
+	now       func() time.Time
 }
 
 func (a *App) newReportSource(version string, collector reportCollectorSource) *reportSource {
@@ -110,7 +115,7 @@ func (a *App) newReportSource(version string, collector reportCollectorSource) *
 	if err != nil {
 		host = "unknown"
 	}
-	return &reportSource{app: a, collector: collector, state: a.stateManager, version: version, host: host, timeZone: zoneName(time.Local, localtimeLink)}
+	return &reportSource{app: a, collector: collector, state: a.stateManager, version: version, host: host, timeZone: zoneName(time.Local, localtimeLink), now: time.Now}
 }
 
 func (s *reportSource) Status(ctx context.Context) (reportapi.Status, error) {
@@ -120,12 +125,14 @@ func (s *reportSource) Status(ctx context.Context) (reportapi.Status, error) {
 	observed := s.collector.GetObservationMetrics()
 	enforcement := s.state.GetStatus()
 	cfg := s.app.currentConfig()
+	now := s.now()
+	hostCPU, hostCPUSampledAt := s.hostCPU(observed, now)
 	status := reportapi.Status{
 		Host:          s.host,
 		ServerRole:    cfg.ServerRole,
 		DaemonVersion: s.version,
 		TimeZone:      s.timeZone,
-		Now:           time.Now(),
+		Now:           now,
 		SampledAt:     observed.SampledAt,
 
 		ObservationMaxGapSeconds: int(s.collector.ObservationMaxGap() / time.Second),
@@ -139,8 +146,9 @@ func (s *reportSource) Status(ctx context.Context) (reportapi.Status, error) {
 		CPULimitsSince:       knownIf(enforcement.CPULimitsActive && !enforcement.CPULimitsAppliedTime.IsZero(), enforcement.CPULimitsAppliedTime),
 		ResourceLimitsSince:  knownIf(enforcement.ResourceLimitsActive && !enforcement.ResourceLimitsAppliedTime.IsZero(), enforcement.ResourceLimitsAppliedTime),
 
-		HostCPUPercent: knownIf(observed.TotalCPUUsageAvailable, observed.TotalCPUUsage),
-		TotalCores:     observed.TotalCores,
+		HostCPUPercent:   hostCPU,
+		HostCPUSampledAt: hostCPUSampledAt,
+		TotalCores:       observed.TotalCores,
 		// The collector returns zero when it cannot read the host memory.
 		MemoryUsedMB:  knownIf(observed.MemoryUsageMB > 0, observed.MemoryUsageMB),
 		MemoryTotalMB: knownIf(observed.TotalMemoryMB > 0, observed.TotalMemoryMB),
@@ -164,6 +172,28 @@ func (s *reportSource) Status(ctx context.Context) (reportapi.Status, error) {
 		}
 	}
 	return status, nil
+}
+
+// hostCPU returns the live value, or the one that the latest control cycle recorded,
+// with its time. Only readers of the live state observe the host for it, so a first
+// look has no live value. The cycle is read as it was recorded: a new decision sample
+// here would shorten the interval that the next cycle decides on.
+func (s *reportSource) hostCPU(observed metrics.ObservationMetrics, now time.Time) (*float64, *time.Time) {
+	if observed.TotalCPUUsageAvailable {
+		return &observed.TotalCPUUsage, nil
+	}
+	cycles := s.state.GetControlHistory(1)
+	if len(cycles) == 0 || !cycles[0].HostCPUUsageAvailable {
+		return nil, nil
+	}
+	// Both times have a monotonic reading, so the age survives a change of the clock.
+	// Subtracting it from now gives a time that the reader can compare with Now.
+	age := now.Sub(cycles[0].StartedAt)
+	if age < 0 || age > maxHostCPUCycles*time.Duration(s.app.controlCycleInterval())*time.Second {
+		return nil, nil
+	}
+	sampledAt := now.Add(-age)
+	return &cycles[0].TotalCPUUsage, &sampledAt
 }
 
 func (s *reportSource) CurrentUsers(ctx context.Context) ([]reportapi.CurrentUser, error) {

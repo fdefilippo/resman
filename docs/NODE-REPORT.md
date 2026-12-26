@@ -91,8 +91,11 @@ The browser warns if the certificate does not contain `127.0.0.1`.
 After a new start some figures are missing:
 
 - ResMan computes the CPU use of the host from two observations. On the first look, and after
-  a time in which nobody looked, it is "unknown" until the page refreshes itself, normally
-  after 30 seconds. In the history, the first control cycle after a start has no host CPU.
+  a time in which nobody looked, the page shows the value of the last control cycle with its
+  age, for example "4 cores · last control cycle, 12 s ago". The live value follows when the
+  page refreshes itself, normally after 30 seconds. The value is "unknown" if the last cycle
+  has none, as the first one after a start, or if it is older than two intervals between
+  cycles: `POLLING_INTERVAL`, or `PSI_FALLBACK_INTERVAL` while PSI events trigger the cycles.
 - The history begins when the metrics database is enabled. In a chart, a single known
   sample is a dot, and a break in a line means that no sample is known.
 

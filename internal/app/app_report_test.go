@@ -7,6 +7,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -275,6 +276,129 @@ func TestReportSourceKeepsUnknownDistinctFromZero(t *testing.T) {
 	}
 	if _, err := source.CurrentUsers(cancelled); !errors.Is(err, context.Canceled) {
 		t.Errorf("CurrentUsers() after cancellation error = %v", err)
+	}
+}
+
+// reportCycles replaces the recorded control cycles of a manager.
+type reportCycles struct {
+	reportStateSource
+	entries []state.ControlCycleEntry
+}
+
+func (s reportCycles) GetControlHistory(limit int) []state.ControlCycleEntry {
+	return s.entries[max(0, len(s.entries)-limit):]
+}
+
+func TestReportHostCPUFallsBackToTheLastControlCycle(t *testing.T) {
+	now := time.Now()
+	cycle := func(age time.Duration, known bool, percent float64) state.ControlCycleEntry {
+		entry := state.ControlCycleEntry{TotalCPUUsage: percent}
+		entry.StartedAt, entry.HostCPUUsageAvailable = now.Add(-age), known
+		return entry
+	}
+	reload := func(seconds int) func(*testing.T, *App) {
+		return func(t *testing.T, application *App) {
+			cfg := reportConfig("wheel")
+			cfg.PollingInterval = seconds
+			application.stateManager.UpdateConfig(cfg) // As the configuration watcher does.
+			if err := application.applyReloadedConfig(cfg); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	tests := []struct {
+		name   string
+		live   *float64
+		cycles []state.ControlCycleEntry
+		change func(*testing.T, *App)
+		want   *float64
+		age    time.Duration // Of a value from a cycle; zero for a live one.
+	}{
+		{name: "latest cycle", cycles: []state.ControlCycleEntry{cycle(42*time.Second, true, 70), cycle(12*time.Second, true, 31)}, want: knownIf(true, 31.0), age: 12 * time.Second},
+		{name: "measured zero", cycles: []state.ControlCycleEntry{cycle(12*time.Second, true, 0)}, want: knownIf(true, 0.0), age: 12 * time.Second},
+		{name: "live value wins", live: knownIf(true, 5.0), cycles: []state.ControlCycleEntry{cycle(time.Second, true, 31)}, want: knownIf(true, 5.0)},
+		{name: "live zero wins", live: knownIf(true, 0.0), cycles: []state.ControlCycleEntry{cycle(time.Second, true, 31)}, want: knownIf(true, 0.0)},
+		{name: "two intervals old", cycles: []state.ControlCycleEntry{cycle(time.Minute, true, 31)}, want: knownIf(true, 31.0), age: time.Minute},
+		{name: "older", cycles: []state.ControlCycleEntry{cycle(time.Minute+time.Nanosecond, true, 31)}},
+		{name: "unknown in the latest cycle", cycles: []state.ControlCycleEntry{cycle(42*time.Second, true, 70), cycle(12*time.Second, false, 0)}},
+		{name: "no cycle yet"},
+		{name: "after the clock went back", cycles: []state.ControlCycleEntry{cycle(-time.Hour, true, 31)}},
+		{name: "longer interval after a reload", cycles: []state.ControlCycleEntry{cycle(100*time.Second, true, 31)}, change: reload(60), want: knownIf(true, 31.0), age: 100 * time.Second},
+		{name: "shorter interval after a reload", cycles: []state.ControlCycleEntry{cycle(30*time.Second, true, 31)}, change: reload(10)},
+		{
+			name: "interval of the event-driven mode", cycles: []state.ControlCycleEntry{cycle(9*time.Minute, true, 31)}, want: knownIf(true, 31.0), age: 9 * time.Minute,
+			change: func(_ *testing.T, application *App) {
+				application.cfg.PSIEventDriven, application.psiEventDriven = true, true
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := reportConfig("wheel")
+			cfg.PollingInterval, cfg.PSIFallbackInterval = 30, 300
+			application, _, _ := reportApp(t, cfg)
+			if tt.change != nil {
+				tt.change(t, application)
+			}
+			collector := &reportCollector{}
+			if tt.live != nil {
+				collector.observation.TotalCPUUsageAvailable, collector.observation.TotalCPUUsage = true, *tt.live
+			}
+			source := application.newReportSource("test", collector)
+			source.state = reportCycles{source.state, tt.cycles}
+			source.now = func() time.Time { return now }
+
+			status, err := source.Status(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(status.HostCPUPercent, tt.want) {
+				t.Errorf("HostCPUPercent = %v, want %v", describe(status.HostCPUPercent), describe(tt.want))
+			}
+			if want := knownIf(tt.age != 0, now.Add(-tt.age)); !reflect.DeepEqual(status.HostCPUSampledAt, want) {
+				t.Errorf("HostCPUSampledAt = %v, want %v", describe(status.HostCPUSampledAt), describe(want))
+			}
+			if collector.decisions != 0 {
+				t.Errorf("the report took %d decision samples", collector.decisions)
+			}
+		})
+	}
+}
+
+func describe[T any](value *T) any {
+	if value == nil {
+		return "unknown"
+	}
+	return *value
+}
+
+// A host whose metrics database is disabled shows the last cycle too, and the age
+// does not depend on the clock of the host.
+func TestReportHostCPUOfARealControlCycle(t *testing.T) {
+	cfg := reportConfig("wheel")
+	if cfg.MetricsDBEnabled {
+		t.Fatal("the default configuration has a metrics database")
+	}
+	collector := &reportCollector{}
+	manager := reportManager(t, cfg, collector)
+	source := (&App{cfg: cfg, stateManager: manager}).newReportSource("test", collector)
+	before := time.Now()
+	if err := manager.RunControlCycle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	status, err := source.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.HostCPUPercent == nil || *status.HostCPUPercent != 1 || status.HostCPUSampledAt == nil ||
+		status.HostCPUSampledAt.Before(before) || status.HostCPUSampledAt.After(status.Now) {
+		t.Fatalf("host CPU = %v at %v, want the sample of the cycle", describe(status.HostCPUPercent), describe(status.HostCPUSampledAt))
+	}
+	// Time.String shows the monotonic reading, which a change of the clock leaves alone.
+	for name, at := range map[string]time.Time{"cycle": manager.GetControlHistory(1)[0].StartedAt, "report": source.now()} {
+		if !strings.Contains(at.String(), " m=") {
+			t.Errorf("the time of the %s has no monotonic reading: %s", name, at)
+		}
 	}
 }
 

@@ -127,6 +127,9 @@ func newLiveView(latest snapshot, now time.Time, zone *time.Location) liveView {
 	if status.TotalCores > 0 {
 		view.Cores = fmt.Sprintf("%d cores", status.TotalCores)
 	}
+	if status.HostCPUPercent != nil && status.HostCPUSampledAt != nil {
+		view.Cores += " · last control cycle, " + formatAge(now.Sub(*status.HostCPUSampledAt)) + " ago"
+	}
 	view.Memory, view.MemoryShare = formatMemory(status.MemoryUsedMB, status.MemoryTotalMB)
 	view.ObservedUsers, view.LimitedUsers = formatCount(status.ObservedUsers), formatCount(status.LimitedUsers)
 	view.LimitedBy = fmt.Sprintf("CPU %d · memory %d · I/O %d", status.CPULimitedUsers, status.RAMLimitedUsers, status.IOLimitedUsers)
