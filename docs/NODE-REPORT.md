@@ -1,0 +1,287 @@
+# Node report
+
+`resman-report` is an optional package. It shows in a browser what ResMan observed and
+decided on one host: users, processes, limits and decisions. Users sign in with their
+system account. The report changes neither the configuration nor the limits nor the
+history.
+
+It is an internal tool for the few people who look after the host. Do not offer it to the
+Internet, and do not put it behind a proxy.
+
+`man resman-report` is the short reference. [The design](NODE-REPORT-DESIGN.md) explains
+the reasons.
+
+## What it needs
+
+- ResMan of the same version and release, from its RPM or DEB package. The
+  [container image](CONTAINER.md) does not contain the report.
+- A TLS certificate and its private key. There is no access without HTTPS, and the package
+  creates no certificate.
+- `METRICS_DB_ENABLED=true` for everything about the past. It is `false` by default.
+  Without it, the report shows only the current state.
+
+ResMan stores no I/O history: the report shows the current I/O counters of a user, and for
+the past only how often an I/O limit was active.
+
+## Enable it
+
+Follow this order. The examples use the group `resman-viewers` and the account `alice`.
+
+1. Install both packages in one command:
+
+   ```bash
+   sudo dnf install ./resman-VERSION.x86_64.rpm ./resman-report-VERSION.x86_64.rpm
+   # or
+   sudo apt install ./resman_VERSION_amd64.deb ./resman-report_VERSION_amd64.deb
+   ```
+
+   The installation enables and starts nothing.
+
+2. Name the groups whose members may sign in, in `/etc/resman/resman.conf`:
+
+   ```ini
+   REPORT_ALLOWED_GROUPS=resman-viewers
+   METRICS_DB_ENABLED=true
+   ```
+
+3. Create the group and add the accounts. A group of a directory service works too.
+
+   ```bash
+   sudo groupadd resman-viewers
+   sudo usermod -aG resman-viewers alice
+   ```
+
+   Do not use the group `resman-report` for people: its members can read the private key.
+   Root cannot sign in.
+
+4. Install the certificate chain and the key. The package has created the directory, with
+   owner `root:resman-report` and mode 0750. The certificate must contain the name or the
+   address that users type.
+
+   ```bash
+   sudo install -o root -g resman-report -m 0644 server.crt /etc/resman-report/tls/server.crt
+   sudo install -o root -g resman-report -m 0640 server.key /etc/resman-report/tls/server.key
+   ```
+
+5. Start ResMan, or restart it if it runs, because `METRICS_DB_ENABLED` needs a restart:
+
+   ```bash
+   sudo systemctl enable resman
+   sudo systemctl restart resman
+   ```
+
+6. Start the report:
+
+   ```bash
+   sudo systemctl enable --now resman-report-auth.socket resman-report.service
+   systemctl status resman-report.service
+   ```
+
+## First sign-in
+
+The report listens on `https://127.0.0.1:1975` at first. From another computer, use an SSH
+tunnel and open `https://127.0.0.1:1975` there:
+
+```bash
+ssh -L 1975:127.0.0.1:1975 alice@HOST
+```
+
+The browser warns if the certificate does not contain `127.0.0.1`.
+
+After a new start some figures are missing:
+
+- ResMan computes the CPU use of the host from two observations. On the first look, and after
+  a time in which nobody looked, it is "unknown" until the page refreshes itself, normally
+  after 30 seconds. In the history, the first control cycle after a start has no host CPU.
+- The history begins when the metrics database is enabled. In a chart, a single known
+  sample is a dot, and a break in a line means that no sample is known.
+
+## Settings
+
+All keys are in `/etc/resman/resman.conf`.
+
+| Key | Default | After a change |
+|---|---|---|
+| `REPORT_ALLOWED_GROUPS` | empty: nobody may sign in, and the report cannot start | Nothing to do: ResMan reads it again by itself |
+| `REPORT_BIND_HOST` | `127.0.0.1` | Restart `resman`, then `resman-report` |
+| `REPORT_BIND_PORT` | `1975`, from 1024 to 65535 | The same |
+| `REPORT_TLS_CERT_FILE` | `/etc/resman-report/tls/server.crt` | The same |
+| `REPORT_TLS_KEY_FILE` | `/etc/resman-report/tls/server.key` | The same |
+
+Group names are exact and separated by commas. A name can contain spaces, as in
+`domain users`. A name that the host does not know admits nobody.
+
+The service cannot read files below `/etc/resman`, `/var/lib/resman`, `/home`, `/root` and
+`/run/user`, whatever their mode. Keep the certificate and the key elsewhere, normally in
+`/etc/resman-report/tls`.
+
+The service reads the certificate only when it starts. After a renewal in the same files,
+run `sudo systemctl restart resman-report`. This ends all sessions.
+
+## Access from the network
+
+To let other computers connect directly, set the address of one interface, or `0.0.0.0` for
+all IPv4 interfaces:
+
+```ini
+REPORT_BIND_HOST=192.0.2.10
+```
+
+Restart `resman`, then `resman-report`. Open the port in the firewall only for the network
+of the people who use the report.
+
+- **At most 16 connections.** The limit is fixed. Further connections wait until others end.
+  A browser normally needs one. A connection without a request ends after 5 seconds, so a
+  waiting browser usually gets its page after some seconds. Whoever can reach the port can
+  also occupy the connections; those that are open and in use go on working.
+- **No proxy.** The report ignores headers such as `X-Forwarded-For`. Behind a proxy, all
+  users would have the address of the proxy, in the log, in the PAM rules and in the count of
+  failed sign-ins.
+- **Browsers.** A browser that does not send the header `Sec-Fetch-Site`, such as Safari
+  before 16.4, cannot sign in. The page then says that the request did not come from this
+  site.
+
+## Failed sign-ins
+
+After the fifth failure of an account, or the twentieth from one address, further attempts
+must wait: 1 second at first, then twice as long after each failure, up to 60 seconds. The
+count ends 15 minutes after the latest attempt.
+
+People behind the same NAT address share its count. So do all who use an SSH tunnel, because
+they all come from 127.0.0.1. A successful sign-in clears the count of the account, but not
+that of the address. Restarting `resman-report` clears all counts and also ends all sessions.
+
+A refusal takes at least 5 seconds, whatever its reason. The page never tells the reason; the
+journal does. The rules of the host, such as `pam_faillock`, apply in addition and can lock
+the account.
+
+## Sessions
+
+A session ends after 15 minutes without use, and after 8 hours at the latest. The automatic
+refresh of a page does not count as use.
+
+While a session is in use, the service checks the account again every 5 minutes. To end the
+session of a user at the next check, expire the account or remove it from the group:
+
+```bash
+sudo chage -E 0 alice
+sudo gpasswd -d alice resman-viewers
+```
+
+- Locking the password with `usermod -L` or `passwd -l` prevents a new sign-in, but does
+  **not** end a session.
+- These commands are for local accounts. Change an account of a directory service there.
+  SSSD can go on giving the old group membership from its cache, for up to 90 minutes with
+  its default settings, so the session can last longer. `sss_cache -u USER` tells SSSD to ask
+  again.
+- To end all sessions at once, restart `resman-report`.
+- If the check cannot be completed, for example because the directory service does not
+  answer, the session goes on until 30 minutes after the last successful check.
+
+## PAM
+
+The report uses two PAM services:
+
+| Service | When | File |
+|---|---|---|
+| `resman-report` | Sign-in | Includes the common rules of the host: `password-auth` on Enterprise Linux, `common-auth` and `common-account` on Debian |
+| `resman-report-recheck` | Repeated check during a session | Names its modules, without the common rules |
+
+Rules that name PAM services must allow **both**. If they allow only the first, users can sign
+in, but are signed out after 5 minutes.
+
+- **SSSD with Active Directory** and enforced group policies denies PAM services that it does
+  not know. Add both in the domain section of `sssd.conf`, for example:
+
+  ```ini
+  ad_gpo_map_network = +resman-report, +resman-report-recheck
+  ```
+
+- **FreeIPA**: define both as HBAC services and add them to the rule that admits the users.
+
+Other account rules of the host, such as `pam_access`, decide only at sign-in. To apply one
+to the repeated check too, add `account required MODULE` before the first line of
+`/etc/pam.d/resman-report-recheck`.
+
+Whoever changes these files is responsible for the result, because they decide who gets in. In
+the file of the repeated check, never include the common rules or `pam_faillock`, because the
+check would clear the count of failed sign-ins every few minutes. Add only modules that
+restrict. An upgrade does not replace a changed file, unless you agree when `dpkg` asks.
+
+A sign-in asks for one password. A second factor that needs another question does not work.
+
+During an outage of the directory service, a sign-in can fail although the password is right.
+The page then says that signing in is not available, with HTTP status 503. The rules of the host
+can also turn the outage into a refusal, which looks like a wrong password. This can happen on
+Debian, where `common-auth` ends in `pam_deny`.
+
+## Units and exit codes
+
+| Unit | Purpose |
+|---|---|
+| `resman-report.service` | The HTTPS service. It runs as the user `resman-report`, without privileges |
+| `resman-report-auth.socket` | Accepts account checks from that service only |
+| `resman-report-auth@.service` | One check, as root. It ends after the answer |
+
+The report never starts or stops ResMan, and ResMan works without the report.
+
+- **Exit status 75**: ResMan did not answer. systemd tries again every 10 seconds without a
+  limit, so the report starts by itself once ResMan runs and `REPORT_ALLOWED_GROUPS` is set.
+- **Exit status 78**: the certificate or the key cannot be used. systemd does not try again.
+  Correct the files, then run `sudo systemctl start resman-report`.
+- Exit status 1: another failure, for example an address or a port that cannot be opened.
+  systemd tries again every 10 seconds.
+
+## Messages and remedies
+
+```bash
+journalctl -u resman-report.service -u 'resman-report-auth@*'
+```
+
+| Message | Meaning and remedy |
+|---|---|
+| `Listener settings are not available` | Status 75. Start `resman` and set `REPORT_ALLOWED_GROUPS`. The log of ResMan says if it could not open the report socket |
+| `The TLS certificate cannot be used` | Status 78. Check the paths, that the key belongs to the certificate, and that the group `resman-report` can read both |
+| `The listener cannot be opened` | Another program has the port, or the host does not have the address in `REPORT_BIND_HOST` |
+| `Report access checked`, `outcome=refused` | `reason` tells why: the password, the account, or no allowed group. Groups that the host does not know are named there |
+| `Report access checked`, `outcome=unavailable` | The check could not be completed. `reason` names PAM, the name service or ResMan |
+| `Sign-in unavailable` | The same from the side of the web service, or `resman-report-auth.socket` is not started, or too many people sign in at once |
+| `Sign-in throttled` | Too many failures of the account or from its address. Wait |
+| `Session ended` | `reason` tells why. If it always comes 5 minutes after the sign-in, a rule does not allow `resman-report-recheck` |
+| `ResMan is not reachable` | `resman` has stopped, or `REPORT_ALLOWED_GROUPS` is now empty. The pages come back by themselves |
+| `http: TLS handshake error`, or an `http2:` error of a connection | A browser or a scanner broke off, or does not accept the certificate. There is one such line a minute at most; `omitted_since_last` counts the others |
+
+The journal also has every sign-in, sign-out and CSV download, with account and address. A typed
+name that does not look like an account is not logged, because it can be a password.
+
+If a page says that ResMan has another version, the two packages do not match. Install both with
+the same version, then restart `resman-report`.
+
+## Upgrade
+
+Give both files in one command, as for the installation. `apt install` with the new `resman`
+file alone **removes** `resman-report`; `dnf` refuses it.
+
+The upgrade restarts the units that run and leaves the others stopped. If `apt` had removed
+the report, install it again and start its units:
+
+```bash
+sudo systemctl enable --now resman-report-auth.socket resman-report.service
+```
+
+Then check both services with `systemctl status resman resman-report`. An upgrade restores
+owner and mode of `/etc/resman-report/tls`, but not of the files in it.
+
+## Switch off or remove
+
+To switch the report off, stop its units:
+
+```bash
+sudo systemctl disable --now resman-report.service resman-report-auth.socket
+```
+
+An empty `REPORT_ALLOWED_GROUPS=` also makes ResMan close the report socket, without a restart.
+
+To remove the package, run `sudo dnf remove resman-report` or `sudo apt remove resman-report`.
+This stops the units. ResMan and its history stay as they are. The certificate, the key and the
+system user `resman-report` stay too. Delete the key yourself if nothing else needs it.

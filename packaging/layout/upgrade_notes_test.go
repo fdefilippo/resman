@@ -63,6 +63,38 @@ func TestUpgradeGuideCoversBreakingContracts(t *testing.T) {
 	}
 }
 
+// The operator of the node report must find what the packages and the program use.
+func TestNodeReportGuideCoversItsContracts(t *testing.T) {
+	root := repositoryRoot(t)
+	for path, required := range map[string][]string{
+		"docs/NODE-REPORT.md": {
+			"`REPORT_ALLOWED_GROUPS`",
+			"`REPORT_BIND_HOST`",
+			"`REPORT_BIND_PORT`",
+			"`REPORT_TLS_CERT_FILE`",
+			"`REPORT_TLS_KEY_FILE`",
+			"`resman-report`",
+			"`resman-report-recheck`",
+			"`resman-report.service`",
+			"`resman-report-auth.socket`",
+			"`resman-report-auth@.service`",
+			"status 75",
+			"status 78",
+			"ResMan stores no I/O history",
+		},
+		"docs/UPGRADING.md": {"Nothing changes until `REPORT_ALLOWED_GROUPS` names a group", "NODE-REPORT.md"},
+		"README.md":         {"docs/NODE-REPORT.md"},
+	} {
+		// A phrase may continue on the next line.
+		content := strings.Join(strings.Fields(readTextFile(t, filepath.Join(root, path))), " ")
+		for _, text := range required {
+			if !strings.Contains(content, text) {
+				t.Errorf("%s is missing %q", path, text)
+			}
+		}
+	}
+}
+
 func TestUpgradeGuideIsReferencedAndPackaged(t *testing.T) {
 	root := repositoryRoot(t)
 	tests := []struct {

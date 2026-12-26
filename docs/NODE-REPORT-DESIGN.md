@@ -105,8 +105,13 @@ The report is for one to three people at a time, so the process accepts 16 conne
 constant and not a configuration key. Further ones wait in the queue of the kernel until
 others end, and the descriptors for the daemon and for access checks stay free. The TLS
 handshake, the request headers and the idle time between requests are limited to 5 seconds
-each, so that a connection that is not in use soon leaves its place. The journal gets one
-line about failed handshakes in a minute, with the number of the others.
+each, so that a connection that is not in use soon leaves its place.
+
+One connection can have 24 requests in progress. Each request can hold a socket to the
+daemon, and with Go's default of 250 a single connection could use half of the 512
+descriptors of the service. With 24 on all 16 connections a test counted 407. The journal
+gets one line in a minute about failed handshakes and invalid HTTP/2 data, with the number
+of the others. Anyone who reaches the port can cause these messages.
 
 ### Authentication service
 
@@ -151,8 +156,8 @@ session. Expiring the account (`chage -E 0`) or removing it from the allowed gro
 at the next recheck. A session lasts 8 hours at most.
 
 A conversation asking for anything other than one password is refused, so interactive
-second factors are unsupported in this version **[proposal]**. A sign-in for which PAM never asked for the password is refused too.
-UID 0 cannot sign in **[proposal]**.
+second factors are unsupported in this version **[proposal]**. A sign-in for which PAM
+never asked for the password is refused too. UID 0 cannot sign in **[proposal]**.
 
 The capability set of this unit is fixed by functional evidence. `CAP_DAC_OVERRIDE` reads
 `/etc/shadow` on Enterprise Linux and writes the per-user files of `pam_faillock`; with
@@ -238,8 +243,8 @@ separate enable flag: the group list plus the systemd unit state are sufficient.
     holding slots longer would make it easier to keep others from signing in.
 - The source address is the peer's. `X-Forwarded-For` and similar headers are ignored.
 - Content Security Policy allows only same-origin scripts and styles, without
-  `unsafe-inline` or `unsafe-eval`; images may also be `data:`, which Tabler's CSS uses. Responses use `no-store`, `nosniff`, `frame-ancestors 'none'` and
-  `no-referrer`. The few answers that Go's HTTP library writes by itself, for example to a
+  `unsafe-inline` or `unsafe-eval`; images may also be `data:`, which Tabler's CSS uses.
+  Responses use `no-store`, `nosniff`, `frame-ancestors 'none'` and `no-referrer`. The few answers that Go's HTTP library writes by itself, for example to a
   request without `Host` or with an unknown `Expect`, carry none of these headers and no
   content of the report.
 - Logins, refusals, logouts and CSV downloads are logged with the account and address.
@@ -314,6 +319,10 @@ after the end of the period gives status 400. One at or before its start is a no
 without cycles, because the last 24 hours move on. Of cycles that finished in the same
 nanosecond, those beyond the limit of a page are not listed.
 
+The live CPU use of the host needs two observations, and only readers of the live state make
+them. It is therefore unknown on the first look, and again after a time without any, until
+the page refreshes itself.
+
 The CPU use of the eligible users is unknown in a cycle without a measurement of the host
 CPU. The first cycle after a start has no earlier sample to compare with; the daemon stores
 zero for these users then, and the entry does not tell this from an idle host.
@@ -323,8 +332,8 @@ gives status 404. A user without samples in the chosen period has a normal page 
 
 Each table offers a CSV download. The file is read again, so for a period that ends now it
 can have newer data than the page. The file of one user has the figures of the four charts,
-one row for each interval, and is sent also when the current state of the user is unknown. Times have their UTC offset, and an unknown
-value is an empty cell.
+one row for each interval, and is sent also when the current state of the user is unknown.
+Times have their UTC offset, and an unknown value is an empty cell.
 
 - CSV cells that a spreadsheet would interpret as a formula are neutralised with an
   apostrophe, because user and process names are untrusted. The first visible character
@@ -348,7 +357,8 @@ In print, the navigation, the period selector and the buttons are hidden, the co
 those of the light theme and the tables are whole. Host, period and time zone stay.
 
 Requested, applied and eligible states stay separate columns (Rule 2). Gaps break a chart
-line.
+line. A known sample between two gaps has no line, so it gets a dot in the colour of its
+series.
 
 Aggregates are weighted by sample, not by time, matching the existing rollups. The page
 shows known samples out of recorded samples and never calls this time coverage. A period

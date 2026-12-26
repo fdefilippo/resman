@@ -21,6 +21,9 @@ ResMan never moves observed processes. `--pid=host` and the host `/proc` are sti
 required for truthful process observation, while the absence of the authoritative
 systemd adapter keeps this deployment observation-only.
 
+The image does not contain the optional web report. Leave `REPORT_ALLOWED_GROUPS` empty
+here, and use the host packages for a host that needs the [node report](NODE-REPORT.md).
+
 ## Prepare the host
 
 Create a configuration whose persistent paths point at the mounted directories:

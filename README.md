@@ -43,6 +43,9 @@ boundaries, and [MCP readiness](docs/MCP-README.md#application-readiness) for pr
 - **Observable end to end.** Prometheus metrics, a Grafana dashboard, SQLite history
   and kernel read-back show what was configured, what was applied and what was
   delivered.
+- **Readable in a browser.** The optional `resman-report` package adds a read-only
+  [web report](docs/NODE-REPORT.md) of one host for its administrators, who sign in with
+  their system account.
 - **Built for operations.** Hot-reloaded configuration, include and exclude filters,
   blackout windows, script and webhook notifications, RPM and DEB packages, and an
   [MCP server](docs/MCP-README.md#discovery-inventories) for AI assistants.
@@ -154,6 +157,7 @@ Build, packaging and host preparation are covered in the
 | Memory and I/O limits, weighted I/O | [`docs/IO-LIMITS.md`](docs/IO-LIMITS.md), [`docs/IO-WEIGHTS.md`](docs/IO-WEIGHTS.md), [`docs/WIKI-MEMORY-HIGH.md`](docs/WIKI-MEMORY-HIGH.md) |
 | Crash-safe systemd changes | [`docs/SYSTEMD-PROPERTY-LEASES.md`](docs/SYSTEMD-PROPERTY-LEASES.md) |
 | Cgroup v2 capability contract | [`docs/CGROUP-V2-TECHNICAL.md`](docs/CGROUP-V2-TECHNICAL.md) |
+| Optional web report of one host | [`docs/NODE-REPORT.md`](docs/NODE-REPORT.md), `man resman-report` |
 | Metrics history database | [`docs/METRICS-DATABASE.md`](docs/METRICS-DATABASE.md) |
 | Hourly trends with explicit sample coverage | [`docs/METRICS-ROLLUPS.md`](docs/METRICS-ROLLUPS.md) |
 | Sampled process identity and activity coverage | [`docs/PROCESS-ACTIVITY.md`](docs/PROCESS-ACTIVITY.md) |

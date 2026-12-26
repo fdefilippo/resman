@@ -61,13 +61,17 @@ After a new certificate in the same files, restart only
 .BR resman-report .
 .SH CONNECTIONS
 The service is for the few people who look at one host. It accepts 16 connections at a
-time, a fixed limit. A browser uses one, with HTTP/2; behind a proxy that uses HTTP/1.1 it
-can take six. A connection without a request ends after 5 seconds, and one that does not
+time, a fixed limit. A browser normally uses one, with HTTP/2, and can have 24 requests in
+progress on it. A connection without a request ends after 5 seconds, and one that does not
 complete its TLS handshake or its request headers in 5 seconds ends too.
 .PP
 When all are in use, a further browser shows that it is waiting, normally for some seconds,
 and then the page. If no connection ends, the browser reports that the site does not answer
 in time. Pages on connections that are already open go on working.
+.PP
+Do not offer the service to the Internet, and do not put it behind a proxy. It ignores headers
+such as X-Forwarded-For, so all users would have the address of the proxy in the journal, in
+the PAM rules and in the count of failed sign-ins.
 .SH SESSIONS
 A session ends after 15 minutes without use, and after 8 hours at the latest. While it is
 in use, the service checks the account again every 5 minutes. The session ends at the next
@@ -83,6 +87,9 @@ Locking the password, with
 or
 .BR "passwd \-l" ,
 prevents a new sign-in but does not end a session.
+.PP
+SSSD can go on giving an old group membership from its cache, so a removal from a group of a
+directory service can take longer.
 .SH PAM SERVICES
 A sign-in uses the PAM service
 .BR resman-report ,
@@ -211,6 +218,8 @@ Francesco Defilippo <francesco@defilippo.org>
 .BR pam (8),
 .BR sssd-ad (5),
 .BR systemd.service (5)
+.PP
+Guide for operators: https://github.com/fdefilippo/resman/blob/main/docs/NODE\-REPORT.md
 .SH BUGS
 Report bugs at: https://github.com/fdefilippo/resman/issues
 .SH LICENSE

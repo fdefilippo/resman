@@ -88,6 +88,16 @@ Package installation does not enable or start the service automatically. Review
 `/etc/resman/resman.conf`, then use `systemctl enable --now resman`. During an upgrade,
 an already active service is restarted after the new package is configured.
 
+The optional web report is a package of its own and needs `resman` of the same version. Give
+both files in one command, also for an upgrade: `apt install` with the new `resman` file
+alone removes the report. [NODE-REPORT.md](NODE-REPORT.md) explains how to enable it.
+
+```bash
+sudo dnf install ./resman-[0-9]*.rpm ./resman-report-[0-9]*.rpm
+# or
+sudo apt install ./resman_*.deb ./resman-report_*.deb
+```
+
 Before installing a new release over an older one, complete the filesystem, database,
 configuration, MCP, Prometheus, hook, capability, and container actions in
 [UPGRADING.md](UPGRADING.md).

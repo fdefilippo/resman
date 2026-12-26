@@ -46,6 +46,21 @@ history. [Rollups](METRICS-ROLLUPS.md) retain known/unknown counts without filli
 gaps. Optional [HTTP hook retries](LIMIT-HOOKS.md) stay inside the bounded owned job
 deadline and never change the outcome of applied enforcement.
 
+## Node report
+
+The optional `resman-report` package shows the state and the history of one host in a
+browser. It runs outside the daemon, in two other processes:
+
+- `resman-report.service` serves HTTPS as a user without privileges;
+- `resman-report-auth@.service` checks one account through PAM, as root, and ends.
+
+Both read the daemon through the Unix socket `/run/resman-report/daemon.sock`, which answers
+only UID 0 and the user `resman-report`. The daemon opens it only while
+`REPORT_ALLOWED_GROUPS` names a group. The socket has no operation that changes
+configuration, limits or history. A failure of the report or of its socket does not affect
+enforcement, and a request never starts a decision sample. See the
+[operator guide](NODE-REPORT.md) and the [design](NODE-REPORT-DESIGN.md).
+
 ## Relationship with systemd-oomd
 
 ResMan complements rather than replaces

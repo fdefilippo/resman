@@ -39,6 +39,22 @@ Read this document before installing the new package. Complete the required acti
 while ResMan is stopped; otherwise the service can correctly refuse startup before the
 operator-authored configuration has been recovered.
 
+## NEW: optional web report of one host, disabled by default
+
+**Visible change.** A new package, `resman-report`, shows the state and the history of one
+host in a browser. `/etc/resman/resman.conf` accepts five new keys: `REPORT_ALLOWED_GROUPS`,
+`REPORT_BIND_HOST`, `REPORT_BIND_PORT`, `REPORT_TLS_CERT_FILE` and `REPORT_TLS_KEY_FILE`.
+Nothing changes until `REPORT_ALLOWED_GROUPS` names a group. It is empty by default, and
+ResMan then opens no socket for the report. The `resman` package gets no new dependency.
+
+**Cause.** Reading the history of a single host needed Prometheus, Grafana or an MCP client.
+
+**Action.** None, if you do not want the report. Otherwise follow the
+[operator guide](NODE-REPORT.md). From then on, give the files of both packages to `apt` or
+`dnf` in one command: `apt install` with a new `resman` file alone removes `resman-report`.
+The pattern `resman-*.rpm` now matches both packages; `resman-[0-9]*.rpm` matches only ResMan.
+An older release refuses the new keys, so remove them before a downgrade.
+
 ## ADDED: operational diagnostics (1.43.0)
 
 `resman --check --config FILE` now validates a required regular source with startup
