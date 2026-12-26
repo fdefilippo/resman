@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/fdefilippo/resman/internal/reportapi"
@@ -229,7 +230,7 @@ func TestUserPage(t *testing.T) {
 			want: []string{
 				"rossi", "UID 1001", "Times in Europe/Rome",
 				"CPU average, cores 2.50 highest 2.50 1 of 1 samples known", "CPU limit active", "Memory limit active", "I/O limit active",
-				"CPU, cores", "Processes, count", "Active limits, % of samples", "26 Dec 2026 08:00 2.50",
+				"CPU, cores", "Processes, count", "Active limits, % of known samples", "26 Dec 2026 08:00 2.50",
 				"CPU Points class best effort",
 				"CPU yes yes no", "Memory yes no no", "I/O no no yes",
 				"Read 5.0 GiB Written unknown", "Read calls 12,345 Write calls unknown", "I/O history is not stored",
@@ -246,6 +247,13 @@ func TestUserPage(t *testing.T) {
 			change:  func(f *fixture) { f.status.RollupRetentionDays = 90 },
 			want:    []string{"Samples older than 30 days are kept only as hourly figures", "CPU Points class and the limit values of that time are not available", "Samples older than 90 days are not kept"},
 			without: []string{"No samples"},
+			calls:   series,
+		},
+		{
+			name: "both retentions alike", path: "/users/1001?period=12m",
+			change:  func(f *fixture) { f.status.RollupRetentionDays = 30 },
+			want:    []string{"Samples older than 30 days are not kept"},
+			without: []string{"hourly"},
 			calls:   series,
 		},
 		{
@@ -271,7 +279,7 @@ func TestUserPage(t *testing.T) {
 		},
 		{
 			name: "never recorded", path: "/users/4000", change: func(f *fixture) { f.series = nothing }, code: http.StatusNotFound,
-			want: []string{"Unknown user", "UID 4000"}, without: []string{"No samples"},
+			want: []string{"Unknown user", "ResMan has no samples of UID 4000 in the last 366 days, and no process of this user is observed now."}, without: []string{"No samples"},
 			calls: append(strings.Split(strings.ReplaceAll(strings.Join(series, "|"), "1001", "4000"), "|"), "series process_count [4000]"),
 		},
 		{
@@ -287,7 +295,7 @@ func TestUserPage(t *testing.T) {
 		},
 		{
 			name: "unknown without a history", path: "/users/4000", change: func(f *fixture) { f.status.History = reportapi.HistoryDisabled }, code: http.StatusNotFound,
-			want: []string{"Unknown user"}, calls: series[:1],
+			want: []string{"Unknown user", "ResMan records no history, and no process of UID 4000 is observed now."}, without: []string{"no samples"}, calls: series[:1],
 		},
 		{
 			name: "history fails", change: func(f *fixture) { f.history = map[string]error{"series": reportapi.ErrHistoryUnavailable} },
@@ -295,7 +303,27 @@ func TestUserPage(t *testing.T) {
 		},
 		{
 			name: "current state fails", change: func(f *fixture) { f.history = map[string]error{"current users": errors500} },
-			want: []string{"UID 1001", "ResMan could not answer"}, without: []string{"secret detail"}, calls: series[:1],
+			want:    []string{"rossi", "CPU, cores", "Download CSV", "Now The current state cannot be read now"},
+			without: []string{"secret detail", "No process of this user is observed now", "Eligible"}, calls: append(slices.Clone(series), "usage"),
+		},
+		{
+			// It is not known whether the user has a process, so the user is not unknown.
+			name: "current state fails for a user without samples", change: func(f *fixture) {
+				f.series, f.history = nothing, map[string]error{"current users": errors500}
+			},
+			want: []string{"UID 1001", "No samples of this user in this period", "Now The current state cannot be read now"}, without: []string{"Unknown user"}, calls: series,
+		},
+		{
+			name: "current state fails without a history", change: func(f *fixture) {
+				f.status.History, f.history = reportapi.HistoryDisabled, map[string]error{"current users": errors500}
+			},
+			want: []string{"UID 1001", "METRICS_DB_ENABLED", "Now The current state cannot be read now"}, without: []string{"Unknown user"}, calls: series[:1],
+		},
+		{
+			name: "daemon stops", change: func(f *fixture) {
+				f.history = map[string]error{"current users": reportapi.ErrUnreachable, "series": reportapi.ErrUnreachable}
+			},
+			want: []string{"UID 1001", "ResMan is not reachable"}, without: []string{"Now"}, calls: series[:2],
 		},
 		{name: "not a number", path: "/users/root", code: http.StatusNotFound, want: []string{"Unknown user"}},
 		{name: "negative", path: "/users/-1", code: http.StatusNotFound, want: []string{"Unknown user"}},
@@ -330,6 +358,44 @@ func TestUserPage(t *testing.T) {
 				t.Logf("page: %s", page)
 			}
 		})
+	}
+}
+
+// The file has no current state, so it does not need it.
+func TestUserCSVWithoutCurrentState(t *testing.T) {
+	f, answer := visit(t, "/users/1001.csv", func(f *fixture) { f.history = map[string]error{"current users": errors500} })
+	if answer.Code != http.StatusOK || !strings.HasPrefix(answer.Body.String(), "interval_start,") || strings.Count(answer.Body.String(), "\n") < 2 {
+		t.Errorf("status %d: %s", answer.Code, text(answer.Body.String()))
+	}
+	if log := f.logged(); !strings.Contains(log, `request="current users"`) || strings.Contains(log, "request=series") {
+		t.Errorf("the log names another request:\n%s", log)
+	}
+}
+
+// Finding a name is not worth a long wait.
+func TestSlowUserName(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		f, answer := visit(t, "/users/1001", func(f *fixture) { f.current, f.slowUsage = nil, true })
+		page := text(answer.Body.String())
+		if answer.Code != http.StatusOK || !strings.Contains(page, "UID 1001") || !strings.Contains(page, "CPU, cores") || strings.Contains(page, "rossi") {
+			t.Errorf("status %d: %s", answer.Code, page)
+		}
+		if waited := time.Since(started); waited > 5*time.Second {
+			t.Errorf("the page waited %v for a name", waited)
+		}
+		if !strings.Contains(f.logged(), `request="user name"`) {
+			t.Errorf("the log does not tell why the name is missing:\n%s", f.logged())
+		}
+	})
+}
+
+// A chart is a part of "Over time" on the page of a user, but not on the Overview.
+func TestHeadingsOfCharts(t *testing.T) {
+	for path, want := range map[string]string{"/": `<h2 class="card-title">CPU by user, cores</h2>`, "/users/1001": `<h3 class="card-title">CPU, cores</h3>`} {
+		if _, answer := visit(t, path, nil); !strings.Contains(answer.Body.String(), want) {
+			t.Errorf("%s has no %s", path, want)
+		}
 	}
 }
 

@@ -12,11 +12,15 @@
 <table class="table table-vcenter card-table">
 <thead><tr><th scope="col">Finished</th><th scope="col">Decision</th><th scope="col">Reason</th><th scope="col">Outcome</th><th scope="col">Requested</th><th scope="col">Applied</th><th scope="col">Blocked by</th><th class="text-end" scope="col">Host CPU</th><th class="text-end" scope="col">Eligible CPU, cores</th></tr></thead>
 <tbody>
-{{range .Rows}}<tr><td>{{.Date}}<div>{{.Time}}</div></td><td><span class="badge {{if .Activates}}bg-orange-lt{{else if .Releases}}bg-green-lt{{else}}bg-secondary-lt{{end}}">{{.Decision}}</span></td><td class="long-text">{{or .Reason "no reason recorded"}}</td><td>{{if .Outcome}}<span class="badge bg-{{.Colour}}-lt">{{.Outcome}}</span>{{else}}unknown{{end}}{{with .Stage}}<div class="text-secondary">at {{.}}</div>{{end}}</td><td>{{or .Requested "unknown"}}</td><td>{{or .Applied "unknown"}}</td><td class="block-reason">{{or .Block "unknown"}}</td><td class="text-end">{{.HostCPU}}</td><td class="text-end">{{.EligibleCPU}}</td></tr>
+{{range .Rows}}<tr><th scope="row">{{.Date}}<div>{{.Time}}</div></th><td><span class="badge {{if .Activates}}bg-orange-lt{{else if .Releases}}bg-green-lt{{else}}bg-secondary-lt{{end}}">{{.Decision}}</span></td><td class="long-text">{{or .Reason "no reason recorded"}}</td><td>{{if .Outcome}}<span class="badge bg-{{.Colour}}-lt">{{.Outcome}}</span>{{else}}unknown{{end}}{{with .Stage}}<div class="text-secondary">at {{.}}</div>{{end}}</td><td>{{or .Requested "unknown"}}</td><td>{{or .Applied "unknown"}}</td><td class="block-reason">{{or .Block "unknown"}}</td><td class="text-end">{{.HostCPU}}</td><td class="text-end">{{.EligibleCPU}}</td></tr>
 {{end}}</tbody>
 </table>
 </div>
 <div class="card-footer text-secondary">Requested: what the decision asked for. Applied: what ResMan did. Eligible CPU: use of the users that the policy may limit. {{range .Notes}}{{.}} {{end}}</div>
 </div>
-{{else}}{{template "notes" .}}{{end}}</section>
+{{else}}{{template "notes" .}}{{end}}{{if or .Latest .Older}}<nav class="report-pages" aria-label="More control cycles">
+{{with .Latest}}<a href="{{.}}">Latest cycles</a>
+{{end}}{{with .Older}}<a href="{{.}}">Older cycles</a>
+{{end}}</nav>
+{{end}}</section>
 {{end}}

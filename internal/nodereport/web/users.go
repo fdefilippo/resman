@@ -140,7 +140,8 @@ type userRow struct {
 
 func (s *server) users(w http.ResponseWriter, r *http.Request, current session.Session) {
 	q, order := s.inquire(r), parseUserOrder(r.URL.Query())
-	view := usersView{layoutView: newLayoutView("/users", "Users", q.latest, current), Period: q.periodView("/users", order.parameters())}
+	q.keep = order.parameters()
+	view := usersView{layoutView: newLayoutView("/users", "Users", q.latest, current), Period: q.periodView("/users", q.keep)}
 	if q.periodErr == nil {
 		view.History = s.readUsers(r.Context(), q, order)
 	}
@@ -148,9 +149,8 @@ func (s *server) users(w http.ResponseWriter, r *http.Request, current session.S
 }
 
 func (s *server) readUsers(ctx context.Context, q inquiry, order userOrder) usersHistory {
-	keep := q.period.query()
 	view := usersHistory{
-		historyPart: newHistoryPart(address("/users", keep, order.parameters()), q.latest, q.period, q.now, q.zone),
+		historyPart: newHistoryPart(q.address("/users"), q.latest, q.period, q.now, q.zone),
 		Title:       q.period.title(),
 	}
 	if view.Message != nil {
@@ -169,10 +169,10 @@ func (s *server) readUsers(ctx context.Context, q inquiry, order userOrder) user
 		view.Message = noUsers()
 		return view
 	}
-	view.Download = download{URL: address("/users.csv", keep, order.parameters()), Incomplete: usage.Truncated}
+	view.Download = download{URL: q.address("/users.csv"), Incomplete: usage.Truncated}
 	if usage.Truncated {
-		view.Notes = append(view.Notes, fmt.Sprintf("Only the %s users with most CPU of %s are listed, and only these are sorted. The CSV file has the same users, and \"incomplete\" in its name.",
-			formatCount(len(usage.Users)), formatCount(usage.TotalUsers)))
+		view.Notes = append(view.Notes, fmt.Sprintf("Only the %s users with most CPU of %s are listed, and only these are sorted.",
+			formatCount(len(usage.Users)), formatCount(usage.TotalUsers))+incompleteNote)
 	}
 	for _, column := range userColumns {
 		one := columnView{Label: column.label, Numeric: column.key != "user"}
@@ -183,7 +183,7 @@ func (s *server) readUsers(ctx context.Context, q inquiry, order userOrder) user
 				one.Sort = "ascending"
 			}
 		}
-		one.URL = address("/users", keep, next.parameters())
+		one.URL = address("/users", q.period.query(), next.parameters())
 		view.Columns = append(view.Columns, one)
 	}
 	users := order.sorted(usage.Users)
@@ -216,6 +216,7 @@ func formatKnown(value reportapi.Aggregate) string {
 
 func (s *server) usersCSV(w http.ResponseWriter, r *http.Request, current session.Session) {
 	q, order := s.inquire(r), parseUserOrder(r.URL.Query())
+	q.keep = order.parameters()
 	if err := q.err(); err != nil {
 		s.refuseCSV(w, q, current, "/users", "", err)
 		return

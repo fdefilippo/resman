@@ -136,6 +136,10 @@ func TestReportHistoryReadsDatabase(t *testing.T) {
 			Timestamp: at.Add(time.Duration(id) * time.Second), Decision: "decision", Reason: "reason", DurationMs: 3, CPUActivelyLimitedUsersCount: 4, CPULimitsActive: true,
 		}
 	}
+	// The first cycle after a start has a sample, but no earlier one to measure CPU use
+	// from. It stores zero, which is not an idle host.
+	first := cycle(3, true)
+	first.HostCPUUsageAvailable = false
 	process := func(pid int, known bool) processactivity.Entry {
 		entry := processactivity.Entry{Identity: processactivity.Identity{BootID: "boot", PID: pid, StartTicks: "9"}, UID: 1000,
 			FirstObservedAt: at, ActivitySince: at, LastSeenAt: at.Add(time.Duration(-pid) * time.Second), MemorySource: processactivity.MemoryUnknown, Samples: 2, GapCount: 1, ExecutableChanges: 3}
@@ -150,7 +154,7 @@ func TestReportHistoryReadsDatabase(t *testing.T) {
 	}
 	if err := errors.Join(
 		manager.WriteMetricsBatch(system, records),
-		manager.WriteControlHistory(t.Context(), []controlhistory.Entry{cycle(1, true), cycle(2, false)}),
+		manager.WriteControlHistory(t.Context(), []controlhistory.Entry{cycle(1, true), cycle(2, false), first}),
 		manager.UpsertProcessActivity(t.Context(), []processactivity.Entry{process(1, true), process(2, false)}),
 	); err != nil {
 		t.Fatal(err)
@@ -182,15 +186,18 @@ func TestReportHistoryReadsDatabase(t *testing.T) {
 	}
 
 	host, err := client.HostCPU(t.Context(), start, end)
-	if err != nil || len(host.Series.Points) != 1 || host.Series.Points[0].Value.Samples != 2 || host.Series.Points[0].Value.Known != 1 {
-		t.Errorf("HostCPU() = %+v, %v; want one known of two samples", host, err)
+	if err != nil || len(host.Series.Points) != 1 || host.Series.Points[0].Value.Samples != 3 || host.Series.Points[0].Value.Known != 1 {
+		t.Errorf("HostCPU() = %+v, %v; want one known of three samples", host, err)
 	}
 
-	decisions, err := client.Decisions(t.Context(), start, end, 3)
-	if err != nil || decisions.LimitReached || len(decisions.Decisions) != 2 {
+	decisions, err := client.Decisions(t.Context(), start, end, 4)
+	if err != nil || decisions.LimitReached || len(decisions.Decisions) != 3 {
 		t.Fatalf("Decisions() = %+v, %v", decisions, err)
 	}
-	sampled, blind := decisions.Decisions[0], decisions.Decisions[1]
+	sampled, blind, started := decisions.Decisions[0], decisions.Decisions[1], decisions.Decisions[2]
+	if started.HostCPUPercent != nil || started.EligibleCPUPercent != nil || started.ObservedUsers == nil {
+		t.Errorf("cycle without a CPU measurement = %+v, want unknown CPU and known users", started)
+	}
 	if sampled.HostCPUPercent == nil || *sampled.HostCPUPercent != 0 || sampled.EligibleCPUPercent == nil || sampled.ObservedUsers == nil {
 		t.Errorf("a measured zero was reported as unknown: %+v", sampled)
 	}
@@ -199,7 +206,7 @@ func TestReportHistoryReadsDatabase(t *testing.T) {
 	if blind != want {
 		t.Errorf("decision without a sample = %+v, want %+v", blind, want)
 	}
-	if latest, err := client.Decisions(t.Context(), start, end, 1); err != nil || !latest.LimitReached || latest.Decisions[0].CycleID != 2 {
+	if latest, err := client.Decisions(t.Context(), start, end, 1); err != nil || !latest.LimitReached || latest.Decisions[0].CycleID != 3 {
 		t.Errorf("Decisions() with limit 1 = %+v, %v; want the latest and the limit reported", latest, err)
 	}
 

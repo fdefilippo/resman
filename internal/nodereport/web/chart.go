@@ -246,6 +246,7 @@ type chartView struct {
 	Options         template.JS
 	Names           []string
 	Rows            []chartRow
+	Nested          bool // Its heading is below another one of the page, not of the page itself.
 }
 
 type chartRow struct {

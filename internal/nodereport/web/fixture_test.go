@@ -45,13 +45,22 @@ type fixture struct {
 
 	status    reportapi.Status // Host and PolicyGeneration are filled in.
 	usage     reportapi.Usage
+	slowUsage bool // Usage lasts until its caller gives up.
 	current   []reportapi.CurrentUser
 	series    func(uid int, metric reportapi.SeriesMetric, start, end time.Time) reportapi.Series // Nil for one point.
-	decisions reportapi.Decisions
+	decisions reportapi.Decisions                                                                 // Oldest first.
+	maxCycles int                                                                                 // Of one answer, if not zero, instead of the limit of the request.
+	asked     []cycleRequest
 	processes reportapi.Processes
 	history   map[string]error // What each history call returns, by its name.
 	calls     []string         // History calls.
 	reading   bool             // A history call is running.
+}
+
+// cycleRequest holds the arguments of a call of Decisions.
+type cycleRequest struct {
+	start, end time.Time
+	limit      int
 }
 
 // Write implements io.Writer for the log.
@@ -97,8 +106,12 @@ func (a fakeAPI) read(name string) error {
 	return err
 }
 
-func (a fakeAPI) Usage(_ context.Context, start, end time.Time) (reportapi.Usage, error) {
+func (a fakeAPI) Usage(ctx context.Context, start, end time.Time) (reportapi.Usage, error) {
 	err := a.read("usage")
+	if a.slowUsage {
+		<-ctx.Done()
+		return reportapi.Usage{}, fmt.Errorf("%w: %w", reportapi.ErrUnreachable, ctx.Err())
+	}
 	usage := a.usage
 	usage.Range = reportapi.Range{Start: start.Truncate(time.Minute), End: end.Truncate(time.Minute)}
 	return usage, err
@@ -122,14 +135,24 @@ func (a fakeAPI) UserSeries(_ context.Context, uids []int, metric reportapi.Seri
 
 func (a fakeAPI) Decisions(_ context.Context, start, end time.Time, limit int) (reportapi.Decisions, error) {
 	err := a.read("decisions")
-	decisions := a.decisions
-	decisions.Range = reportapi.Range{Start: start, End: end}
-	return decisions, err
+	a.asked = append(a.asked, cycleRequest{start, end, limit})
+	limit = min(limit, orDefault(a.maxCycles, limit))
+	answer := reportapi.Decisions{Range: reportapi.Range{Start: start, End: end}}
+	for _, cycle := range a.decisions.Decisions {
+		if !cycle.FinishedAt.Before(start) && cycle.FinishedAt.Before(end) {
+			answer.Decisions = append(answer.Decisions, cycle)
+		}
+	}
+	answer.Decisions = answer.Decisions[max(0, len(answer.Decisions)-limit):]
+	answer.LimitReached = a.decisions.LimitReached || len(answer.Decisions) >= limit
+	return answer, err
 }
 
 func (a fakeAPI) CurrentUsers(context.Context) ([]reportapi.CurrentUser, error) {
-	err := a.read("current users")
-	return a.current, err
+	if err := a.read("current users"); err != nil {
+		return nil, err
+	}
+	return a.current, nil
 }
 
 func (a fakeAPI) Processes(_ context.Context, query reportapi.ProcessQuery) (reportapi.Processes, error) {

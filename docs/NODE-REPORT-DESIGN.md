@@ -282,22 +282,45 @@ The Processes page lists processes that had run for at least one hour when last 
 that were observed before the end of the period and after its start. Without that bound
 short processes would fill the answer, which has at most 1000 rows. Processes of unknown
 runtime are left out, and the page says so. The averages of a process cover all the time
-measured, because its summary cannot be divided by period.
+measured, because its summary cannot be divided by period. The daemon returns the processes
+seen last, whatever the period. When newer ones fill its answer and none of them is of the
+period, the page says that the processes of the period could not be read, not that there
+were none, and there is no file.
+
+The Decisions page shows at most 1000 control cycles. A link to older ones adds the
+parameter `before`: the time in UTC, with nanoseconds, at which the oldest cycle shown
+finished. The next page has the cycles that finished before it, in the same period. Such a
+page is not refreshed, because newer cycles do not change it, and it has a link back to the
+latest ones. A link to another period drops the bound. A bound that is not a time or is
+after the end of the period gives status 400. One at or before its start is a normal page
+without cycles, because the last 24 hours move on. Of cycles that finished in the same
+nanosecond, those beyond the limit of a page are not listed.
+
+The CPU use of the eligible users is unknown in a cycle without a measurement of the host
+CPU. The first cycle after a start has no earlier sample to compare with; the daemon stores
+zero for these users then, and the entry does not tell this from an idle host.
 
 A UID that is not a number, or that has no process now and no sample in the longest period,
 gives status 404. A user without samples in the chosen period has a normal page that says so.
 
-Each table offers a CSV download of the same rows; the file of one user has the figures of
-the four charts, one row for each interval. Times have their UTC offset, and an unknown
+Each table offers a CSV download. The file is read again, so for a period that ends now it
+can have newer data than the page. The file of one user has the figures of the four charts,
+one row for each interval, and is sent also when the current state of the user is unknown. Times have their UTC offset, and an unknown
 value is an empty cell.
 
 - CSV cells that a spreadsheet would interpret as a formula are neutralised with an
   apostrophe, because user and process names are untrusted. The first visible character
   decides, because some programs trim cells: white space, control and invisible characters
-  before `=`, `+`, `-` or `@` do not help. Plain numbers stay as they are.
+  and quotes before `=`, `+`, `-` or `@` do not help. The same holds inside a cell after a
+  semicolon, a tab or a line end, where the apostrophe goes directly before the formula:
+  `a;=1` becomes `a;'=1`. A spreadsheet that is set to semicolons, as is usual where the
+  comma is the decimal sign, or to tabs splits a line there and takes no notice of the
+  quotes around our cells. Cells that are plain numbers stay as they are.
 - When the daemon returned only a part of the rows, the page says so, the link reads
   "Download CSV (incomplete)" and the file name ends in `_incomplete`. A remark inside the
   file would make it unreadable for other programs, and the name stays with the file.
+- The file of older control cycles has their bound in its name, to the second, and the log
+  entry of the download has it in full, so the file does not pass for the whole period.
 - The rows are complete before the answer begins. After an error the browser receives a page
   with an error status, never an empty or partial file. Without a session it goes to the
   sign-in page; the links have no `download` attribute, with which a browser would save that

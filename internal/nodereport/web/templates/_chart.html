@@ -1,5 +1,5 @@
 {{define "chart"}}<div class="card">
-<div class="card-header"><h2 class="card-title">{{.Title}}</h2>
+<div class="card-header">{{if .Nested}}<h3 class="card-title">{{.Title}}</h3>{{else}}<h2 class="card-title">{{.Title}}</h2>{{end}}
 <div class="card-actions text-secondary">a break in the lines: no known sample</div></div>
 <div class="card-body">
 <div class="chart" data-chart="{{.ID}}-data" role="img" aria-label="Line chart: {{.Title}}. The table below has the figures."></div>

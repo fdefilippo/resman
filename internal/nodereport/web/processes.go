@@ -50,6 +50,16 @@ type observedProcesses struct {
 	oldest     time.Time // When the last one read was seen.
 }
 
+// unread reports that newer processes fill the answer, so that nothing is known about the
+// period.
+func (o observedProcesses) unread() bool { return o.incomplete && len(o.list) == 0 }
+
+func (o observedProcesses) unreadMessage(zone *time.Location) *message {
+	return &message{Problem: true, Title: "The processes of this period could not be read", Text: fmt.Sprintf(
+		"ResMan returns at most %s processes, those seen last. Newer ones than this period fill its answer, which goes back to %s. Choose a later period.",
+		formatCount(reportapi.MaxRows), formatTime(o.oldest, zone))}
+}
+
 // readObserved selects the processes that were observed before the end of the period and
 // after its start. The daemon returns those seen last, without regard to a period.
 func (s *server) readObserved(ctx context.Context, q inquiry) (observedProcesses, error) {
@@ -108,9 +118,13 @@ func (s *server) readProcesses(ctx context.Context, q inquiry) processesHistory 
 	if note := q.retentionNote(q.latest.status.RawRetentionDays, "Processes last seen more than %d days ago are not kept."); note != "" {
 		view.Notes = append(view.Notes, note)
 	}
+	if observed.unread() {
+		view.Message = observed.unreadMessage(q.zone)
+		return view
+	}
 	if observed.incomplete {
-		view.Notes = append(view.Notes, fmt.Sprintf("Only the %s processes seen last were read, back to %s. The CSV file has the same processes, and \"incomplete\" in its name.",
-			formatCount(observed.read), formatTime(observed.oldest, q.zone)))
+		view.Notes = append(view.Notes, fmt.Sprintf("Only the %s processes seen last were read, back to %s.",
+			formatCount(observed.read), formatTime(observed.oldest, q.zone))+incompleteNote)
 	}
 	if len(observed.list) == 0 {
 		view.Message = &message{Title: "No long process was observed in this period", Text: "Perhaps no process ran for an hour, ResMan was not running, or the records are no longer kept."}
@@ -171,6 +185,10 @@ func (s *server) processesCSV(w http.ResponseWriter, r *http.Request, current se
 	observed, err := s.readObserved(r.Context(), q)
 	if err != nil {
 		s.refuseCSV(w, q, current, "/processes", "processes", err)
+		return
+	}
+	if observed.unread() {
+		s.noCSV(w, q, current, "/processes", http.StatusServiceUnavailable, observed.unreadMessage(q.zone))
 		return
 	}
 	file := csvFile{page: "processes", incomplete: observed.incomplete, header: []string{

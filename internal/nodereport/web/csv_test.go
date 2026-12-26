@@ -37,7 +37,13 @@ func TestCSV(t *testing.T) {
 		// A program that trims cells would see the formula.
 		"  =1+1": "'  =1+1", "\u00a0@x": "'\u00a0@x", "\u200b=1": "'\u200b=1", "\x00=1": "'\x00=1", " rossi": " rossi",
 		"＝1+1": "'＝1+1", // Excel reads the wide forms alike in some languages.
-		"":     "", "rossi": "rossi", "a=b": "a=b", "niccolò 山田": "niccolò 山田", "/usr/bin/x -c": "/usr/bin/x -c", "'=x": "'=x",
+		// A spreadsheet that is set to semicolons or tabs splits the line in other places.
+		"a;=1": "a;'=1", "a;-5": "a;'-5", ";+x": ";'+x", "a;;@x": "a;;'@x", "a\t=1": "a\t'=1", "a\n=1": "a\n'=1", "a\r=1": "a\r'=1",
+		"a; \t =1": "a; \t '=1", "a;\t=1": "a;\t'=1", "a;\u200b\x00=1": "a;\u200b\x00'=1", "a;=1;=2": "a;'=1;'=2",
+		`a;"=1`: `a;"'=1`, `a;" "" -x`: `a;" "" '-x`, `"=1`: `'"=1`, "a;＝1": "a;'＝1", "a\t＠x": "a\t'＠x",
+		"\t=1": "'\t'=1", " \t=1": "' \t'=1", "=1;=2": "'=1;'=2",
+		"a;b": "a;b", "x;y=z": "x;y=z", "a; b-c": "a; b-c", ";": ";", "a;": "a;", "a\xff;b": "a\xff;b", "\xff;=1": "\xff;'=1",
+		"": "", "rossi": "rossi", "a=b": "a=b", "niccolò 山田": "niccolò 山田", "/usr/bin/x -c": "/usr/bin/x -c", "'=x": "'=x",
 	} {
 		var content bytes.Buffer
 		if err := writeCSV(&content, []string{"name", "next"}, [][]string{{cell, "x"}}); err != nil {
@@ -47,6 +53,12 @@ func TestCSV(t *testing.T) {
 		rows, err := csv.NewReader(&content).ReadAll()
 		if err != nil || len(rows) != 2 || rows[1][0] != want || rows[1][1] != "x" {
 			t.Errorf("%q becomes %q, %v; want %q", cell, rows, err, want)
+		}
+	}
+	// The reader above cannot tell these from a single "\n".
+	for cell, want := range map[string]string{"a\r\n=1": "a\r\n'=1", "\r\n=1": "'\r\n'=1", "a\r\nb": "a\r\nb"} {
+		if got := neutralCell(cell); got != want {
+			t.Errorf("%q becomes %q, want %q", cell, got, want)
 		}
 	}
 	var content bytes.Buffer
@@ -127,11 +139,11 @@ func TestCSVDownloads(t *testing.T) {
 						RequestedIntent: "activate", AppliedAction: "none", BlockReason: "realtime_admission_protected",
 						HostCPUPercent: pointer(81.0), EligibleCPUPercent: pointer(640.0), ObservedUsers: pointer(3), CPULimitedUsers: 2, CPULimitsActive: true,
 					},
-					{SessionID: "s", CycleID: 8, StartedAt: f.now, FinishedAt: f.now, Outcome: "failed", FailedStage: "collect_metrics", FailureKind: "stage_error"},
+					{SessionID: "s", CycleID: 8, StartedAt: f.now.Add(-time.Second), FinishedAt: f.now.Add(-time.Second), Outcome: "failed", FailedStage: "collect_metrics", FailureKind: "stage_error"},
 				}}
 			},
 			want: "finished_at,started_at,duration_ms,trigger,outcome,failed_stage,failure_kind,decision,reason,enforcement_mode,requested,applied,block_reason,host_cpu_percent,eligible_cpu_cores,observed_users,cpu_limited_users,cpu_limits_active,session_id,cycle_id\n" +
-				"2026-12-26T10:00:05+01:00,2026-12-26T10:00:05+01:00,0,,failed,collect_metrics,stage_error,,,,,,,,,,0,false,s,8\n" +
+				"2026-12-26T10:00:04+01:00,2026-12-26T10:00:04+01:00,0,,failed,collect_metrics,stage_error,,,,,,,,,,0,false,s,8\n" +
 				"2026-12-26T09:00:05+01:00,2026-12-26T09:00:04+01:00,1000,psi,success,,,ACTIVATE_LIMITS,'@reason,systemd_native,activate,none,realtime_admission_protected,81.000,6.400,3,2,true,s,7\n",
 		},
 		{
@@ -192,6 +204,10 @@ func TestIncompleteCSV(t *testing.T) {
 				_, page := visit(t, "/"+tt.page, change)
 				if words := text(page.Body.String()); strings.Contains(words, tt.note) != incomplete || strings.Contains(words, "Download CSV (incomplete)") != incomplete || !strings.Contains(words, "Download CSV") {
 					t.Errorf("incomplete %v: %s", incomplete, words)
+				}
+				// It is read again, so it can differ from the page.
+				if words := text(page.Body.String()); strings.Contains(words, "CSV file has the same") || strings.Contains(words, "The CSV file is read again") != incomplete {
+					t.Errorf("incomplete %v: wrong promise about the file: %s", incomplete, words)
 				}
 				_, file := visit(t, "/"+tt.page+".csv", change)
 				if name := file.Header().Get("Content-Disposition"); strings.HasSuffix(name, "_incomplete.csv\"") != incomplete {
@@ -257,6 +273,25 @@ func TestDownloadLinksArePlainLinks(t *testing.T) {
 		page := answer.Body.String()
 		if strings.Contains(page, " download") || !strings.Contains(page, `href="`+path+`.csv?`) {
 			t.Errorf("%s: no plain link to the CSV file", path)
+		}
+	}
+}
+
+// The way back leads to the page as it was.
+func TestWayBackFromFailedCSV(t *testing.T) {
+	for path, want := range map[string]string{
+		"/users.csv?period=7d&sort=user&order=asc":                "/users?order=asc&period=7d&sort=user",
+		"/users.csv?period=1y&sort=user&order=asc":                "/users?order=asc&sort=user",
+		"/users/1001.csv?period=7d":                               "/users/1001?period=7d",
+		"/decisions.csv?period=7d":                                "/decisions?period=7d",
+		"/decisions.csv?period=7d&before=2026-12-26T08:00:05.12Z": "/decisions?before=2026-12-26T08%3A00%3A05.12Z&period=7d",
+		"/decisions.csv?period=7d&before=yesterday":               "/decisions?period=7d",
+		"/decisions.csv?period=1y&before=2026-12-26T08:00:05.12Z": "/decisions",
+	} {
+		_, answer := visit(t, path, func(f *fixture) { f.status.History = reportapi.HistoryDisabled })
+		page := strings.ReplaceAll(answer.Body.String(), "&amp;", "&")
+		if answer.Code == http.StatusOK || !strings.Contains(page, `<a href="`+want+`">Back</a>`) {
+			t.Errorf("%s: status %d, no way back to %s", path, answer.Code, want)
 		}
 	}
 }

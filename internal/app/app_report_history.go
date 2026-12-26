@@ -162,8 +162,11 @@ func (s *reportSource) Decisions(ctx context.Context, period reportapi.Range, li
 			AppliedAction:   entry.AppliedAction,
 			BlockReason:     entry.BlockReason,
 
-			HostCPUPercent:     knownIf(entry.HostCPUUsageAvailable, entry.TotalCPUUsage),
-			EligibleCPUPercent: knownIf(entry.SampleAvailable, entry.CPUEligibleCPUUsage),
+			HostCPUPercent: knownIf(entry.HostCPUUsageAvailable, entry.TotalCPUUsage),
+			// The first cycle after a start stores zero here, because it has no earlier
+			// sample to compare with. An entry does not tell this from an idle host, but
+			// that cycle has no host CPU use either.
+			EligibleCPUPercent: knownIf(entry.SampleAvailable && entry.HostCPUUsageAvailable, entry.CPUEligibleCPUUsage),
 			ObservedUsers:      knownIf(entry.SampleAvailable, entry.ObservedUsersCount),
 			CPULimitedUsers:    entry.CPUActivelyLimitedUsersCount,
 			CPULimitsActive:    entry.CPULimitsActive,

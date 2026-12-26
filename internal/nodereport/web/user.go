@@ -36,6 +36,7 @@ var userSeries = []struct {
 type userReport struct {
 	uid        int
 	current    *reportapi.CurrentUser // Nil when no process of the user is observed now.
+	currentErr error                  // Why the current state is unknown.
 	historyErr error                  // Why there is no history. The rest is then unset.
 	covered    reportapi.Range
 	bucket     time.Duration
@@ -48,16 +49,14 @@ func (u userReport) recorded() bool {
 }
 
 // readUser asks for one user, one request after another. It fails with errUnknownUser if
-// the daemon knows nothing about the UID in any period.
+// the daemon has neither a process of the UID now nor a sample in the longest period.
 func (s *server) readUser(ctx context.Context, q inquiry, uid int) (userReport, error) {
 	report := userReport{uid: uid}
 	if q.latest.err != nil {
 		return report, q.latest.err
 	}
 	users, err := s.API.CurrentUsers(ctx)
-	if err != nil {
-		return report, err
-	}
+	report.currentErr = err
 	if i := slices.IndexFunc(users, func(user reportapi.CurrentUser) bool { return user.UID == uid }); i >= 0 {
 		report.current = &users[i]
 	}
@@ -65,7 +64,7 @@ func (s *server) readUser(ctx context.Context, q inquiry, uid int) (userReport, 
 		report.historyErr = s.readUserSeries(ctx, q.period, &report)
 	}
 	switch {
-	case report.current != nil || report.recorded():
+	case report.current != nil || report.currentErr != nil || report.recorded():
 	case errors.Is(report.historyErr, reportapi.ErrHistoryDisabled):
 		return report, errUnknownUser
 	case report.historyErr == nil:
@@ -142,7 +141,8 @@ type userHistory struct {
 
 // userNow is the current state of a user.
 type userNow struct {
-	Observed bool // If not, the rest is empty.
+	Message  *message // Why it is unknown. The rest is then empty.
+	Observed bool     // If not, the rest is empty.
 	Class    string
 	Limits   []limitView
 	IO       []figure
@@ -184,8 +184,12 @@ func (s *server) unknownUser(w http.ResponseWriter, q inquiry, current session.S
 	})
 }
 
-func neverRecorded(uid int) string {
-	return fmt.Sprintf("The history of ResMan has no samples of UID %d, and no process of this user is observed now.", uid)
+// neverRecorded tells what was searched for an unknown user.
+func neverRecorded(report userReport) string {
+	if report.historyErr != nil {
+		return fmt.Sprintf("ResMan records no history, and no process of UID %d is observed now.", report.uid)
+	}
+	return fmt.Sprintf("ResMan has no samples of UID %d in the last %d days, and no process of this user is observed now.", report.uid, reportapi.MaxHistoryRange/(24*time.Hour))
 }
 
 func (s *server) userPage(w http.ResponseWriter, r *http.Request, q inquiry, current session.Session, uid int) {
@@ -196,7 +200,7 @@ func (s *server) userPage(w http.ResponseWriter, r *http.Request, q inquiry, cur
 		defer cancel()
 		report, err := s.readUser(ctx, q, uid)
 		if errors.Is(err, errUnknownUser) {
-			s.unknownUser(w, q, current, neverRecorded(uid))
+			s.unknownUser(w, q, current, neverRecorded(report))
 			return
 		}
 		if found := s.userName(ctx, q, report); found != "" {
@@ -209,8 +213,12 @@ func (s *server) userPage(w http.ResponseWriter, r *http.Request, q inquiry, cur
 	s.renderSection(w, r, q, "user.html", view, view.History)
 }
 
-// userName returns the name of a user, or "" if it cannot be found. Only the usage of a
-// period has the names of users without a process.
+// nameTimeout bounds the search for a name. The usage of all users can take long, and the
+// UID identifies the user as well.
+const nameTimeout = 3 * time.Second
+
+// userName returns the name of a user, or "" if it cannot be found soon. Only the usage of
+// a period has the names of users without a process.
 func (s *server) userName(ctx context.Context, q inquiry, report userReport) string {
 	if report.current != nil {
 		return report.current.Username
@@ -218,6 +226,8 @@ func (s *server) userName(ctx context.Context, q inquiry, report userReport) str
 	if !report.recorded() {
 		return ""
 	}
+	ctx, cancel := context.WithTimeout(ctx, nameTimeout)
+	defer cancel()
 	usage, err := s.API.Usage(ctx, q.period.Start, q.period.End)
 	if err != nil {
 		s.historyMessage("user name", err) // It logs the error. The page shows the UID.
@@ -234,28 +244,30 @@ func (s *server) userName(ctx context.Context, q inquiry, report userReport) str
 func (s *server) newUserHistory(q inquiry, report userReport, err error, name string) userHistory {
 	path := "/users/" + strconv.Itoa(report.uid)
 	view := userHistory{historyPart: newHistoryPart(address(path, q.period.query()), q.latest, q.period, q.now, q.zone), Name: name}
-	if err != nil {
-		if q.latest.err == nil {
-			view.fail(s.historyMessage("current users", err), err)
-		}
+	if err != nil { // From the status, so the part has its message.
 		return view
 	}
 	view.Now = newUserNow(report.current)
+	if report.currentErr != nil {
+		s.historyMessage("current users", report.currentErr) // It logs the error.
+		view.Now = &userNow{Message: &message{Problem: true, Title: "The current state cannot be read now", Text: "The limits and I/O counters of this user are unknown. The log of resman-report has the reason."}}
+	}
 	switch {
 	case view.Message != nil: // There is no history at all.
 		return view
 	case report.historyErr != nil:
 		view.fail(s.historyMessage("series", report.historyErr), report.historyErr)
+		if report.currentErr != nil && daemonAway(report.historyErr) {
+			view.Now = nil // One message is enough.
+		}
 		return view
 	}
-	status := q.latest.status
-	for _, note := range []string{
-		q.retentionNote(status.RawRetentionDays, "Samples older than %d days are kept only as hourly figures: the CPU Points class and the limit values of that time are not available."),
-		q.retentionNote(status.RollupRetentionDays, "Samples older than %d days are not kept."),
-	} {
-		if note != "" {
-			view.Notes = append(view.Notes, note)
-		}
+	raw, rollup := q.latest.status.RawRetentionDays, q.latest.status.RollupRetentionDays
+	if note := q.retentionNote(raw, "Samples older than %d days are kept only as hourly figures: the CPU Points class and the limit values of that time are not available."); note != "" && rollup > raw {
+		view.Notes = append(view.Notes, note)
+	}
+	if note := q.retentionNote(rollup, "Samples older than %d days are not kept."); note != "" {
+		view.Notes = append(view.Notes, note)
 	}
 	if !report.recorded() {
 		view.Message = &message{Title: "No samples of this user in this period", Text: "ResMan did not record this user then. That does not tell whether the user was absent or ResMan was not running."}
@@ -338,7 +350,7 @@ func userCharts(report userReport, zone *time.Location) ([]*chartView, error) {
 		{"user-cpu", "CPU", "cores", 0, 0, 0.01},
 		{"user-memory", "Memory", memoryUnit, 1, 1, memoryFactor},
 		{"user-processes", "Processes", "count", 2, 2, 1},
-		{"user-limits", "Active limits", "% of samples", 3, 5, 100},
+		{"user-limits", "Active limits", "% of known samples", 3, 5, 100},
 	} {
 		var series []ChartSeries
 		for i := chart.first; i <= chart.last; i++ {
@@ -356,6 +368,7 @@ func userCharts(report userReport, zone *time.Location) ([]*chartView, error) {
 		if err != nil {
 			return nil, err
 		}
+		view.Nested = true
 		views = append(views, view)
 	}
 	return views, nil
@@ -372,8 +385,11 @@ func (s *server) userCSV(w http.ResponseWriter, r *http.Request, q inquiry, curr
 	defer cancel()
 	report, err := s.readUser(ctx, q, uid)
 	if errors.Is(err, errUnknownUser) {
-		s.unknownUser(w, q, current, neverRecorded(uid))
+		s.unknownUser(w, q, current, neverRecorded(report))
 		return
+	}
+	if report.currentErr != nil {
+		s.historyMessage("current users", report.currentErr) // It logs the error. The file has no current state.
 	}
 	if err == nil {
 		err = report.historyErr

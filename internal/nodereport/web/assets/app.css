@@ -17,6 +17,7 @@
 .report-title,
 .report-state,
 .report-account,
+.report-pages,
 .period-form {
   display: flex;
   flex-wrap: wrap;
@@ -54,6 +55,10 @@
 
 .period-form {
   align-items: flex-end;
+}
+
+.report-pages {
+  margin-top: 0.75rem;
 }
 
 .kpi {
@@ -148,6 +153,7 @@
   .report-account,
   .report-periods,
   .report-download,
+  .report-pages,
   .period-form,
   details:not([open]) {
     display: none;

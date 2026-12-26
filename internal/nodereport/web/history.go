@@ -34,7 +34,8 @@ type inquiry struct {
 	zone      *time.Location
 	query     url.Values
 	period    Period
-	periodErr error // From ParsePeriod.
+	periodErr error      // From ParsePeriod.
+	keep      url.Values // Valid parameters of the page beside those of the period.
 }
 
 func (s *server) inquire(r *http.Request) inquiry {
@@ -58,6 +59,14 @@ func (q inquiry) periodView(path string, keep url.Values) periodView {
 	return newPeriodView(path, q.period, q.periodErr, q.query, q.now.In(q.zone), keep)
 }
 
+// address returns the address of the page at path as it was asked for.
+func (q inquiry) address(path string) string {
+	if q.periodErr != nil {
+		return address(path, q.keep)
+	}
+	return address(path, q.period.query(), q.keep)
+}
+
 // address returns the address of a page with the parameters of several sets.
 func address(path string, sets ...url.Values) string {
 	merged := url.Values{}
@@ -65,6 +74,9 @@ func address(path string, sets ...url.Values) string {
 		for name, values := range set {
 			merged[name] = values
 		}
+	}
+	if len(merged) == 0 {
+		return path
 	}
 	return path + "?" + merged.Encode()
 }
