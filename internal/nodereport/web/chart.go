@@ -19,7 +19,7 @@ import (
 // maxSeries is a limit of the reader. Lines cross, so every pair of colours must differ,
 // also with a red-green colour vision deficiency. A fourth colour of the palette is too
 // close to one of these three.
-const maxSeries = 3
+const maxSeries = reportapi.MaxRankedUsers
 
 // The colours of the series on a light and on a dark page. Two of the light ones have a
 // contrast below 3:1 with the page, so a chart always comes with its figures.

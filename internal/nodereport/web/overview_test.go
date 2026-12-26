@@ -267,13 +267,17 @@ func TestOverview(t *testing.T) {
 				f.hostCPU = func(_, end time.Time) reportapi.Series {
 					return reportapi.Series{Bucket: 48 * time.Hour, Points: []reportapi.Point{{Start: end.Add(-48 * time.Hour), Value: known(63)}}}
 				}
+				f.series = func(_ int, _ reportapi.SeriesMetric, start, end time.Time) reportapi.Series {
+					return f.hostCPU(start, end)
+				}
+				f.usage.TopCPU = reportapi.CPURanking{{UID: 3001, Username: "outside", Percent: 600}, {UID: 1001, Username: "rossi", Percent: 520}, {UID: 1002, Username: "bianchi", Percent: 130}}
 				f.usage.TotalUsers, f.usage.Truncated, f.decisions.LimitReached = 1200, true, true
 			},
 			want: []string{
-				"last 12 months", "Only the first 2 of 1,200 users", "Only the latest 5 control cycles", "back to 26 Dec 2026 07:00",
+				"last 12 months", "outside", "Only the first 2 of 1,200 users", "Only the latest 5 control cycles", "back to 26 Dec 2026 07:00",
 				"Samples older than 90 days are not kept", "Decisions older than 30 days are not kept", "Host CPU values older than 30 days are not kept",
 			},
-			calls: []string{"usage", "series cpu_usage_percent [1001 1002]", "host CPU", "decisions"},
+			calls: []string{"usage", "series cpu_usage_percent [3001 1001 1002]", "host CPU", "decisions"},
 		},
 		{
 			name: "invalid period", path: "/?period=custom&from=2026-12-09&to=2026-12-01", code: http.StatusBadRequest,
@@ -471,5 +475,40 @@ func TestOverviewLinks(t *testing.T) {
 	}
 	if !strings.Contains(page, `href="/?from=2026-12-19&amp;period=custom&amp;to=2026-12-26"`) {
 		t.Errorf("the custom period does not start from the current one: %q", links)
+	}
+}
+
+func TestOverviewChartsKnownAverages(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		users []reportapi.UserUsage
+		want  string
+	}{
+		{"unequal counts and tied averages", []reportapi.UserUsage{
+			{UID: 1002, CPUPercent: many(11, 11, 220, 20)},
+			{UID: 1000, CPUPercent: many(10, 10, 200, 20)},
+			{UID: 1001, CPUPercent: many(10, 10, 200, 20)},
+			{UID: 1003, CPUPercent: many(20, 1, 100, 100)},
+		}, "[1003 1000 1001]"},
+		{"zero and unknown", []reportapi.UserUsage{
+			{UID: 1001, CPUPercent: many(1, 1, 0, 0)},
+			{UID: 1000, CPUPercent: reportapi.Aggregate{Samples: 1}},
+		}, "[1001]"},
+		{"all unknown", []reportapi.UserUsage{{UID: 1000, CPUPercent: reportapi.Aggregate{Samples: 1}}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.busyHost()
+			f.usage = reportapi.Usage{Users: tc.users, TotalUsers: len(tc.users)}
+			f.signedIn().get("/")
+			want := []string{"usage"}
+			if tc.want != "" {
+				want = append(want, "series cpu_usage_percent "+tc.want)
+			}
+			want = append(want, "host CPU", "decisions")
+			if !slices.Equal(f.calls, want) {
+				t.Errorf("calls = %q, want %q", f.calls, want)
+			}
+		})
 	}
 }

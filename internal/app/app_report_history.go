@@ -83,7 +83,12 @@ func (s *reportSource) Usage(ctx context.Context, period reportapi.Range) (repor
 		return reportapi.Usage{}, err
 	}
 	usage := reportapi.Usage{Range: period, TotalUsers: len(users), Truncated: len(users) > reportapi.MaxRows}
-	users = users[:min(len(users), reportapi.MaxRows)]
+	if usage.Truncated {
+		for _, user := range users {
+			usage.TopCPU.Consider(user.UID, user.Username, reportapi.Aggregate(user.CPUPercent))
+		}
+		users = users[:reportapi.MaxRows]
+	}
 	usage.Users = make([]reportapi.UserUsage, 0, len(users))
 	for _, user := range users {
 		usage.Users = append(usage.Users, reportapi.UserUsage{

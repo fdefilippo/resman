@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -248,5 +249,59 @@ func TestReaderDeadlinesNameTheirRemedy(t *testing.T) {
 				t.Errorf("%s: error %v, want only %v", tt.name, err, tt.want)
 			}
 		}
+	}
+}
+
+func TestReportUsageRanksAcrossTruncationAndRollups(t *testing.T) {
+	manager, _ := reportDatabase(t)
+	old := time.Now().UTC().Truncate(time.Hour).AddDate(0, 0, -35)
+	recent := old.AddDate(0, 0, 25)
+	// The first two samples share a rollup hour. A mean of hourly means
+	// would give 75 instead of 60 for the users with three samples.
+	for i, at := range []time.Time{old, old.Add(time.Minute), recent} {
+		system := &database.SystemMetricsRecord{SampleEpochID: int64(i + 1), IntervalEnd: at, Timestamp: at, IODeviceWeightState: "disabled", IODeviceWeightMechanism: "none",
+			IODeviceWeightProgrammedState: "not_attempted", IODeviceWeightReadBackState: "not_attempted", IODeviceWeightAuthorityCoverage: "unavailable",
+			IODeviceWeightEffectQualificationProvenance: "none", IODeviceWeightValuesJSON: "[]", IODeviceWeightObservedDelivery: "not_measured"}
+		record := database.UserMetricsRecord{SampleEpochID: system.SampleEpochID, IntervalEnd: at, Timestamp: at, ConfiguredCPUClass: "best_effort", CPUPointsLifecycleState: "eligible_inactive", Username: "worker", CPUUsagePercent: 30}
+		if at.Equal(recent) {
+			record.CPUUsagePercent = 120
+		}
+		records := make([]*database.UserMetricsRecord, 0, reportapi.MaxRows+1)
+		for j := range reportapi.MaxRows {
+			user := record
+			user.UID = 1000 + j
+			records = append(records, &user)
+		}
+		if at.Equal(recent) {
+			record.UID, record.Username, record.CPUUsagePercent = 1000+reportapi.MaxRows, "outside", 100
+			records = append(records, &record)
+		}
+		if err := manager.WriteMetricsBatch(system, records); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if removed, err := manager.CleanupOldDataWithRollupRetention(30, 365); err != nil || removed == 0 {
+		t.Fatalf("rollup removed %d rows: %v", removed, err)
+	}
+	_, _, client := reportHistoryApp(t, manager, true)
+	usage, err := client.Usage(t.Context(), old, recent.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !usage.Truncated || usage.TotalUsers != reportapi.MaxRows+1 || len(usage.Users) != reportapi.MaxRows {
+		t.Fatalf("usage size %d/%d, truncated %t", len(usage.Users), usage.TotalUsers, usage.Truncated)
+	}
+	for i, user := range usage.Users {
+		if user.UID != 1000+i || user.CPUPercent.Known != 3 || user.CPUPercent.Sum == nil || *user.CPUPercent.Sum != 180 {
+			t.Fatalf("sum order row %d = %+v", i, user)
+		}
+	}
+	want := reportapi.CPURanking{
+		{UID: 1000 + reportapi.MaxRows, Username: "outside", Percent: 100},
+		{UID: 1000, Username: "worker", Percent: 60},
+		{UID: 1001, Username: "worker", Percent: 60},
+	}
+	if got := usage.HighestCPU(); !slices.Equal(got, want) {
+		t.Fatalf("highest averages = %+v, want %+v", got, want)
 	}
 }

@@ -455,8 +455,10 @@ data before the upgrade, and is a separate piece of work **[proposal]**.
 - A chart has at most three lines. Lines cross, so every pair of colours must differ,
   also for readers with a red-green colour vision deficiency, and a fourth colour of the
   palette is too close to one of the three.
-  The Overview therefore charts the three users with the highest average; its table lists
-  all of them. A colour belongs to a user, by UID, and not to a rank: when one user
+  The Overview charts up to three users with the highest known CPU averages. When
+  the CPU-sum table is truncated, the daemon returns those averages and identities
+  in `top_cpu` from the same query before truncation. For a complete table the
+  report uses the same ranking function locally. A colour belongs to a UID. When one user
   replaces another, the rest keep theirs, unless two want the same colour.
 - ECharts tooltips use the `richText` mode. The default HTML mode writes inline style
   attributes, which the Content Security Policy blocks. go-echarts has no typed field for

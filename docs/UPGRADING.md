@@ -64,6 +64,10 @@ host in a browser. `/etc/resman/resman.conf` accepts five new keys: `REPORT_ALLO
 Nothing changes until `REPORT_ALLOWED_GROUPS` names a group. It is empty by default, and
 ResMan then opens no socket for the report. The `resman` package gets no new dependency.
 
+The Overview chart selects up to three users by mean CPU use over known samples
+across the entire period. The table still lists the first 1,000 users by CPU sum.
+A user with a high average over few samples can appear only in the chart.
+
 **Cause.** Reading the history of a single host needed Prometheus, Grafana or an MCP client.
 
 **Action.** None, if you do not want the report. Otherwise follow the

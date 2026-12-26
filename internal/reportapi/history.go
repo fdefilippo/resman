@@ -1,6 +1,9 @@
 package reportapi
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Routes that read the metrics database. Times are RFC 3339 in UTC. The daemon
 // rounds start and end down to the minute, except for decisions, and answers with
@@ -19,6 +22,8 @@ const (
 	MaxHistoryRange = 366*24*time.Hour + time.Hour
 	// MaxRows bounds the users, decisions or processes of one response.
 	MaxRows = 1000
+	// MaxRankedUsers bounds the highest CPU averages in a usage response.
+	MaxRankedUsers = 3
 	// MaxSeriesUsers bounds the users of one series request.
 	MaxSeriesUsers = 10
 	// HistoryTimeout bounds one history request on both sides. It exceeds the
@@ -83,7 +88,7 @@ func (a Aggregate) Average() *float64 {
 	return &average
 }
 
-// Usage lists the users recorded in a range, largest CPU use first.
+// Usage lists the users recorded in a range, largest CPU sum first.
 type Usage struct {
 	Range
 	// TotalUsers counts the users recorded. Truncated is true when it exceeds
@@ -91,6 +96,50 @@ type Usage struct {
 	TotalUsers int         `json:"total_users"`
 	Truncated  bool        `json:"truncated"`
 	Users      []UserUsage `json:"users"`
+	// When truncated, include the highest averages from the entire range.
+	TopCPU CPURanking `json:"top_cpu,omitempty"`
+}
+
+// CPUAverage identifies a user with a known mean CPU percentage.
+type CPUAverage struct {
+	UID      int     `json:"uid"`
+	Username string  `json:"username"`
+	Percent  float64 `json:"percent"`
+}
+
+// CPURanking holds the three highest sample-weighted averages, ties by UID.
+type CPURanking []CPUAverage
+
+// Consider adds one aggregate per UID without retaining the whole population.
+func (r *CPURanking) Consider(uid int, username string, cpu Aggregate) {
+	mean := cpu.Average()
+	if mean == nil {
+		return
+	}
+	i := 0
+	for i < len(*r) {
+		other := (*r)[i]
+		if *mean > other.Percent || (*mean == other.Percent && uid < other.UID) {
+			break
+		}
+		i++
+	}
+	if i < MaxRankedUsers {
+		ranked := slices.Insert(*r, i, CPUAverage{UID: uid, Username: username, Percent: *mean})
+		*r = ranked[:min(MaxRankedUsers, len(ranked))]
+	}
+}
+
+// HighestCPU uses the daemon's full-population ranking for a truncated list.
+func (u Usage) HighestCPU() CPURanking {
+	if u.Truncated {
+		return u.TopCPU
+	}
+	var ranked CPURanking
+	for _, user := range u.Users {
+		ranked.Consider(user.UID, user.Username, user.CPUPercent)
+	}
+	return ranked
 }
 
 // UserUsage summarises one user under the most recent name. Old samples are kept

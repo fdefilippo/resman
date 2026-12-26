@@ -120,7 +120,11 @@ If ResMan does not answer, the table says so. The history that is already on the
 its own refresh, every 5 minutes for the last 24 hours.
 
 The Overview has two charts for the chosen period: the CPU use of the host, in percent of all
-cores, and that of the three users with the highest average, in cores. The values of the host come
+cores, and that of up to three users with the highest average, in cores. The chart ranks
+all users by the mean of their known CPU samples, breaking ties by ascending UID. Users
+with no known CPU sample are omitted from the chart. The Overview table lists up to
+1,000 users by the sum of those samples, so a charted user can be outside the table.
+The values of the host come
 from the control cycles. ResMan keeps them for `METRICS_DB_RETENTION_DAYS`, 30 days by default.
 
 ## Settings

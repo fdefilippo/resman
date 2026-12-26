@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/fdefilippo/resman/internal/nodereport/session"
@@ -260,14 +261,28 @@ func (s *server) historyMessage(name string, err error) *message {
 	return errorMessage(err)
 }
 
-// addUsers fills the table with every user of the answer, and the chart with the first
-// ones, which use most CPU.
+// addUsers preserves the CPU sum order of the table and charts the highest means.
 func (s *server) addUsers(ctx context.Context, view *historyView, usage reportapi.Usage, period Period, zone *time.Location) {
 	if len(usage.Users) == 0 {
 		view.UsersMessage = noUsers()
 		return
 	}
-	names := displayNames(usage.Users, usageIdentity)
+	// Disambiguate names across both views, including chart users outside
+	// the table cutoff. Keep shared labels identical even after reordering.
+	top := usage.HighestCPU()
+	charted := min(len(top), maxSeries)
+	users := slices.Clip(usage.Users)
+	index := make(map[int]int, len(users))
+	for i, user := range users {
+		index[user.UID] = i
+	}
+	for _, user := range top[:charted] {
+		if _, listed := index[user.UID]; !listed {
+			index[user.UID] = len(users)
+			users = append(users, reportapi.UserUsage{UID: user.UID, Username: user.Username})
+		}
+	}
+	names := displayNames(users, usageIdentity)
 	for i, user := range usage.Users {
 		view.Users = append(view.Users, usageRow{
 			Name:       names[i],
@@ -283,10 +298,12 @@ func (s *server) addUsers(ctx context.Context, view *historyView, usage reportap
 		view.UserNotes = append(view.UserNotes, fmt.Sprintf("Only the first %s of %s users are listed.", formatCount(len(usage.Users)), formatCount(usage.TotalUsers)))
 	}
 
-	charted := min(len(usage.Users), maxSeries)
+	if charted == 0 {
+		return
+	}
 	uids := make([]int, charted)
 	for i := range uids {
-		uids[i] = usage.Users[i].UID
+		uids[i] = top[i].UID
 	}
 	answer, err := s.API.UserSeries(ctx, uids, reportapi.MetricCPUPercent, period.Start, period.End)
 	if err != nil {
@@ -298,7 +315,7 @@ func (s *server) addUsers(ctx context.Context, view *historyView, usage reportap
 	for i, uid := range uids {
 		one := answer.Users[uid]
 		bucket = max(bucket, one.Bucket)
-		series[i] = ChartSeries{Name: names[i], Key: uid, Points: scalePoints(one.Points, 0.01)}
+		series[i] = ChartSeries{Name: names[index[uid]], Key: uid, Points: scalePoints(one.Points, 0.01)}
 	}
 	if _, _, found := pointBounds(series); !found {
 		return // The samples were removed since the first answer.
@@ -309,7 +326,9 @@ func (s *server) addUsers(ctx context.Context, view *historyView, usage reportap
 		return
 	}
 	view.Chart = chart
-	if len(usage.Users) > charted {
+	if charted == 1 && usage.TotalUsers > 1 {
+		view.UserNotes = append(view.UserNotes, "Only one user has a known CPU average.")
+	} else if usage.TotalUsers > charted {
 		view.UserNotes = append(view.UserNotes, fmt.Sprintf("The chart shows the %d users with the highest average.", charted))
 	}
 }
