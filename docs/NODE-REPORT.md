@@ -8,8 +8,8 @@ history.
 It is an internal tool for the few people who look after the host. Do not offer it to the
 Internet, and do not put it behind a proxy.
 
-`man resman-report` is the short reference. [The design](NODE-REPORT-DESIGN.md) explains
-the reasons.
+`man resman-report` is the short reference. [The design](NODE-REPORT-DESIGN.md), in the
+source repository, explains the reasons.
 
 ## What it needs
 
@@ -112,7 +112,7 @@ All keys are in `/etc/resman/resman.conf`.
 | `REPORT_TLS_KEY_FILE` | `/etc/resman-report/tls/server.key` | The same |
 
 Group names are exact and separated by commas. A name can contain spaces, as in
-`domain users`. A name that the host does not know admits nobody.
+`linux admins`. A name that the host does not know admits nobody.
 
 The service cannot read files below `/etc/resman`, `/var/lib/resman`, `/home`, `/root` and
 `/run/user`, whatever their mode. Keep the certificate and the key elsewhere, normally in
@@ -154,9 +154,10 @@ People behind the same NAT address share its count. So do all who use an SSH tun
 they all come from 127.0.0.1. A successful sign-in clears the count of the account, but not
 that of the address. Restarting `resman-report` clears all counts and also ends all sessions.
 
-A refusal takes at least 5 seconds, whatever its reason. The page never tells the reason; the
-journal does. The rules of the host, such as `pam_faillock`, apply in addition and can lock
-the account.
+The refusal of a checked password takes at least 5 seconds, whatever its reason. The page
+never tells the reason; the journal does. An attempt that must wait is refused at once, and so
+is an empty, too long or malformed name or password, which is not checked. The rules of the
+host, such as `pam_faillock`, apply in addition and can lock the account.
 
 ## Sessions
 
@@ -250,15 +251,17 @@ journalctl -u resman-report.service -u 'resman-report-auth@*'
 | `Report access checked`, `outcome=unavailable` | The check could not be completed. `reason` names PAM, the name service or ResMan |
 | `Sign-in unavailable` | The same from the side of the web service, or `resman-report-auth.socket` is not started, or too many people sign in at once |
 | `Sign-in throttled` | Too many failures of the account or from its address. Wait |
-| `Session ended` | `reason` tells why. If it always comes 5 minutes after the sign-in, a rule does not allow `resman-report-recheck` |
+| `Session ended` | `reason` tells why. If it is only `the account was refused`, the line `Report access checked` with `operation=recheck` has the cause. If this always comes 5 minutes after the sign-in, a rule does not allow `resman-report-recheck` |
+| `Session check unavailable` | The repeated check of a user who is signed in could not be completed. The session goes on, until 30 minutes after the last successful check. The line `Report access checked` tells why |
 | `ResMan is not reachable` | `resman` has stopped, or `REPORT_ALLOWED_GROUPS` is now empty. The pages come back by themselves |
 | `http: TLS handshake error`, or an `http2:` error of a connection | A browser or a scanner broke off, or does not accept the certificate. There is one such line a minute at most; `omitted_since_last` counts the others |
 
 The journal also has every sign-in, sign-out and CSV download, with account and address. A typed
 name that does not look like an account is not logged, because it can be a password.
 
-If a page says that ResMan has another version, the two packages do not match. Install both with
-the same version, then restart `resman-report`.
+If a page says that ResMan has another version, the usual cause is a process that still runs from
+before an update. Restart `resman`, then `resman-report`. Only if that does not help, compare the
+versions of the two packages, and install both with the same one.
 
 ## Upgrade
 
@@ -287,4 +290,6 @@ An empty `REPORT_ALLOWED_GROUPS=` also makes ResMan close the report socket, wit
 
 To remove the package, run `sudo dnf remove resman-report` or `sudo apt remove resman-report`.
 This stops the units. ResMan and its history stay as they are. The certificate, the key and the
-system user `resman-report` stay too. Delete the key yourself if nothing else needs it.
+system user `resman-report` stay too. Delete the key yourself if nothing else needs it. Then set
+an empty `REPORT_ALLOWED_GROUPS=` in `/etc/resman/resman.conf`: while the key names a group, ResMan
+keeps the report socket open.

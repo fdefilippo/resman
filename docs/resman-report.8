@@ -44,7 +44,8 @@ Address and port of the service. The default is 127.0.0.1, port 1975.
 .BR REPORT_TLS_CERT_FILE ", " REPORT_TLS_KEY_FILE
 Certificate chain and private key. The package supplies neither. The group
 .I resman-report
-must be able to read both. The service cannot read files below
+must be able to read both. Do not add people to this group: its members can read the private
+key. The service cannot read files below
 .IR /etc/resman ,
 .IR /var/lib/resman ,
 .IR /home ,
@@ -204,6 +205,10 @@ Certificate chain.
 .I /etc/resman-report/tls/server.key
 Private key.
 .TP
+.I /usr/share/doc/resman-report/NODE-REPORT.md
+Guide for operators: first steps, access from the network, sessions, PAM, messages and
+remedies.
+.TP
 .I /run/resman-report/daemon.sock
 Socket of the
 .B resman
@@ -218,8 +223,6 @@ Francesco Defilippo <francesco@defilippo.org>
 .BR pam (8),
 .BR sssd-ad (5),
 .BR systemd.service (5)
-.PP
-Guide for operators: https://github.com/fdefilippo/resman/blob/main/docs/NODE\-REPORT.md
 .SH BUGS
 Report bugs at: https://github.com/fdefilippo/resman/issues
 .SH LICENSE

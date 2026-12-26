@@ -36,7 +36,8 @@ type decodedChart struct {
 			Data         []*float64 `json:"data"`
 			ConnectNulls *bool      `json:"connectNulls"`
 			MarkPoint    *struct {
-				Label struct {
+				SymbolSize float64 `json:"symbolSize"`
+				Label      struct {
 					Show *bool `json:"show"`
 				} `json:"label"`
 				Data []struct {
@@ -158,8 +159,8 @@ func TestLineChartMarksIsolatedSamples(t *testing.T) {
 					}
 					continue
 				}
-				if one.MarkPoint == nil || one.MarkPoint.Label.Show == nil || *one.MarkPoint.Label.Show {
-					t.Fatalf("series %d: marks = %+v, want some without a text", i, one.MarkPoint)
+				if one.MarkPoint == nil || one.MarkPoint.Label.Show == nil || *one.MarkPoint.Label.Show || one.MarkPoint.SymbolSize != 6 {
+					t.Fatalf("series %d: marks = %+v, want some of 6 px without a text", i, one.MarkPoint)
 				}
 				var got [][2]float64
 				for _, mark := range one.MarkPoint.Data {

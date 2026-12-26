@@ -48,6 +48,7 @@ install -m 0644 \
     "$package_dir/etc/pam.d/"
 
 install -m 0644 "$script_dir/copyright" "$doc_dir/copyright"
+install -m 0644 "$project_dir/docs/NODE-REPORT.md" "$doc_dir/NODE-REPORT.md"
 sh "$report_dir/collect-notices.sh" "$doc_dir/third-party"
 install -m 0644 "$project_dir/docs/resman-report.8" "$package_dir/usr/share/man/man8/resman-report.8"
 gzip -n -9 "$package_dir/usr/share/man/man8/resman-report.8"

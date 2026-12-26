@@ -83,6 +83,11 @@ func TestPackageLayoutKeepsTheReportApart(t *testing.T) {
 		{name: "report for another release", script: report, want: "identical resman version", change: func(t *testing.T, f debFixture) {
 			f.replace(t, "DEBIAN/control", "resman (= 9.9.9-7)", "resman (= 9.9.9-6)")
 		}},
+		{name: "report without its guide", script: report, want: "/usr/share/doc/resman-report/NODE-REPORT.md -rw-r--r--", change: func(t *testing.T, f debFixture) {
+			if err := os.Remove(filepath.Join(f.dir, "usr/share/doc/resman-report/NODE-REPORT.md")); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{name: "readable TLS directory", script: report, want: "/etc/resman-report/tls drwxr-x---", change: func(t *testing.T, f debFixture) {
 			if err := os.Chmod(filepath.Join(f.dir, "etc/resman-report/tls"), 0o755); err != nil {
 				t.Fatal(err)
@@ -135,6 +140,8 @@ func TestReportRPMSubpackage(t *testing.T) {
 		"%dir %attr(0750,root,resman-report) %{_sysconfdir}/resman-report/tls",
 		"%config(noreplace) %{_sysconfdir}/pam.d/resman-report\n",
 		"%config(noreplace) %{_sysconfdir}/pam.d/resman-report-recheck\n",
+		"%dir %{_docdir}/resman-report\n",
+		"%doc %{_docdir}/resman-report/NODE-REPORT.md\n",
 	} {
 		if !strings.Contains(files, want) {
 			t.Errorf("the file list lacks %q", want)

@@ -50,8 +50,9 @@ ResMan then opens no socket for the report. The `resman` package gets no new dep
 **Cause.** Reading the history of a single host needed Prometheus, Grafana or an MCP client.
 
 **Action.** None, if you do not want the report. Otherwise follow the
-[operator guide](NODE-REPORT.md). From then on, give the files of both packages to `apt` or
-`dnf` in one command: `apt install` with a new `resman` file alone removes `resman-report`.
+[operator guide](NODE-REPORT.md), which the `resman-report` package contains, or
+`man resman-report`. From then on, give the files of both packages to `apt` or `dnf` in one
+command: `apt install` with a new `resman` file alone removes `resman-report`.
 The pattern `resman-*.rpm` now matches both packages; `resman-[0-9]*.rpm` matches only ResMan.
 An older release refuses the new keys, so remove them before a downgrade.
 

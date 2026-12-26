@@ -81,9 +81,13 @@ func TestNodeReportGuideCoversItsContracts(t *testing.T) {
 			"status 75",
 			"status 78",
 			"ResMan stores no I/O history",
+			"`Session check unavailable`",
+			"`operation=recheck`",
+			"empty `REPORT_ALLOWED_GROUPS=`",
 		},
-		"docs/UPGRADING.md": {"Nothing changes until `REPORT_ALLOWED_GROUPS` names a group", "NODE-REPORT.md"},
-		"README.md":         {"docs/NODE-REPORT.md"},
+		"docs/resman-report.8": {"/usr/share/doc/resman-report/NODE-REPORT.md", "members can read the private key"},
+		"docs/UPGRADING.md":    {"Nothing changes until `REPORT_ALLOWED_GROUPS` names a group", "NODE-REPORT.md", "`man resman-report`"},
+		"README.md":            {"docs/NODE-REPORT.md"},
 	} {
 		// A phrase may continue on the next line.
 		content := strings.Join(strings.Fields(readTextFile(t, filepath.Join(root, path))), " ")

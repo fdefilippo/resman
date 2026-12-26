@@ -259,6 +259,7 @@ install -m 644 packaging/report/pam/el/resman-report packaging/report/pam/el/res
 install -d -m 755 %{buildroot}%{_sysconfdir}/resman-report
 install -d -m 750 %{buildroot}%{_sysconfdir}/resman-report/tls
 install -m 644 %{_builddir}/%{name}-%{version}/man/resman-report.8.gz %{buildroot}/%{_mandir}/man8/
+install -D -m 644 docs/NODE-REPORT.md %{buildroot}%{_docdir}/resman-report/NODE-REPORT.md
 
 %pre
 # Pre-install script
@@ -390,6 +391,8 @@ getent passwd resman-report >/dev/null ||
 %dir %{_sysconfdir}/resman-report
 %dir %attr(0750,root,resman-report) %{_sysconfdir}/resman-report/tls
 %{_mandir}/man8/resman-report.8.gz
+%dir %{_docdir}/resman-report
+%doc %{_docdir}/resman-report/NODE-REPORT.md
 
 %changelog
 * Sat Dec 26 2026 Francesco Defilippo <francesco@defilippo.org> - 1.43.1-1

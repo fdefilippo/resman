@@ -467,8 +467,8 @@ today; this work adds one for the daemon's imports and for package contents.
 - The RPM creates the group before it unpacks its files. On Enterprise Linux 10, rpm
   itself would create it afterwards, and the TLS directory would belong to root.
 - It ships the binary, three systemd units, the `resman-report` system user, PAM service
-  files suited to Enterprise Linux and Debian, `/etc/resman-report/tls`, a manual page
-  and third-party notices.
+  files suited to Enterprise Linux and Debian, `/etc/resman-report/tls`, a manual page,
+  the operator guide and third-party notices.
 - Installation enables nothing. The operator sets the group key, provides a certificate
   and enables the units; the documentation gives the exact procedure.
 - The container image does not include the report.

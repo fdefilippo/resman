@@ -635,7 +635,7 @@ MCP_EDITOR_AUTH_TOKEN=
 # and admits nobody. A name unknown to the system grants nothing. Do not use the group
 # resman-report: its members can read the private key of the service.
 REPORT_ALLOWED_GROUPS=
-# REPORT_ALLOWED_GROUPS=resman-viewers,domain users
+# REPORT_ALLOWED_GROUPS=resman-viewers,linux admins
 # HTTPS listener and certificate of the report service. The port must be between
 # 1024 and 65535. Changes require restarting resman, then resman-report.
 REPORT_BIND_HOST=127.0.0.1

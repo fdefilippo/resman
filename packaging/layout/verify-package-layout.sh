@@ -137,6 +137,7 @@ verify_report() {
 	assert_entry '/etc/resman-report' 'drwxr-xr-x' 'root/root' "$listing"
 	assert_entry '/etc/resman-report/tls' 'drwxr-x---' "$tls_owner" "$listing"
 	assert_entry '/usr/share/man/man8/resman-report.8.gz' '-rw-r--r--' 'root/root' "$listing"
+	assert_entry '/usr/share/doc/resman-report/NODE-REPORT.md' '-rw-r--r--' 'root/root' "$listing"
 	assert_entry "$notices/assets/THIRD-PARTY.md" '-rw-r--r--' 'root/root' "$listing"
 	assert_entry "$notices/assets/licenses/echarts-NOTICE.txt" '-rw-r--r--' 'root/root' "$listing"
 	if [ "$tls_owner" = root/root ] &&
