@@ -267,13 +267,14 @@ mutual TLS. `/mcp` continues to require its configured per-request credentials.
 `{"status":"degraded"}` or `{"status":"not_ready"}`. Ready and degraded return
 200; startup, shutdown, failed core collection and stale decision evidence return
 503. A suspended cycle must still have a fresh attempt; blackout cannot hide a
-stalled loop indefinitely. Optional SQLite, config-watcher or PSI failures can degrade a safely operating
-daemon. Declared observation-only mode and intentional blackout remain valid.
+stalled loop indefinitely. Optional SQLite, config-watcher, PSI or report-socket
+failures can degrade a safely operating daemon. Declared observation-only mode and
+intentional blackout remain valid.
 PSI degradation means polling remains available; no pressure is fabricated.
 
 `GET /readyz/details` requires a valid operator or editor bearer token and reports
-the bounded `config_watcher`, `database`, `systemd`, `psi`, `decision_at` and
-`decisions_suspended` fields. Subsystems distinguish disabled, active, degraded and
+the bounded `config_watcher`, `database`, `systemd`, `psi`, `report`, `decision_at`
+and `decisions_suspended` fields. Subsystems distinguish disabled, active, degraded and
 unavailable states. These are lifecycle and most-recent-operation observations,
 not synchronous database or D-Bus probes: each HTTP request reads in-memory state.
 A requested database that failed initialization stays degraded rather than being

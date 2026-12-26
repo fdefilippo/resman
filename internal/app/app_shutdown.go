@@ -188,6 +188,13 @@ func (a *App) shutdown() error {
 		}
 	}
 
+	// The report reads the collector and the state manager, so it stops first.
+	a.setShutdownStage("report_socket_stop")
+	if err := a.stopReportServer(); err != nil {
+		a.logger.Error("Error stopping report socket", "error", err)
+		shutdownErrors = append(shutdownErrors, fmt.Errorf("stop report socket: %w", err))
+	}
+
 	a.psiMu.RLock()
 	psiWatcherActive := a.psiWatcher != nil
 	a.psiMu.RUnlock()

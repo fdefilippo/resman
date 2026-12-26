@@ -628,6 +628,21 @@ MCP_AUTH_TOKEN=
 MCP_EDITOR_AUTH_TOKEN=
 
 # ========================
+# NODE REPORT (optional resman-report package)
+# ========================
+# Exact names of the groups whose members may sign in to the read-only report of
+# this host, comma-separated. Supports reload. Empty disables the report socket
+# and admits nobody. A name unknown to the system grants nothing.
+REPORT_ALLOWED_GROUPS=
+# REPORT_ALLOWED_GROUPS=resman-report,domain users
+# HTTPS listener and certificate of the report service. The port must be between
+# 1024 and 65535. Changes require restarting resman, then resman-report.
+REPORT_BIND_HOST=127.0.0.1
+REPORT_BIND_PORT=1975
+REPORT_TLS_CERT_FILE=/etc/resman-report/tls/server.crt
+REPORT_TLS_KEY_FILE=/etc/resman-report/tls/server.key
+
+# ========================
 # METRICS DATABASE (SQLite)
 # ========================
 # Enable persistence of metrics in a local SQLite database

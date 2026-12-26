@@ -214,6 +214,14 @@ type Config struct {
 	MCPEditorAuthToken string `config:"MCP_EDITOR_AUTH_TOKEN"`
 	MCPAllowWriteOps   bool   `config:"MCP_ALLOW_WRITE_OPS"`
 
+	// Node report. The daemon does not listen on these network settings: it
+	// serves them to the separately packaged report over a local socket.
+	ReportAllowedGroups []string `config:"REPORT_ALLOWED_GROUPS"`
+	ReportBindHost      string   `config:"REPORT_BIND_HOST"`
+	ReportBindPort      int      `config:"REPORT_BIND_PORT"`
+	ReportTLSCertFile   string   `config:"REPORT_TLS_CERT_FILE"`
+	ReportTLSKeyFile    string   `config:"REPORT_TLS_KEY_FILE"`
+
 	// Metrics Database (SQLite)
 	MetricsDBEnabled             bool   `config:"METRICS_DB_ENABLED"`
 	MetricsDBPath                string `config:"METRICS_DB_PATH"`
@@ -387,6 +395,13 @@ func DefaultConfig() *Config {
 		MCPAuthToken:       "",
 		MCPEditorAuthToken: "",
 		MCPAllowWriteOps:   false,
+
+		// Node report
+		ReportAllowedGroups: nil, // Empty = no report socket
+		ReportBindHost:      "127.0.0.1",
+		ReportBindPort:      1975,
+		ReportTLSCertFile:   "/etc/resman-report/tls/server.crt",
+		ReportTLSKeyFile:    "/etc/resman-report/tls/server.key",
 
 		// Metrics Database (SQLite)
 		MetricsDBEnabled:             false,
@@ -764,6 +779,11 @@ var configFieldHandlers = map[string]configFieldHandler{
 	"MCP_AUTH_TOKEN":                   setString(func(cfg *Config, value string) { cfg.MCPAuthToken = value }),
 	"MCP_EDITOR_AUTH_TOKEN":            setString(func(cfg *Config, value string) { cfg.MCPEditorAuthToken = value }),
 	"MCP_ALLOW_WRITE_OPS":              setBool(func(cfg *Config, value bool) { cfg.MCPAllowWriteOps = value }),
+	"REPORT_ALLOWED_GROUPS":            setReportGroups,
+	"REPORT_BIND_HOST":                 setString(func(cfg *Config, value string) { cfg.ReportBindHost = value }),
+	"REPORT_BIND_PORT":                 setInt(func(cfg *Config, value int) { cfg.ReportBindPort = value }),
+	"REPORT_TLS_CERT_FILE":             setString(func(cfg *Config, value string) { cfg.ReportTLSCertFile = value }),
+	"REPORT_TLS_KEY_FILE":              setString(func(cfg *Config, value string) { cfg.ReportTLSKeyFile = value }),
 	"METRICS_DB_ENABLED":               setBool(func(cfg *Config, value bool) { cfg.MetricsDBEnabled = value }),
 	"METRICS_DB_PATH":                  setString(func(cfg *Config, value string) { cfg.MetricsDBPath = value }),
 	"METRICS_DB_ROLLUP_RETENTION_DAYS": setPositiveInt(func(cfg *Config, value int) { cfg.MetricsDBRollupRetentionDays = value }),
@@ -1173,6 +1193,8 @@ func validateConfig(cfg *Config) error {
 	if err := cfg.MCPServerConfig().Validate(); err != nil {
 		errors = append(errors, err.Error())
 	}
+
+	errors = append(errors, validateReportConfig(cfg)...)
 
 	// Validate RAM limits configuration.
 	if cfg.RAMEnabled {

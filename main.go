@@ -109,6 +109,7 @@ func main() {
 		WithStateManager().
 		WithConfigWatcher().
 		WithMCPServer().
+		WithReportSocket(version).
 		Run()
 	if err != nil {
 		os.Exit(applicationExitCode(err))

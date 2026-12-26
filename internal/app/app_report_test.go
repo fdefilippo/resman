@@ -1,0 +1,312 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/user"
+	"path/filepath"
+	"reflect"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/fdefilippo/resman/cgroup"
+	"github.com/fdefilippo/resman/config"
+	"github.com/fdefilippo/resman/internal/readiness"
+	"github.com/fdefilippo/resman/internal/reportapi"
+	"github.com/fdefilippo/resman/internal/reportsocket"
+	"github.com/fdefilippo/resman/metrics"
+	"github.com/fdefilippo/resman/state"
+)
+
+// reportErrorLogger keeps error messages; everything else is discarded.
+type reportErrorLogger struct {
+	shutdownLogger
+	mu     sync.Mutex
+	errors []string
+}
+
+func (l *reportErrorLogger) Error(message string, _ ...interface{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.errors = append(l.errors, message)
+}
+
+func (l *reportErrorLogger) recorded() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.errors...)
+}
+
+// reportCollector separates the two sampling streams: only a decision call
+// advances the values that the control cycle decides on.
+type reportCollector struct {
+	blackoutCollector
+	observation metrics.ObservationMetrics
+	users       map[int]*metrics.UserMetrics
+}
+
+func (c *reportCollector) GetObservationMetrics() metrics.ObservationMetrics { return c.observation }
+func (c *reportCollector) GetAllUserMetrics() map[int]*metrics.UserMetrics   { return c.users }
+func (c *reportCollector) GetDecisionHostCPUUsage() metrics.HostCPUUsageSample {
+	c.decisions++
+	return metrics.HostCPUUsageSample{Available: true, UsagePercent: float64(c.decisions)}
+}
+func (c *reportCollector) GetAllUserMetricsForDecision() map[int]*metrics.UserMetrics {
+	c.decisions++
+	return map[int]*metrics.UserMetrics{1006: {UID: 1006, Username: "alice", CPUUsage: float64(c.decisions), ProcessCount: 6}}
+}
+func (*reportCollector) DecisionProcessScanError() error                       { return nil }
+func (*reportCollector) GetDBWriter() *metrics.DBWriter                        { return nil }
+func (*reportCollector) WriteMetricsToDatabase(metrics.PersistenceBatch) error { return nil }
+
+func reportManager(t *testing.T, cfg *config.Config, collector state.MetricsCollector) *state.Manager {
+	t.Helper()
+	manager, err := state.NewManager(cfg, collector, &blackoutCgroups{}, nil,
+		state.WithEnforcementStatus(cgroup.EnforcementStatus{Mode: cgroup.EnforcementModeObservationOnly, Reason: "test"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return manager
+}
+
+// reportApp returns an application whose report socket admits the current user.
+func reportApp(t *testing.T, cfg *config.Config) (*App, *reportErrorLogger, string) {
+	t.Helper()
+	base, err := os.MkdirTemp("", "rapp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	path := filepath.Join(base, "run", "daemon.sock")
+	serviceUser := "root"
+	if os.Getuid() != 0 {
+		current, err := user.Current()
+		if err != nil {
+			t.Skipf("the current UID has no account: %v", err)
+		}
+		serviceUser = current.Username
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	logger := &reportErrorLogger{}
+	collector := &reportCollector{}
+	manager := reportManager(t, cfg, collector)
+	application := &App{cfg: cfg, ctx: ctx, logger: logger, stateManager: manager, configReloaded: make(chan struct{}, 1)}
+	application.startReportServer(reportsocket.New(reportsocket.Options{
+		SocketPath:  path,
+		ServiceUser: serviceUser,
+		Source:      application.newReportSource("test", collector),
+		Logger:      logger,
+	}))
+	t.Cleanup(func() {
+		if err := application.stopReportServer(); err != nil {
+			t.Errorf("stopReportServer() error = %v", err)
+		}
+	})
+	return application, logger, path
+}
+
+func reportConfig(groups ...string) *config.Config {
+	cfg := config.DefaultConfig()
+	cfg.PSIEventDriven = false
+	cfg.ReportAllowedGroups = groups
+	return cfg
+}
+
+func TestReloadAppliesReportGroups(t *testing.T) {
+	application, _, path := reportApp(t, reportConfig())
+	client := reportapi.NewClient(path)
+	for _, groups := range [][]string{{"wheel"}, {"staff", "wheel"}, nil, {"wheel"}} {
+		if err := application.applyReloadedConfig(reportConfig(groups...)); err != nil {
+			t.Fatal(err)
+		}
+		status, err := client.Status(t.Context())
+		if len(groups) == 0 {
+			if !errors.Is(err, reportapi.ErrUnreachable) {
+				t.Fatalf("Status() without groups error = %v, want an absent socket", err)
+			}
+			continue
+		}
+		if want := reportapi.NewAccessPolicy(groups).Generation; err != nil || status.PolicyGeneration != want {
+			t.Fatalf("groups %q: generation = %q, %v; want %q", groups, status.PolicyGeneration, err, want)
+		}
+	}
+	if err := application.shutdown(); err != nil {
+		t.Fatalf("shutdown() error = %v", err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("shutdown left the report socket: %v", err)
+	}
+}
+
+func TestReportSocketFailureKeepsDaemonRunning(t *testing.T) {
+	application, logger, path := reportApp(t, reportConfig())
+	if err := errors.Join(os.Mkdir(filepath.Dir(path), 0755), os.WriteFile(path, nil, 0600)); err != nil {
+		t.Fatal(err)
+	}
+	if err := application.applyReloadedConfig(reportConfig("wheel")); err != nil {
+		t.Fatalf("applyReloadedConfig() error = %v; the report is optional", err)
+	}
+	if got := logger.recorded(); len(got) != 1 {
+		t.Fatalf("errors = %q, want the socket failure", got)
+	}
+	if err := application.stateManager.RunControlCycle(application.ctx); err != nil {
+		t.Fatalf("RunControlCycle() error = %v", err)
+	}
+	application.phase.Store(phaseRunning)
+	if got := application.ReadinessSnapshot(); got.Report != readiness.Degraded || got.Status != readiness.Degraded || !got.IsReady() {
+		t.Fatalf("ReadinessSnapshot() = %+v, want a ready daemon with a degraded report", got)
+	}
+
+	if err := errors.Join(os.Remove(path), application.applyReloadedConfig(reportConfig("wheel"))); err != nil {
+		t.Fatal(err)
+	}
+	if got := application.ReadinessSnapshot(); got.Report != readiness.Active || got.Status != readiness.Ready {
+		t.Fatalf("ReadinessSnapshot() after recovery = %+v", got)
+	}
+}
+
+func TestReportReadsLeaveDecisionStateUnchanged(t *testing.T) {
+	type cycle struct {
+		decision, reason string
+		hostCPU, userCPU float64
+	}
+	type outcome struct {
+		calls  int
+		status state.RuntimeStatus
+		cycles []cycle
+	}
+	run := func(reads int) outcome {
+		cfg := reportConfig("wheel")
+		collector := &reportCollector{}
+		manager := reportManager(t, cfg, collector)
+		application := &App{cfg: cfg, stateManager: manager}
+		source := application.newReportSource("test", collector)
+		var result outcome
+		for range 3 {
+			if err := manager.RunControlCycle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			for range reads {
+				if _, err := source.Status(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := source.CurrentUsers(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		for _, entry := range manager.GetControlHistory(10) {
+			result.cycles = append(result.cycles, cycle{entry.Decision, entry.Reason, entry.TotalCPUUsage, entry.CPUEligibleCPUUsage})
+		}
+		result.calls = collector.decisions
+		result.status = manager.GetStatus()
+		// These identify the run by wall-clock time.
+		result.status.CPUPoints.SampleEpochID = 0
+		result.status.CPUPoints.IntervalStart = nil
+		result.status.CPUPoints.IntervalEnd = time.Time{}
+		return result
+	}
+
+	want := run(0)
+	if want.calls == 0 || len(want.cycles) != 3 {
+		t.Fatalf("the control cycles took no decision sample: %+v", want)
+	}
+	for _, reads := range []int{1, 10} {
+		if got := run(reads); !reflect.DeepEqual(got, want) {
+			t.Errorf("%d reads per cycle changed the decisions: got %+v, want %+v", reads, got, want)
+		}
+	}
+}
+
+func TestReportSourceKeepsUnknownDistinctFromZero(t *testing.T) {
+	sampledAt := time.Now().Add(-time.Second)
+	collector := &reportCollector{
+		observation: metrics.ObservationMetrics{TotalCores: 4, ObservedUsersCount: 2, SampledAt: sampledAt},
+		users: map[int]*metrics.UserMetrics{
+			1002: {UID: 1002, Username: "bob", ProcessCount: 2, CPUUnavailableProcesses: 2, IOUnavailableProcesses: 1, IOReadBytes: 7},
+			1001: {UID: 1001, Username: "alice", ProcessCount: 2, CPUUnavailableProcesses: 1, MemoryUsage: 4096},
+		},
+	}
+	cfg := reportConfig("wheel")
+	application := &App{cfg: cfg, stateManager: reportManager(t, cfg, collector)}
+	source := application.newReportSource("1.2.3", collector)
+
+	status, err := source.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.HostCPUPercent != nil || status.MemoryUsedMB != nil || status.MemoryTotalMB != nil || status.CPULimitsSince != nil || status.ResourceLimitsSince != nil {
+		t.Errorf("unknown host values were reported as measured: %+v", status)
+	}
+	if status.DaemonVersion != "1.2.3" || status.Host == "" || status.TimeZone == "" || status.TotalCores != 4 || status.ObservedUsers != 2 ||
+		!status.SampledAt.Equal(sampledAt) || status.HistoryEnabled || status.EnforcementReason != "test" ||
+		status.RawRetentionDays != cfg.MetricsDBRetentionDays || status.RollupRetentionDays != cfg.GetMetricsDBRollupRetentionDays() {
+		t.Errorf("Status() = %+v", status)
+	}
+
+	users, err := source.CurrentUsers(t.Context())
+	if err != nil || len(users) != 2 || users[0].Username != "alice" || users[1].Username != "bob" {
+		t.Fatalf("CurrentUsers() = %+v, %v; want alice then bob", users, err)
+	}
+	alice, bob := users[0], users[1]
+	if alice.CPUPercent == nil || *alice.CPUPercent != 0 || alice.IOReadBytes == nil || *alice.IOReadBytes != 0 || *alice.MemoryBytes != 4096 || *alice.Processes != 2 {
+		t.Errorf("a measured zero was reported as unknown: %+v", alice)
+	}
+	if bob.CPUPercent != nil || bob.IOReadBytes != nil || bob.IOWriteBytes != nil || bob.IOReadCalls != nil || bob.IOWriteCalls != nil {
+		t.Errorf("unavailable samples were reported as measured: %+v", bob)
+	}
+
+	collector.observation.TotalCPUUsageAvailable = true
+	collector.observation.MemoryUsageMB, collector.observation.TotalMemoryMB = 10, 100
+	status, err = source.Status(t.Context())
+	if err != nil || status.HostCPUPercent == nil || *status.HostCPUPercent != 0 || *status.MemoryUsedMB != 10 || *status.MemoryTotalMB != 100 {
+		t.Errorf("Status() with measurements = %+v, %v", status, err)
+	}
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := source.Status(cancelled); !errors.Is(err, context.Canceled) {
+		t.Errorf("Status() after cancellation error = %v", err)
+	}
+	if _, err := source.CurrentUsers(cancelled); !errors.Is(err, context.Canceled) {
+		t.Errorf("CurrentUsers() after cancellation error = %v", err)
+	}
+}
+
+func TestZoneName(t *testing.T) {
+	tests := []struct {
+		name   string
+		zone   *time.Location
+		target string
+		want   string
+	}{
+		{name: "named by TZ", zone: time.FixedZone("Europe/Rome", 3600), target: "/usr/share/zoneinfo/Asia/Tokyo", want: "Europe/Rome"},
+		{name: "host link", target: "../usr/share/zoneinfo/Europe/Rome", want: "Europe/Rome"},
+		{name: "unrecognized link", target: "/srv/zone"},
+		{name: "no link"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			link := filepath.Join(t.TempDir(), "localtime")
+			if tt.target != "" {
+				if err := os.Symlink(tt.target, link); err != nil {
+					t.Fatal(err)
+				}
+			}
+			zone := tt.zone
+			if zone == nil {
+				zone = time.FixedZone("Local", 3600)
+			}
+			got := zoneName(zone, link)
+			if tt.want == "" {
+				tt.want = "UTC+01:00"
+			}
+			if got != tt.want {
+				t.Fatalf("zoneName() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

@@ -991,6 +991,29 @@ and
 are percentages of the host (0-100): 75 on a 16-CPU host means 12 busy CPUs.
 When the online CPU count is unavailable, the CPU dimension neither activates nor
 releases limits and the decision reason says so.
+.SS Node Report
+The optional
+.B resman\-report
+package serves a read-only web report of this host.
+.B REPORT_ALLOWED_GROUPS
+lists the exact names of the groups whose members may sign in, separated by
+commas; a name may contain interior spaces. The default is empty, which disables
+the report socket
+.I /run/resman\-report/daemon.sock
+and admits nobody. The key supports reload and cannot be changed through the MCP
+configuration editor. If the socket cannot be opened, ResMan logs the error and
+reports degraded readiness; enforcement continues.
+.PP
+.BR REPORT_BIND_HOST " (127.0.0.1), " REPORT_BIND_PORT " (1975, from 1024 to 65535),"
+.B REPORT_TLS_CERT_FILE
+.RI ( /etc/resman\-report/tls/server.crt )
+and
+.B REPORT_TLS_KEY_FILE
+.RI ( /etc/resman\-report/tls/server.key )
+configure the HTTPS listener of the report service. They require a restart of
+.B resman
+and then of
+.BR resman\-report .
 .SH ENVIRONMENT VARIABLES
 All configuration options can be overridden by environment variables
 with the same name. Example:

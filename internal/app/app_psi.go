@@ -87,6 +87,7 @@ func (a *App) applyReloadedConfig(cfg *config.Config) error {
 		previous.GetPSIMemoryStallThreshold() != cfg.GetPSIMemoryStallThreshold() ||
 		previous.GetPSIWindowUs() != cfg.GetPSIWindowUs()
 	a.setCurrentConfig(cfg)
+	a.applyReportConfig()
 	if !restartPSI {
 		a.publishFallbackCPUSamplingInterval(a.controlCycleInterval())
 		a.notifyConfigReloaded()

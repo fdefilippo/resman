@@ -16,7 +16,7 @@ const (
 // ReadinessSnapshot reads bounded component state without filesystem, database,
 // D-Bus or kernel probes. Optional failures do not disable protective operation.
 func (a *App) ReadinessSnapshot() readiness.Snapshot {
-	result := readiness.Snapshot{Status: readiness.NotReady, ConfigWatcher: readiness.Disabled, Database: readiness.Disabled, Systemd: readiness.Unavailable, PSI: readiness.Disabled}
+	result := readiness.Snapshot{Status: readiness.NotReady, ConfigWatcher: readiness.Disabled, Database: readiness.Disabled, Systemd: readiness.Unavailable, PSI: readiness.Disabled, Report: readiness.Disabled}
 	if a.phase.Load() != phaseRunning || a.ctx.Err() != nil || a.stateManager == nil {
 		return result
 	}
@@ -49,6 +49,9 @@ func (a *App) ReadinessSnapshot() readiness.Snapshot {
 			result.PSI = readiness.Active
 		}
 	}
+	if a.reportServer != nil {
+		result.Report = a.reportServer.State()
+	}
 	cycle := a.stateManager.ReadinessSnapshot()
 	result.DecisionAt = cycle.DecisionAt
 	result.DecisionsSuspended = cycle.Suspended
@@ -61,7 +64,7 @@ func (a *App) ReadinessSnapshot() readiness.Snapshot {
 			result.Systemd = readiness.Degraded
 		}
 	}
-	for _, status := range []readiness.Status{result.ConfigWatcher, result.Database, result.Systemd, result.PSI} {
+	for _, status := range []readiness.Status{result.ConfigWatcher, result.Database, result.Systemd, result.PSI, result.Report} {
 		if status == readiness.Degraded || status == readiness.Unavailable {
 			result.Status = readiness.Degraded
 		}

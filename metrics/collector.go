@@ -73,6 +73,7 @@ type UserMetrics struct {
 	IOWriteOps                             uint64  // Total write-family syscalls reported by /proc/PID/io syscw
 	ExecutableIdentityUnavailableProcesses int     // Processes without a trustworthy /proc/PID/exe identity
 	IOUnavailableProcesses                 int     // Processes without a trustworthy I/O decision sample
+	CPUUnavailableProcesses                int     // Processes that contribute no CPU because no usable interval exists yet
 	EnforceableUsage                       ProcessSetMetrics
 }
 
@@ -112,6 +113,7 @@ type ObservationMetrics struct {
 	MemoryUsageMB                  float64
 	TotalMemoryMB                  float64
 	SystemUnderLoad                bool
+	SampledAt                      time.Time // When the observed users were last measured.
 }
 
 type processIOCounters struct {
@@ -155,6 +157,7 @@ type processUsage struct {
 	ioDelta                                ProcessIODelta
 	executableIdentityUnavailableProcesses int
 	ioUnavailableProcesses                 int
+	cpuUnavailableProcesses                int
 }
 
 func (u *processUsage) add(sample processUsage) {
@@ -170,6 +173,7 @@ func (u *processUsage) add(sample processUsage) {
 	u.ioDelta.WriteBytes += sample.ioDelta.WriteBytes
 	u.executableIdentityUnavailableProcesses += sample.executableIdentityUnavailableProcesses
 	u.ioUnavailableProcesses += sample.ioUnavailableProcesses
+	u.cpuUnavailableProcesses += sample.cpuUnavailableProcesses
 }
 
 func addProcessSample(data *userData, cfg *config.Config, executable, comm string, sample processUsage) processpolicy.Selection {
@@ -1193,6 +1197,7 @@ func resetEnforceableEMA(state *userMetricsSamplingState) {
 // and external status surfaces.
 func (c *Collector) GetObservationMetrics() ObservationMetrics {
 	allUsers := c.GetAllUsers()
+	sampledAt := c.observationSampledAt()
 	hostCPU := c.GetObservationHostCPUUsage()
 
 	return ObservationMetrics{
@@ -1205,7 +1210,21 @@ func (c *Collector) GetObservationMetrics() ObservationMetrics {
 		MemoryUsageMB:                  c.GetMemoryUsage(),
 		TotalMemoryMB:                  c.GetTotalMemoryMB(),
 		SystemUnderLoad:                c.IsSystemUnderLoad(),
+		SampledAt:                      sampledAt,
 	}
+}
+
+// observationSampledAt returns when the cached observation of all users was
+// taken. A reload may clear the cache right after a caller read it; the sample
+// is then recent and the current time stands for it.
+func (c *Collector) observationSampledAt() time.Time {
+	c.cacheMutex.RLock()
+	entry, exists := c.cache[observationUserMetricsCacheKey]
+	c.cacheMutex.RUnlock()
+	if !exists {
+		return c.currentTime()
+	}
+	return entry.storedAt
 }
 
 // GetSystemLoad returns the one-minute load average.
@@ -1230,6 +1249,8 @@ func (c *Collector) GetSystemLoad() (float64, error) {
 
 const (
 	observationUserMetricsCacheKey = "all_user_metrics_observation"
+	// minProcessCPUInterval is the shortest interval that yields a CPU rate.
+	minProcessCPUInterval = time.Second
 )
 
 // GetAllUserMetrics returns an observation sample for all active users.
@@ -1351,6 +1372,7 @@ func (c *Collector) collectProcessMetrics(state *userMetricsSamplingState, procs
 			processAge = 0
 		}
 		startTime := int64(procStat.StartTicks)
+		cpuAvailable := hasProcessCPUInterval(state, pid, startTime, raw.sampledAt)
 		cpuUsage := updateProcessCPUSample(state, pid, startTime, cpu.TimesStat{User: procStat.UserSeconds, System: procStat.SystemSeconds}, raw.sampledAt)
 		cpuAvg := processCPUAverageFromSample(procStat.UserSeconds+procStat.SystemSeconds, processAge, cfg.GetProcessMinAgeSeconds())
 		var ioDelta ProcessIODelta
@@ -1365,7 +1387,7 @@ func (c *Collector) collectProcessMetrics(state *userMetricsSamplingState, procs
 			discardProcessIOBaseline(state, pid)
 		}
 		activitySamples = append(activitySamples, processactivity.Sample{Identity: processactivity.Identity{BootID: c.processBootID, PID: int(pid), StartTicks: strconv.FormatUint(procStat.StartTicks, 10)}, UID: uid, Executable: raw.identity.Executable, ExecutableAvailable: raw.identityErr == nil, SampledAt: raw.sampledAt, RuntimeAvailable: runtimeAvailable, RuntimeSeconds: processAge, CPUSeconds: procStat.UserSeconds + procStat.SystemSeconds, CPUAvailable: true, MemoryBytes: raw.memoryBytes, MemorySource: raw.memorySource})
-		sample := processUsage{cpuUsage: cpuUsage, cpuUsageAvg: cpuAvg, processCount: 1, memoryUsage: raw.memoryBytes, ioReadBytes: raw.io.readBytes, ioWriteBytes: raw.io.writeBytes, ioReadOps: raw.io.readOps, ioWriteOps: raw.io.writeOps, ioDelta: ioDelta, executableIdentityUnavailableProcesses: boolCount(raw.identityErr != nil), ioUnavailableProcesses: boolCount(ioUnavailable)}
+		sample := processUsage{cpuUsage: cpuUsage, cpuUsageAvg: cpuAvg, processCount: 1, memoryUsage: raw.memoryBytes, ioReadBytes: raw.io.readBytes, ioWriteBytes: raw.io.writeBytes, ioReadOps: raw.io.readOps, ioWriteOps: raw.io.writeOps, ioDelta: ioDelta, executableIdentityUnavailableProcesses: boolCount(raw.identityErr != nil), ioUnavailableProcesses: boolCount(ioUnavailable), cpuUnavailableProcesses: boolCount(!cpuAvailable)}
 		selection := addProcessSample(tempData[uid], cfg, raw.identity.Executable, raw.identity.Comm, sample)
 		if !selection.IdentityTrusted {
 			identityFailures.record(int(pid), raw.identityErr)
@@ -1400,6 +1422,7 @@ func (c *Collector) collectProcessMetrics(state *userMetricsSamplingState, procs
 			IOWriteOps:                             data.observed.ioWriteOps,
 			ExecutableIdentityUnavailableProcesses: data.observed.executableIdentityUnavailableProcesses,
 			IOUnavailableProcesses:                 data.observed.ioUnavailableProcesses,
+			CPUUnavailableProcesses:                data.observed.cpuUnavailableProcesses,
 			EnforceableUsage:                       processSetMetrics(data.enforceable, enforceableEMA),
 		}
 	}
@@ -1685,6 +1708,15 @@ func retainEMAUsers(state *userMetricsSamplingState, active map[int]*UserMetrics
 	}
 }
 
+// hasProcessCPUInterval reports whether updateProcessCPUSample can measure this
+// process, so that a missing baseline is distinguishable from an idle process.
+func hasProcessCPUInterval(state *userMetricsSamplingState, pid int32, startTime int64, now time.Time) bool {
+	state.process.mu.Lock()
+	defer state.process.mu.Unlock()
+	previous, exists := state.process.prevProcTime[pid]
+	return exists && state.process.procStartTime[pid] == startTime && now.Sub(previous) >= minProcessCPUInterval
+}
+
 func updateProcessCPUSample(state *userMetricsSamplingState, pid int32, startTime int64, times cpu.TimesStat, now time.Time) float64 {
 	state.process.mu.Lock()
 	defer state.process.mu.Unlock()
@@ -1697,10 +1729,11 @@ func updateProcessCPUSample(state *userMetricsSamplingState, pid int32, startTim
 	// Calculate usage only when a previous sample exists.
 	if prevTimes, ok := state.process.prevProcCPU[pid]; ok {
 		if prevTime, ok := state.process.prevProcTime[pid]; ok {
-			elapsed := now.Sub(prevTime).Seconds()
-			if elapsed < 1 {
+			interval := now.Sub(prevTime)
+			if interval < minProcessCPUInterval {
 				return 0
 			}
+			elapsed := interval.Seconds()
 
 			delta := (times.User - prevTimes.User) + (times.System - prevTimes.System)
 

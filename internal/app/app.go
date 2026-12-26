@@ -9,6 +9,8 @@ import (
 	"github.com/fdefilippo/resman/cgroup"
 	"github.com/fdefilippo/resman/config"
 	"github.com/fdefilippo/resman/database"
+	"github.com/fdefilippo/resman/internal/operationgate"
+	"github.com/fdefilippo/resman/internal/reportsocket"
 	"github.com/fdefilippo/resman/logging"
 	"github.com/fdefilippo/resman/mcp"
 	"github.com/fdefilippo/resman/metrics"
@@ -53,6 +55,8 @@ type App struct {
 	stateManager       *state.Manager
 	configWatcher      configWatcher
 	mcpServer          *mcp.Server
+	reportGate         operationgate.Gate // Orders report configuration; guards reportServer until the daemon runs.
+	reportServer       *reportsocket.Server
 	psiWatcher         *cgroup.PSIWatcher
 	psiEvents          <-chan cgroup.PSIEvent
 	psiEventDriven     bool

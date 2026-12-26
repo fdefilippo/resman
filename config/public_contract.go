@@ -156,8 +156,9 @@ var sensitivePublicFields = map[string]bool{
 }
 
 var nonEditablePublicFields = map[string]string{
-	"CPU_POINTS_FILE":     "Change the policy-map path in the configuration file and restart resman; MCP map updates target the currently authoritative path only.",
-	"IO_USER_WEIGHT_FILE": "Change the weighted-I/O map path in the configuration file and restart resman.",
+	"CPU_POINTS_FILE":       "Change the policy-map path in the configuration file and restart resman; MCP map updates target the currently authoritative path only.",
+	"IO_USER_WEIGHT_FILE":   "Change the weighted-I/O map path in the configuration file and restart resman.",
+	"REPORT_ALLOWED_GROUPS": "Change the groups in the configuration file and reload resman; the editor credential must not decide who signs in to the report.",
 }
 
 var publicFieldRemedies = map[string]string{
@@ -227,6 +228,10 @@ var publicFieldConstraints = map[string]PublicFieldConstraint{
 	"IO_DEVICE_FILTER":                 {Format: "all-or-device-number"},
 	"IO_WEIGHT_DEVICES":                {Format: "comma-separated-device-numbers"},
 	"REALTIME_PROTECTED_UNITS":         {Format: "comma-separated-service-units"},
+	"REPORT_ALLOWED_GROUPS":            {Format: "comma-separated-group-names"},
+	"REPORT_BIND_PORT":                 {Minimum: number(minReportBindPort), Maximum: number(maxReportBindPort)},
+	"REPORT_TLS_CERT_FILE":             {Format: "absolute-clean-path"},
+	"REPORT_TLS_KEY_FILE":              {Format: "absolute-clean-path"},
 	"IO_ROOT_WEIGHT":                   {Minimum: number(1), Maximum: number(1000)},
 	"IO_DEFAULT_WEIGHT":                {Minimum: number(1), Maximum: number(1000)},
 	"IO_USER_WEIGHT_FILE":              {Format: "absolute-clean-path"},
@@ -299,6 +304,7 @@ var specialFieldMeanings = map[string]string{
 	"RAM_USER_EXCLUDE_LIST":            "Empty excludes nobody from RAM eligibility.",
 	"RAM_USER_INCLUDE_LIST":            "Empty includes every non-excluded user for RAM eligibility.",
 	"REALTIME_PROTECTED_UNITS":         "Empty is the operator's consent that ResMan may enable the cpu controller where realtime services run; on a CONFIG_RT_GROUP_SCHED kernel a listed service that starts or restarts while limits are applied then loses realtime admission. Units whose CPUSchedulingPolicy is fifo or rr stay protected.",
+	"REPORT_ALLOWED_GROUPS":            "Empty disables the report socket and admits nobody.",
 	"SERVER_ROLE":                      "Empty omits an operator-defined role value.",
 	"SYSTEM_UID_MAX":                   "Unset applies no upper bound: every UID from SYSTEM_UID_MIN to 4294967294, the largest valid UID, is monitored. It does not depend on the host PID limit.",
 	"USER_EXCLUDE_LIST":                "Empty excludes nobody from CPU eligibility. Excluded native user slices remain inside the parent quota and share aggregate best effort.",

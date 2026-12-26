@@ -22,6 +22,7 @@ type Snapshot struct {
 	Database           Status    `json:"database"`
 	Systemd            Status    `json:"systemd"`
 	PSI                Status    `json:"psi"`
+	Report             Status    `json:"report"`
 	DecisionAt         time.Time `json:"decision_at"`
 	DecisionsSuspended bool      `json:"decisions_suspended"`
 }
