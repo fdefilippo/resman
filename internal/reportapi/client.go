@@ -105,9 +105,6 @@ func (c *Client) Decisions(ctx context.Context, start, end time.Time, limit int)
 // Processes returns the sampled processes that match a query.
 func (c *Client) Processes(ctx context.Context, query ProcessQuery) (Processes, error) {
 	parameters := url.Values{"limit": {strconv.Itoa(query.Limit)}}
-	if query.UID != nil {
-		parameters.Set("uid", strconv.Itoa(*query.UID))
-	}
 	if query.MinRuntime != 0 {
 		parameters.Set("min_runtime", query.MinRuntime.String())
 	}

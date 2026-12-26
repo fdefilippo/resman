@@ -10,7 +10,7 @@ const (
 	PathSeries    = "/v1/series"    // uid (one to MaxSeriesUsers times), metric, start, end
 	PathHostCPU   = "/v1/host-cpu"  // start, end
 	PathDecisions = "/v1/decisions" // start, end, limit
-	PathProcesses = "/v1/processes" // uid (optional), min_runtime (optional Go duration), limit
+	PathProcesses = "/v1/processes" // min_runtime (optional Go duration), limit
 )
 
 const (
@@ -93,14 +93,11 @@ type Usage struct {
 	Users      []UserUsage `json:"users"`
 }
 
-// UserUsage summarises one user under the most recent name. FirstSample can
-// precede the range and LastSample can follow it by less than an hour, because
-// old samples are kept as whole hours.
+// UserUsage summarises one user under the most recent name. Old samples are kept
+// as whole hours, so it can include some from less than an hour outside the range.
 type UserUsage struct {
 	UID         int       `json:"uid"`
 	Username    string    `json:"username"`
-	FirstSample time.Time `json:"first_sample"`
-	LastSample  time.Time `json:"last_sample"`
 	CPUPercent  Aggregate `json:"cpu_percent"` // Relative to one core.
 	MemoryBytes Aggregate `json:"memory_bytes"`
 	Processes   Aggregate `json:"processes"`
@@ -175,7 +172,6 @@ type Decision struct {
 
 // ProcessQuery selects sampled processes.
 type ProcessQuery struct {
-	UID        *int          // nil selects every user.
 	MinRuntime time.Duration // Zero includes processes of unknown runtime.
 	Limit      int           // 1 to MaxRows.
 }

@@ -61,12 +61,11 @@ func (a *Aggregate) scanTargets() []any {
 	return []any{&a.Samples, &a.Known, &a.Sum, &a.Min, &a.Max}
 }
 
-// UserUsage summarises one UID over a range under its most recent name. FirstSample can
-// precede the range and LastSample can follow it when a rollup hour overlaps its edge.
+// UserUsage summarises one UID over a range under its most recent name.
 type UserUsage struct {
 	UID                                                                   int
 	Username                                                              string
-	FirstSample, LastSample                                               time.Time
+	lastSample                                                            time.Time // It decides the name.
 	CPUPercent, MemoryBytes, Processes, CPULimited, RAMLimited, IOLimited Aggregate
 }
 
@@ -187,42 +186,33 @@ func compareKnownDescending(a, b *float64) int {
 
 type usageByUID map[int]*UserUsage
 
-// user returns the record of a UID after widening its sample interval. The name with the
-// latest sample wins.
-func (u usageByUID) user(uid int, username, first, last string) (*UserUsage, error) {
-	firstSample, err := parseSampleTimestamp(first)
-	if err != nil {
-		return nil, err
-	}
+// user returns the record of a UID. The name with the latest sample wins.
+func (u usageByUID) user(uid int, username, last string) (*UserUsage, error) {
 	lastSample, err := parseSampleTimestamp(last)
 	if err != nil {
 		return nil, err
 	}
 	user, ok := u[uid]
 	if !ok {
-		user = &UserUsage{UID: uid, Username: username, FirstSample: firstSample, LastSample: lastSample}
+		user = &UserUsage{UID: uid, Username: username, lastSample: lastSample}
 		u[uid] = user
 		return user, nil
 	}
-	if firstSample.Before(user.FirstSample) {
-		user.FirstSample = firstSample
-	}
-	if lastSample.After(user.LastSample) {
-		user.LastSample, user.Username = lastSample, username
+	if lastSample.After(user.lastSample) {
+		user.lastSample, user.Username = lastSample, username
 	}
 	return user, nil
 }
 
 // addRaw reads the raw rows of every user in one statement. Grouping sorts every row of
-// the range, so the sorted rows carry only numbers: the latest name and the sample
-// interval of each user come from the (uid, timestamp) index.
+// the range, so the sorted rows carry only numbers: the latest name of each user
+// and its time come from the (uid, timestamp) index.
 func (u usageByUID) addRaw(ctx context.Context, q rowQuerier, start, end time.Time) error {
-	const edge = "(SELECT %s FROM user_metrics AS edge WHERE edge.uid=user_metrics.uid AND edge.timestamp>=?1 AND edge.timestamp<?2 ORDER BY edge.timestamp %[2]s,edge.id %[2]s LIMIT 1)"
+	const latest = "(SELECT %s FROM user_metrics AS latest WHERE latest.uid=user_metrics.uid AND latest.timestamp>=?1 AND latest.timestamp<?2 ORDER BY latest.timestamp DESC,latest.id DESC LIMIT 1)"
 	columns := []string{
 		"uid",
-		fmt.Sprintf(edge, "username", "DESC"),
-		fmt.Sprintf(edge, "CAST(timestamp AS TEXT)", "ASC"),
-		fmt.Sprintf(edge, "CAST(timestamp AS TEXT)", "DESC"),
+		fmt.Sprintf(latest, "username"),
+		fmt.Sprintf(latest, "CAST(timestamp AS TEXT)"),
 	}
 	for _, metric := range reportUserMetrics {
 		aggregate, err := rawAggregate(metric.metric)
@@ -234,16 +224,16 @@ func (u usageByUID) addRaw(ctx context.Context, q rowQuerier, start, end time.Ti
 	query := "SELECT " + strings.Join(columns, ",") + " FROM user_metrics WHERE timestamp>=?1 AND timestamp<?2 GROUP BY uid"
 	err := eachRow(ctx, q, query, []any{start.UTC(), end.UTC()}, func(rows *sql.Rows) error {
 		var uid int
-		var username, first, last string
+		var username, last string
 		values := make([]Aggregate, len(reportUserMetrics))
-		targets := []any{&uid, &username, &first, &last}
+		targets := []any{&uid, &username, &last}
 		for i := range values {
 			targets = append(targets, values[i].scanTargets()...)
 		}
 		if err := rows.Scan(targets...); err != nil {
 			return err
 		}
-		user, err := u.user(uid, username, first, last)
+		user, err := u.user(uid, username, last)
 		if err != nil {
 			return err
 		}
@@ -268,17 +258,17 @@ func (u usageByUID) addRollups(ctx context.Context, q rowQuerier, start, end tim
 	for _, metric := range reportUserMetrics {
 		args = append(args, metric.metric)
 	}
-	query := "SELECT uid,username,metric,MIN(first_sample_at),MAX(last_sample_at)," + rollupAggregate +
+	query := "SELECT uid,username,metric,MAX(last_sample_at)," + rollupAggregate +
 		" FROM metric_rollups WHERE +scope='user' AND hour_start>=? AND hour_start<? AND metric IN (" + placeholders(len(reportUserMetrics)) + ") GROUP BY uid,username,metric"
 	err := eachRow(ctx, q, query, args, func(rows *sql.Rows) error {
 		var uid int
-		var username, first, last string
+		var username, last string
 		var name metricrollup.Metric
 		var value Aggregate
-		if err := rows.Scan(append([]any{&uid, &username, &name, &first, &last}, value.scanTargets()...)...); err != nil {
+		if err := rows.Scan(append([]any{&uid, &username, &name, &last}, value.scanTargets()...)...); err != nil {
 			return err
 		}
-		user, err := u.user(uid, username, first, last)
+		user, err := u.user(uid, username, last)
 		if err != nil {
 			return err
 		}

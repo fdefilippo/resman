@@ -656,7 +656,7 @@ func TestStatusPreservesUnknown(t *testing.T) {
 	server, _ := newTestServer(t, path, 0, &stubSource{users: []reportapi.CurrentUser{{UID: 1000}}})
 	mustApply(t, server, reportSettings("wheel"))
 	unknown := map[string][]string{
-		reportapi.PathStatus:       {"host_cpu_percent", "memory_used_mb", "memory_total_mb", "cpu_limits_since", "resource_limits_since"},
+		reportapi.PathStatus:       {"host_cpu_percent", "host_cpu_sampled_at", "memory_used_mb", "memory_total_mb", "cpu_limits_since", "resource_limits_since"},
 		reportapi.PathCurrentUsers: {"cpu_percent", "memory_bytes", "processes", "io_read_bytes", "io_write_bytes", "io_read_calls", "io_write_calls"},
 	}
 	for route, names := range unknown {

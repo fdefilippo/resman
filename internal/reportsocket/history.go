@@ -35,7 +35,7 @@ func (s *Server) registerHistory(mux *http.ServeMux, lifetime context.Context) {
 		return func(ctx context.Context) (any, error) { return usage.get(ctx, period) }
 	}))
 	mux.HandleFunc(reportapi.PathSeries, s.history(lifetime, func(p *parameters) historyQuery {
-		period, uids, metric := p.minutes(), p.uids(1, reportapi.MaxSeriesUsers), p.metric()
+		period, uids, metric := p.minutes(), p.uids(), p.metric()
 		return func(ctx context.Context) (any, error) { return source.UserSeries(ctx, uids, metric, period) }
 	}))
 	mux.HandleFunc(reportapi.PathHostCPU, s.history(lifetime, func(p *parameters) historyQuery {
@@ -49,9 +49,6 @@ func (s *Server) registerHistory(mux *http.ServeMux, lifetime context.Context) {
 	}))
 	mux.HandleFunc(reportapi.PathProcesses, s.history(lifetime, func(p *parameters) historyQuery {
 		query := reportapi.ProcessQuery{MinRuntime: p.minRuntime(), Limit: p.limit()}
-		if uids := p.uids(0, 1); len(uids) == 1 {
-			query.UID = &uids[0]
-		}
 		return func(ctx context.Context) (any, error) { return source.Processes(ctx, query) }
 	}))
 }
@@ -226,9 +223,9 @@ func (p *parameters) period(unit time.Duration) reportapi.Range {
 	return period
 }
 
-func (p *parameters) uids(minimum, maximum int) []int {
+func (p *parameters) uids() []int {
 	uids := []int{}
-	for _, value := range p.take("uid", minimum, maximum) {
+	for _, value := range p.take("uid", 1, reportapi.MaxSeriesUsers) {
 		uid, err := strconv.ParseUint(value, 10, 32)
 		if err != nil {
 			p.fail("uid must be an integer from 0 to 4294967295")

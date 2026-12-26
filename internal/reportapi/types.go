@@ -62,7 +62,6 @@ type Listener struct {
 // Status describes the host and the enforcement that is in force now.
 type Status struct {
 	Host          string `json:"host"`
-	ServerRole    string `json:"server_role"`
 	DaemonVersion string `json:"daemon_version"`
 	// TimeZone is the IANA name of the host zone, or a fixed offset such as
 	// "UTC+01:00" when the host does not name its zone.

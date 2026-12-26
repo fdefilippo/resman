@@ -209,7 +209,7 @@ func TestUserUsageCombinesRawAndRollups(t *testing.T) {
 			})
 		}
 		if usage := reportUsage(t, reader, hour, hour.Add(time.Hour)); usage[0].Username != "renamed" ||
-			!usage[0].FirstSample.Equal(hour.Add(10*time.Minute)) || !usage[0].LastSample.Equal(hour.Add(59*time.Minute)) {
+			!usage[0].lastSample.Equal(hour.Add(59*time.Minute)) {
 			t.Fatalf("merged identity=%+v", usage[0])
 		}
 		for _, neighbour := range []time.Time{hour.Add(-time.Hour), hour.Add(time.Hour)} {
@@ -228,7 +228,7 @@ func TestUserUsageCombinesRawAndRollups(t *testing.T) {
 		rollupUserFixture(t, manager, hour.Add(10*time.Minute), 1000, "earliest", 4, false)
 		usage := reportUsage(t, reader, hour, hour.Add(time.Hour))
 		if len(usage) != 1 || usage[0].Username != "latest" ||
-			!usage[0].FirstSample.Equal(hour.Add(10*time.Minute)) || !usage[0].LastSample.Equal(hour.Add(30*time.Minute)) {
+			!usage[0].lastSample.Equal(hour.Add(30*time.Minute)) {
 			t.Fatalf("usage=%+v", usage)
 		}
 		assertAggregate(t, "three names", usage[0].CPUPercent, 3, 3, 7, 1, 4)
@@ -288,7 +288,7 @@ func TestUserUsageSemantics(t *testing.T) {
 		t.Fatalf("order=%v, want %v", order, want)
 	}
 	renamed := byUID[1000]
-	if renamed.Username != "new" || !renamed.FirstSample.Equal(start.Add(time.Minute)) || !renamed.LastSample.Equal(start.Add(3*time.Minute)) {
+	if renamed.Username != "new" || !renamed.lastSample.Equal(start.Add(3*time.Minute)) {
 		t.Fatalf("renamed user=%+v", renamed)
 	}
 	for _, test := range []struct {

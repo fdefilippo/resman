@@ -74,7 +74,7 @@ func TestHistoryRoundTrip(t *testing.T) {
 	unknown := reportapi.Aggregate{Samples: 3}
 	series := reportapi.Series{Bucket: 5 * time.Minute, Points: []reportapi.Point{{Start: at, Value: known}, {Start: at.Add(time.Hour), Value: unknown}}}
 	usage := reportapi.Usage{Range: rounded, TotalUsers: 1001, Truncated: true, Users: []reportapi.UserUsage{
-		{UID: 1000, Username: "anna", FirstSample: at, LastSample: at, CPUPercent: known, MemoryBytes: unknown, Processes: known, CPULimited: known, RAMLimited: unknown, IOLimited: unknown}}}
+		{UID: 1000, Username: "anna", CPUPercent: known, MemoryBytes: unknown, Processes: known, CPULimited: known, RAMLimited: unknown, IOLimited: unknown}}}
 	users := reportapi.UserSeries{Range: rounded, Users: map[int]reportapi.Series{1000: series, 4294967294: {Bucket: series.Bucket, Points: []reportapi.Point{}}}}
 	host := reportapi.HostCPU{Range: rounded, Series: series}
 	decisions := reportapi.Decisions{Range: exact, LimitReached: true, Decisions: []reportapi.Decision{
@@ -91,7 +91,7 @@ func TestHistoryRoundTrip(t *testing.T) {
 	server, _ := newTestServer(t, path, testServiceUID, source)
 	mustApply(t, server, reportSettings("wheel"))
 	client := reportapi.NewClient(path)
-	query := reportapi.ProcessQuery{UID: pointer(0), MinRuntime: 90 * time.Second, Limit: 1000}
+	query := reportapi.ProcessQuery{MinRuntime: 90 * time.Second, Limit: 1000}
 	tests := []struct {
 		name      string
 		call      func() (any, error)
@@ -219,7 +219,7 @@ func TestHistoryRefusesInvalidParameters(t *testing.T) {
 		{"decisions within one minute", reportapi.PathDecisions + "?limit=1&start=2026-12-01T00:00:01Z&end=2026-12-01T00:00:59Z", 200},
 		{"processes without a limit", processes, 400},
 		{"1001 processes", processes + "?limit=1001", 400},
-		{"two process UIDs", processes + "?limit=1&uid=1&uid=2", 400},
+		{"processes of a user", processes + "?limit=1&uid=1", 400},
 		{"negative runtime", processes + "?limit=1&min_runtime=-1s", 400},
 		{"runtime without a unit", processes + "?limit=1&min_runtime=60", 400},
 		{"active processes", processes + "?limit=1&active_only=true", 400},

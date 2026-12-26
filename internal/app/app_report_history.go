@@ -89,8 +89,6 @@ func (s *reportSource) Usage(ctx context.Context, period reportapi.Range) (repor
 		usage.Users = append(usage.Users, reportapi.UserUsage{
 			UID:         user.UID,
 			Username:    user.Username,
-			FirstSample: user.FirstSample,
-			LastSample:  user.LastSample,
 			CPUPercent:  reportapi.Aggregate(user.CPUPercent),
 			MemoryBytes: reportapi.Aggregate(user.MemoryBytes),
 			Processes:   reportapi.Aggregate(user.Processes),
@@ -177,7 +175,7 @@ func (s *reportSource) Decisions(ctx context.Context, period reportapi.Range, li
 
 func (s *reportSource) Processes(ctx context.Context, query reportapi.ProcessQuery) (reportapi.Processes, error) {
 	entries, err := queryHistory(s.app, func(reader *database.ReportReader) ([]processactivity.Entry, error) {
-		return reader.Processes(ctx, processactivity.Query{UID: query.UID, MinRuntimeSeconds: query.MinRuntime.Seconds(), Limit: query.Limit})
+		return reader.Processes(ctx, processactivity.Query{MinRuntimeSeconds: query.MinRuntime.Seconds(), Limit: query.Limit})
 	})
 	if err != nil {
 		return reportapi.Processes{}, err

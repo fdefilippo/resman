@@ -129,7 +129,6 @@ func (s *reportSource) Status(ctx context.Context) (reportapi.Status, error) {
 	hostCPU, hostCPUSampledAt := s.hostCPU(observed, now)
 	status := reportapi.Status{
 		Host:          s.host,
-		ServerRole:    cfg.ServerRole,
 		DaemonVersion: s.version,
 		TimeZone:      s.timeZone,
 		Now:           now,

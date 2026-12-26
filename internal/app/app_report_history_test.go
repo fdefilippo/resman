@@ -167,7 +167,7 @@ func TestReportHistoryReadsDatabase(t *testing.T) {
 		t.Fatalf("Usage() = %d of %d users, truncated %v, %v; want an explicit truncation", len(usage.Users), usage.TotalUsers, usage.Truncated, err)
 	}
 	top := usage.Users[0]
-	if top.UID != 1000+users-1 || top.Username != "user" || !top.FirstSample.Equal(at) || !top.LastSample.Equal(at) || *top.CPUPercent.Average() != users-1 ||
+	if top.UID != 1000+users-1 || top.Username != "user" || *top.CPUPercent.Average() != users-1 ||
 		*top.MemoryBytes.Max != 4096 || *top.Processes.Min != 2 || *top.CPULimited.Average() != 1 || *top.RAMLimited.Average() != 0 || *top.IOLimited.Average() != 0 {
 		t.Errorf("top user = %+v", top)
 	}
@@ -210,8 +210,7 @@ func TestReportHistoryReadsDatabase(t *testing.T) {
 		t.Errorf("Decisions() with limit 1 = %+v, %v; want the latest and the limit reported", latest, err)
 	}
 
-	uid := 1000
-	processes, err := client.Processes(t.Context(), reportapi.ProcessQuery{UID: &uid, Limit: 2})
+	processes, err := client.Processes(t.Context(), reportapi.ProcessQuery{Limit: 2})
 	if err != nil || !processes.LimitReached || len(processes.Processes) != 2 {
 		t.Fatalf("Processes() = %+v, %v", processes, err)
 	}
