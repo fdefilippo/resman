@@ -101,6 +101,13 @@ exits with a temporary failure; systemd retries every 10 seconds without a start
 disappears later, the service keeps running and signed-in users see "ResMan is not
 reachable", not empty tables.
 
+The report is for one to three people at a time, so the process accepts 16 connections, a
+constant and not a configuration key. Further ones wait in the queue of the kernel until
+others end, and the descriptors for the daemon and for access checks stay free. The TLS
+handshake, the request headers and the idle time between requests are limited to 5 seconds
+each, so that a connection that is not in use soon leaves its place. The journal gets one
+line about failed handshakes in a minute, with the number of the others.
+
 ### Authentication service
 
 `resman-report-auth.socket` uses `Accept=yes`: systemd starts one
@@ -130,14 +137,21 @@ It uses its own PAM service, `resman-report-recheck`, whose account stack omits
 management, and a periodic recheck must not do that. The recheck therefore names its
 modules instead of including the stack of the distribution, to which an administrator or
 `authselect` may add `pam_faillock`. Any other account module added there, such as
-`pam_access`, applies at sign-in only, unless it is added to the recheck file too.
+`pam_access`, applies at sign-in only, unless the administrator adds it to the recheck
+file as `account required MODULE`.
 
 The answer is accepted, refused or unavailable. Unavailable means the check could not be
 completed, for example because the daemon or directory service did not answer, or a PAM
-module is missing. The precise reason goes to the journal, never to the browser. Locked
-and expired accounts are refused. A conversation asking for anything other than one
-password is refused, so interactive second factors are unsupported in this version
-**[proposal]**. A sign-in for which PAM never asked for the password is refused too.
+module is missing. The precise reason goes to the journal, never to the browser.
+
+Sign-in refuses an account whose password is locked and an expired account. The recheck
+refuses only the expired one, because the account management of `pam_unix` looks at the
+expiry and not at the password. Locking a password (`usermod -L`) therefore does not end a
+session. Expiring the account (`chage -E 0`) or removing it from the allowed groups does,
+at the next recheck. A session lasts 8 hours at most.
+
+A conversation asking for anything other than one password is refused, so interactive
+second factors are unsupported in this version **[proposal]**. A sign-in for which PAM never asked for the password is refused too.
 UID 0 cannot sign in **[proposal]**.
 
 The capability set of this unit is fixed by functional evidence. `CAP_DAC_OVERRIDE` reads

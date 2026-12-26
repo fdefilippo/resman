@@ -584,10 +584,15 @@ deb: deb-prepare
 		dpkg-deb --build --root-owner-group $(DEB_REPORT_PACKAGE_DIR) $(DEB_REPORT_PACKAGE_FILE)
 	@echo "Debian packages created: $(DEB_PACKAGE_FILE) $(DEB_REPORT_PACKAGE_FILE)"
 
-# Install the Debian package and resolve dependencies
+# Install the Debian package and resolve dependencies. An installed report needs the
+# identical version, and apt would remove it if it got resman alone.
 deb-install: deb
-	@echo "Installing $(DEB_PACKAGE_FILE)..."
-	sudo apt-get install -y $(abspath $(DEB_PACKAGE_FILE))
+	@set -- $(abspath $(DEB_PACKAGE_FILE)); \
+	if [ "$$(dpkg-query -W -f='$${db:Status-Status}' $(REPORT_NAME) 2>/dev/null)" = installed ]; then \
+		set -- "$$@" $(abspath $(DEB_REPORT_PACKAGE_FILE)); \
+	fi; \
+	echo "Installing $$*..."; \
+	sudo apt-get install -y "$$@"
 
 # ============================================================================
 # CONTAINER
@@ -770,7 +775,7 @@ help:
 	@echo "    rpm          - Build the resman and resman-report RPMs (needs PAM headers)"
 	@echo "    rpm-install  - Build the RPMs and install resman"
 	@echo "    deb          - Build the resman and resman-report Debian packages (needs PAM headers)"
-	@echo "    deb-install  - Build the Debian packages and install resman"
+	@echo "    deb-install  - Build the Debian packages and install resman, and resman-report if it is installed"
 	@echo ""
 	@echo "  DOCUMENTATION:"
 	@echo "    man          - Generate the compressed man page"

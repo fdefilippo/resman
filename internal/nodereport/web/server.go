@@ -10,6 +10,7 @@ import (
 	"embed"
 	"errors"
 	"html/template"
+	stdlog "log"
 	"log/slog"
 	"net/http"
 	"time"
@@ -20,6 +21,12 @@ import (
 )
 
 const (
+	// headerTimeout and idleTimeout are short because the program accepts few
+	// connections: one that is not in use must soon leave its place to the next.
+	// headerTimeout bounds the TLS handshake too. A browser that finds its connection
+	// closed, as after a pause on a page, opens another.
+	headerTimeout = 5 * time.Second
+	idleTimeout   = 5 * time.Second
 	// readTimeout bounds the arrival of a request with its body. It does not end the
 	// answer that follows.
 	readTimeout = 10 * time.Second
@@ -28,7 +35,6 @@ const (
 	// account (queueTime), for that check (30 s) and for all the history of its page
 	// (reportapi.HistoryTimeout).
 	answerTimeout  = 2 * time.Minute
-	idleTimeout    = time.Minute
 	maxHeaderBytes = 16 << 10
 )
 
@@ -161,12 +167,12 @@ func NewServer(handler http.Handler, tlsConfig *tls.Config, log *slog.Logger) *h
 	return &http.Server{
 		Handler:           handler,
 		TLSConfig:         tlsConfig,
-		ReadHeaderTimeout: readTimeout,
+		ReadHeaderTimeout: headerTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      answerTimeout,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
-		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		ErrorLog:          stdlog.New(&serverErrors{log: log, now: time.Now}, "", 0),
 		// Otherwise net/http answers "OPTIONS *" itself, without our headers.
 		DisableGeneralOptionsHandler: true,
 	}

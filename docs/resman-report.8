@@ -44,7 +44,14 @@ Address and port of the service. The default is 127.0.0.1, port 1975.
 .BR REPORT_TLS_CERT_FILE ", " REPORT_TLS_KEY_FILE
 Certificate chain and private key. The package supplies neither. The group
 .I resman-report
-must be able to read both.
+must be able to read both. The service cannot read files below
+.IR /etc/resman ,
+.IR /var/lib/resman ,
+.IR /home ,
+.I /root
+and
+.IR /run/user ,
+whatever their mode, and ends with status 78.
 .PP
 After a change of an address, port or file name, restart
 .B resman
@@ -52,6 +59,67 @@ and then
 .BR resman-report .
 After a new certificate in the same files, restart only
 .BR resman-report .
+.SH CONNECTIONS
+The service is for the few people who look at one host. It accepts 16 connections at a
+time, a fixed limit. A browser uses one, with HTTP/2; behind a proxy that uses HTTP/1.1 it
+can take six. A connection without a request ends after 5 seconds, and one that does not
+complete its TLS handshake or its request headers in 5 seconds ends too.
+.PP
+When all are in use, a further browser shows that it is waiting, normally for some seconds,
+and then the page. If no connection ends, the browser reports that the site does not answer
+in time. Pages on connections that are already open go on working.
+.SH SESSIONS
+A session ends after 15 minutes without use, and after 8 hours at the latest. While it is
+in use, the service checks the account again every 5 minutes. The session ends at the next
+check if the account has expired or belongs to no allowed group any more:
+.sp
+.nf
+chage \-E 0 USER
+gpasswd \-d USER GROUP
+.fi
+.PP
+Locking the password, with
+.B usermod \-L
+or
+.BR "passwd \-l" ,
+prevents a new sign-in but does not end a session.
+.SH PAM SERVICES
+A sign-in uses the PAM service
+.BR resman-report ,
+and the repeated check uses
+.BR resman-report-recheck .
+A policy that names PAM services must allow both. If it allows only the first, users can
+sign in, but the session ends at its first repeated check, after 5 minutes.
+.TP
+.B SSSD with Active Directory
+With
+.B access_provider = ad
+and enforced group policies, SSSD denies services that it does not know. Name both in one of
+the options
+.BR ad_gpo_map_* ,
+which
+.BR sssd-ad (5)
+describes, for example:
+.sp
+.nf
+ad_gpo_map_network = +resman-report, +resman-report-recheck
+.fi
+.TP
+.B FreeIPA
+Define both as HBAC services and add them to the rule that admits the users.
+.PP
+Other account modules of the distribution, such as
+.BR pam_access (8),
+decide only at sign-in. To apply one to the repeated check too, add
+.B account required MODULE
+before the first line of
+.IR /etc/pam.d/resman-report-recheck .
+Add only modules that restrict, and do not copy lines of the distribution: control fields
+such as
+.B sufficient
+or
+.B [success=1 default=ignore]
+can accept an account or skip the checks that follow.
 .SH UNITS
 The installation enables and starts no unit.
 .TP
@@ -117,6 +185,12 @@ PAM rules for the repeated check of an account that is signed in. They must not 
 .BR pam_faillock (8),
 whose count of failures this check would clear.
 .TP
+.I /etc/resman-report/tls
+Directory of the certificate and key. An upgrade of the package restores its owner, root,
+its group,
+.IR resman-report ,
+and its mode, 0750.
+.TP
 .I /etc/resman-report/tls/server.crt
 Certificate chain.
 .TP
@@ -135,6 +209,7 @@ Francesco Defilippo <francesco@defilippo.org>
 .SH "SEE ALSO"
 .BR resman (8),
 .BR pam (8),
+.BR sssd-ad (5),
 .BR systemd.service (5)
 .SH BUGS
 Report bugs at: https://github.com/fdefilippo/resman/issues

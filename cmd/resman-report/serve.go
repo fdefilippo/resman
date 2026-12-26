@@ -29,6 +29,9 @@ const (
 	readyState = "READY=1\nSTATUS=ResMan report is ready"
 	// stopTimeout bounds the wait for requests in progress.
 	stopTimeout = 10 * time.Second
+	// maxConnections is enough for the few people who look at one host. A browser needs one
+	// connection, because it uses HTTP/2. Further ones wait until others end.
+	maxConnections = 16
 )
 
 // serve runs the HTTPS service until SIGTERM or SIGINT. The daemon supplies the
@@ -69,6 +72,7 @@ func serve(ctx context.Context, reportSocket, authSocket string, journal io.Writ
 		log.Error("The listener cannot be opened", "error", err)
 		return exitFailure
 	}
+	listener = limitConnections(listener, maxConnections)
 	server := web.NewServer(handler, tlsConfig, log)
 	failed := make(chan error, 1)
 	go func() { failed <- server.ServeTLS(listener, "", "") }()

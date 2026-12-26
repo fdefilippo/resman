@@ -135,6 +135,8 @@ Current listener defaults:
 
 %package -n resman-report
 Summary: Optional read-only web report of one ResMan host
+# The program contains the files and libraries that the third-party directory lists.
+License: GPLv3 and MIT and BSD and ASL 2.0 and 0BSD
 # Both programs come from one source and share a private protocol.
 Requires: %{name} = %{version}-%{release}
 Requires: pam

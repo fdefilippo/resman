@@ -13,7 +13,7 @@ const bothUnits = authSocket + " " + webUnit
 
 // runMaintainerScript runs a Debian script on a host with systemd and returns the
 // commands that it calls, one per line.
-func runMaintainerScript(t *testing.T, name string, args ...string) []string {
+func runMaintainerScript(t *testing.T, tls, name string, args ...string) []string {
 	t.Helper()
 	dir := t.TempDir()
 	calls := filepath.Join(dir, "calls")
@@ -24,7 +24,7 @@ func runMaintainerScript(t *testing.T, name string, args ...string) []string {
 		}
 	}
 	// The script must act as on a booted host with deb-systemd-helper, wherever the test runs.
-	content := strings.NewReplacer("/run/systemd/system", dir, "/usr/bin/deb-systemd-helper", dir+"/deb-systemd-helper").
+	content := strings.NewReplacer("/run/systemd/system", dir, "/usr/bin/deb-systemd-helper", dir+"/deb-systemd-helper", "/etc/resman-report/tls", tls).
 		Replace(readText(t, filepath.Join("deb", name)))
 	command := exec.Command("/bin/sh", append([]string{"-c", content, name}, args...)...)
 	command.Env = []string{"PATH=" + dir}
@@ -42,10 +42,11 @@ func runMaintainerScript(t *testing.T, name string, args ...string) []string {
 }
 
 func TestReportDebianMaintainerScripts(t *testing.T) {
+	tls := t.TempDir()
 	configure := []string{
 		"systemd-sysusers resman-report.conf",
-		"chown root:resman-report /etc/resman-report/tls",
-		"chmod 0750 /etc/resman-report/tls",
+		"chown root:resman-report " + tls,
+		"chmod 0750 " + tls,
 		"deb-systemd-helper unmask " + authSocket,
 		"deb-systemd-helper update-state " + authSocket,
 		"deb-systemd-helper unmask " + webUnit,
@@ -68,10 +69,28 @@ func TestReportDebianMaintainerScripts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := runMaintainerScript(t, tt.script, tt.args...); !slices.Equal(got, tt.want) {
+			if got := runMaintainerScript(t, tls, tt.script, tt.args...); !slices.Equal(got, tt.want) {
 				t.Errorf("commands:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tt.want, "\n"))
 			}
 		})
+	}
+}
+
+// An administrator can replace the directory with a link. Owner and mode of its target are
+// not ours to change.
+func TestReportPostinstLeavesALinkedTLSDirectory(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "tls")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	calls := runMaintainerScript(t, link, "postinst", "configure", "1.43.0-1")
+	if len(calls) == 0 {
+		t.Fatal("the script did nothing")
+	}
+	for _, call := range calls {
+		if strings.HasPrefix(call, "chown ") || strings.HasPrefix(call, "chmod ") {
+			t.Errorf("%q follows the link", call)
+		}
 	}
 }
 

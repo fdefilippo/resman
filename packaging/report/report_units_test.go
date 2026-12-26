@@ -38,7 +38,8 @@ func TestReportUnits(t *testing.T) {
 			{"Service", "ProtectSystem", "strict"},
 			{"Service", "InaccessiblePaths", "-/etc/resman -/var/lib/resman"},
 			{"Service", "RestrictAddressFamilies", "AF_UNIX AF_INET AF_INET6"},
-			{"Service", "LimitNOFILE", "4096"},
+			{"Service", "LimitNOFILE", "512"},
+			{"Service", "MemoryMax", "256M"},
 		}},
 		{unit: authSocket, want: []directive{
 			{"Socket", "ListenStream", authcheck.SocketPath},

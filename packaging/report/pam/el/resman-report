@@ -1,4 +1,6 @@
 #%PAM-1.0
 # Sign-in to the ResMan node report: the rules of this host for remote services.
+# Rules that name PAM services must allow resman-report and resman-report-recheck. See
+# resman-report(8).
 auth       include      password-auth
 account    include      password-auth

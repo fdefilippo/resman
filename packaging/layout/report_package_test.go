@@ -120,6 +120,10 @@ func TestReportRPMSubpackage(t *testing.T) {
 		t.Fatal("the spec has no resman-report package")
 	}
 	declaration, _, _ = strings.Cut(declaration, "%description")
+	// The program contains MIT, BSD, Apache and 0BSD files; see collect-notices.sh.
+	if !strings.Contains(declaration, "\nLicense: GPLv3 and MIT and BSD and ASL 2.0 and 0BSD\n") {
+		t.Error("the License tag does not name every licence in the program")
+	}
 	if !strings.Contains(declaration, "Requires: %{name} = %{version}-%{release}\n") {
 		t.Error("resman-report does not require the identical version and release of resman")
 	}
@@ -140,5 +144,42 @@ func TestReportRPMSubpackage(t *testing.T) {
 	daemonFiles, _, _ = strings.Cut(daemonFiles, "%files -n")
 	if strings.Contains(daemonFiles, "report") {
 		t.Error("the resman package lists a file of the report")
+	}
+}
+
+// apt removes resman-report when it gets a new resman alone, because the report requires
+// the identical version.
+func TestDebInstallKeepsAnInstalledReport(t *testing.T) {
+	root := repositoryRoot(t)
+	for _, tt := range []struct {
+		name, state string
+		report      bool
+	}{
+		{name: "installed", state: "echo installed", report: true},
+		{name: "removed but not purged", state: "echo config-files"},
+		{name: "never installed", state: "exit 1"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			bin := t.TempDir()
+			for name, body := range map[string]string{"dpkg-query": tt.state, "sudo": `echo "run: $*"`} {
+				if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// --old-file: the packages are not built again.
+			cmd := exec.Command("make", "--no-print-directory", "--old-file=deb", "deb-install", "DEB_ARCH=amd64", "DEB_BUILD_DIR=/packages")
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+			output, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("make deb-install: %v\n%s", err, output)
+			}
+			if !strings.Contains(string(output), "run: apt-get install -y /packages/resman_") {
+				t.Fatalf("resman is not installed:\n%s", output)
+			}
+			if got := strings.Contains(string(output), " /packages/resman-report_"); got != tt.report {
+				t.Errorf("installs the report = %v, want %v:\n%s", got, tt.report, output)
+			}
+		})
 	}
 }

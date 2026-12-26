@@ -17,8 +17,12 @@ TimeoutStopSec=5s
 # A memory image could contain a password.
 LimitCORE=0
 
-# The program runs as root because PAM modules check other accounts, but without most of
-# root's privileges:
+# The program runs as root because PAM modules check other accounts. The settings below do
+# not contain a program that an attacker controls: it can reach the sockets of systemd and
+# of D-Bus as root, and so do anything on this host. They limit what a mistake in a PAM
+# module can change, and hide the files and the devices that no check needs.
+# The barrier is that one process serves one request, from the user resman-report only.
+# These capabilities remain:
 #   CAP_DAC_OVERRIDE  pam_unix and its helper unix_chkpwd read /etc/shadow, which has mode
 #                     000 on Enterprise Linux; pam_faillock opens the failure count of an
 #                     account, which belongs to that user, for writing. Permission to read

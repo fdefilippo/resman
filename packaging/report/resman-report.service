@@ -23,10 +23,12 @@ TimeoutStopSec=20s
 StandardOutput=journal
 StandardError=journal
 
-# The program does not limit its connections, so this does: one descriptor each. The 256
-# sessions that it holds need about 1500, at six connections for each browser. Beyond the
-# limit new connections wait until others end; idle ones end after a minute.
-LimitNOFILE=4096
+# The program accepts 16 connections at a time; further ones wait until others end. Each
+# request in progress also opens a socket to the daemon or to an access check. With 8
+# requests at once on every connection, a test counted 130 descriptors and 30 MiB, and with
+# 64 requests 124 MiB.
+LimitNOFILE=512
+MemoryMax=256M
 # A memory image could contain a password.
 LimitCORE=0
 UMask=0077

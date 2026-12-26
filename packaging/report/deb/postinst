@@ -6,9 +6,11 @@ if [ "$1" = "configure" ] || [ "$1" = "abort-upgrade" ] ||
     systemd-sysusers resman-report.conf
 
     # The archive cannot name a group that exists only now. The service reads the
-    # private key as a member of this group.
-    chown root:resman-report /etc/resman-report/tls
-    chmod 0750 /etc/resman-report/tls
+    # private key as a member of this group. The target of a link is not ours to change.
+    if [ ! -L /etc/resman-report/tls ]; then
+        chown root:resman-report /etc/resman-report/tls
+        chmod 0750 /etc/resman-report/tls
+    fi
 
     # As dh_installsystemd does with --no-enable.
     for unit in resman-report-auth.socket resman-report.service; do
