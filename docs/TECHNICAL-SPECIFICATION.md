@@ -877,7 +877,10 @@ already been active longer than `MIN_ACTIVE_TIME`. A future per-resource release
 model must replace this rule with explicit per-resource timestamps and tests.
 
 The release stability guard uses elapsed wall-clock time. Extra control cycles
-triggered by PSI events do not accelerate global deactivation.
+triggered by PSI events do not accelerate global deactivation. Each new CPU
+limiting episode starts with a fresh stability window. While limits are active,
+I/O pressure at or above the release threshold interrupts stability even if
+the burst is shorter than `IO_THRESHOLD_DURATION`.
 
 Per-user decision CPU baselines and EMA advance only on control-cycle samples.
 Metrics-only refreshes use independent per-process baselines, EMA state, and cache

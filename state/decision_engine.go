@@ -79,8 +79,9 @@ func (m *Manager) makeDecision(metrics *SystemMetrics) (string, string) {
 	ioExceeded := ioActivationPressure.exceeded()
 	ioThresholdPending := false
 
-	// Apply the I/O threshold duration when configured.
-	if ioPolicy.ThresholdDuration > 0 && ioExceeded {
+	// An activation delay must never bypass the release checks of an
+	// active plan. Even a brief burst interrupts release stability.
+	if !limitsActive && ioPolicy.ThresholdDuration > 0 && ioExceeded {
 		ioTrackerReady := m.ioThresholdTracker.ShouldActivateLimits(
 			ioActivationPressure.maxPercent,
 			float64(ioPolicy.Threshold),

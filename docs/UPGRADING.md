@@ -39,6 +39,14 @@ Read this document before installing the new package. Complete the required acti
 while ResMan is stopped; otherwise the service can correctly refuse startup before the
 operator-authored configuration has been recovered.
 
+## Limit release timing (unreleased)
+
+Through 1.43.1 a second CPU limiting episode could reuse the previous
+episode's stability window. A brief I/O burst during an activation delay
+could also leave that window intact. ResMan now requires fresh stability
+in each episode and checks release pressure throughout active enforcement.
+Limits can therefore remain active longer. No configuration change is needed.
+
 ## NEW: optional web report of one host, disabled by default
 
 **Visible change.** A new package, `resman-report`, shows the state and the history of one

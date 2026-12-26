@@ -37,6 +37,11 @@ func (m *Manager) refreshResourceLimitsActiveLocked(now time.Time) {
 }
 
 func (m *Manager) recordCPUTransitions(activated, deactivated bool) {
+	// Only confirmed transitions delimit a limiting episode. A failed
+	// restore can be retried without losing the elapsed release window.
+	if (activated || deactivated) && m.stabilityTracker != nil {
+		m.stabilityTracker.Reset()
+	}
 	if m.prometheusExporter == nil {
 		return
 	}
