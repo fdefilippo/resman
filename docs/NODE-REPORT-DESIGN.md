@@ -77,7 +77,8 @@ is the only binary linked with libpam. It uses `github.com/msteinert/pam/v2`
   package may be installed after the daemon starts. The daemon has no `CAP_CHOWN`, so
   the design does not depend on changing socket ownership.
 - The protocol is HTTP/1.1 with JSON bodies, `GET` only, under `/v1/`. Request size,
-  response size, row counts, concurrent connections and deadlines are bounded.
+  response size, row counts, concurrent connections and deadlines are bounded. At most
+  half of the 16 connections serve history, so sign-ins and status never wait for it.
 - Opening the socket is an optional feature boundary (Rules 8 and 12): failure is
   reported in the log and in readiness details, and never stops enforcement.
 - Handlers read existing observation surfaces. They never start a decision sample,

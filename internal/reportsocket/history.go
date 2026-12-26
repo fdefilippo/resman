@@ -8,60 +8,57 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/fdefilippo/resman/internal/reportapi"
 )
 
-// errParameter marks a request that the client must change. Its text is sent back.
-var errParameter = errors.New("invalid report request")
+var (
+	// errParameter marks a request that the client must change. Its text is sent back.
+	errParameter = errors.New("invalid report request")
+	// errExcess marks a request above maxHistoryRequests.
+	errExcess = fmt.Errorf("%w: %d history requests are already running", reportapi.ErrHistoryUnavailable, maxHistoryRequests)
+)
 
-// registerHistory adds the routes that read the metrics database.
+// historyQuery runs one query with parameters that were checked before.
+type historyQuery func(context.Context) (any, error)
+
+// registerHistory adds the routes that read the metrics database, which end with
+// lifetime. The usage cache belongs to one opened socket, so that a reopened one
+// never answers with results from before.
 func (s *Server) registerHistory(mux *http.ServeMux, lifetime context.Context) {
 	source := s.options.Source
-	mux.HandleFunc(reportapi.PathUsage, s.history(lifetime, func(ctx context.Context, p *parameters) (any, error) {
+	usage := newUsageCache(&s.usageGate, source.Usage)
+	mux.HandleFunc(reportapi.PathUsage, s.history(lifetime, func(p *parameters) historyQuery {
 		period := p.minutes()
-		if err := p.finish(); err != nil {
-			return nil, err
-		}
-		return s.usage.get(ctx, period)
+		return func(ctx context.Context) (any, error) { return usage.get(ctx, period) }
 	}))
-	mux.HandleFunc(reportapi.PathSeries, s.history(lifetime, func(ctx context.Context, p *parameters) (any, error) {
+	mux.HandleFunc(reportapi.PathSeries, s.history(lifetime, func(p *parameters) historyQuery {
 		period, uids, metric := p.minutes(), p.uids(1, reportapi.MaxSeriesUsers), p.metric()
-		if err := p.finish(); err != nil {
-			return nil, err
-		}
-		return source.UserSeries(ctx, uids, metric, period)
+		return func(ctx context.Context) (any, error) { return source.UserSeries(ctx, uids, metric, period) }
 	}))
-	mux.HandleFunc(reportapi.PathHostCPU, s.history(lifetime, func(ctx context.Context, p *parameters) (any, error) {
+	mux.HandleFunc(reportapi.PathHostCPU, s.history(lifetime, func(p *parameters) historyQuery {
 		period := p.minutes()
-		if err := p.finish(); err != nil {
-			return nil, err
-		}
-		return source.HostCPU(ctx, period)
+		return func(ctx context.Context) (any, error) { return source.HostCPU(ctx, period) }
 	}))
-	mux.HandleFunc(reportapi.PathDecisions, s.history(lifetime, func(ctx context.Context, p *parameters) (any, error) {
+	mux.HandleFunc(reportapi.PathDecisions, s.history(lifetime, func(p *parameters) historyQuery {
 		// Rounding would hide the decisions of the current minute.
 		period, limit := p.period(time.Nanosecond), p.limit()
-		if err := p.finish(); err != nil {
-			return nil, err
-		}
-		return source.Decisions(ctx, period, limit)
+		return func(ctx context.Context) (any, error) { return source.Decisions(ctx, period, limit) }
 	}))
-	mux.HandleFunc(reportapi.PathProcesses, s.history(lifetime, func(ctx context.Context, p *parameters) (any, error) {
+	mux.HandleFunc(reportapi.PathProcesses, s.history(lifetime, func(p *parameters) historyQuery {
 		query := reportapi.ProcessQuery{MinRuntime: p.minRuntime(), Limit: p.limit()}
 		if uids := p.uids(0, 1); len(uids) == 1 {
 			query.UID = &uids[0]
 		}
-		if err := p.finish(); err != nil {
-			return nil, err
-		}
-		return source.Processes(ctx, query)
+		return func(ctx context.Context) (any, error) { return source.Processes(ctx, query) }
 	}))
 }
 
-// history serves one query with the longer deadlines that the database needs.
-func (s *Server) history(lifetime context.Context, answer func(context.Context, *parameters) (any, error)) http.HandlerFunc {
+// history serves the query that prepare reads from the parameters, with the longer
+// deadlines that the database needs.
+func (s *Server) history(lifetime context.Context, prepare func(*parameters) historyQuery) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), s.timeouts.historyAnswer)
 		defer cancel()
@@ -72,11 +69,24 @@ func (s *Server) history(lifetime context.Context, answer func(context.Context, 
 			s.refuseHistory(w, r, fmt.Errorf("extend the connection deadline: %w", err))
 			return
 		}
-		var value any
 		p, err := parseParameters(r.URL.RawQuery)
-		if err == nil {
-			value, err = answer(ctx, p)
+		if err != nil {
+			s.refuseHistory(w, r, err)
+			return
 		}
+		query := prepare(p)
+		if err := p.finish(); err != nil {
+			s.refuseHistory(w, r, err)
+			return
+		}
+		select {
+		case s.historySlots <- struct{}{}:
+			defer func() { <-s.historySlots }()
+		default:
+			s.refuseHistory(w, r, errExcess)
+			return
+		}
+		value, err := query(ctx)
 		var body []byte
 		if err == nil {
 			body, err = encode(value)
@@ -105,13 +115,44 @@ func (s *Server) refuseHistory(w http.ResponseWriter, r *http.Request, err error
 	case errors.Is(err, reportapi.ErrHistoryDisabled):
 		// The operator chose this, so it is not logged at every page load.
 		http.Error(w, reportapi.ErrHistoryDisabled.Error(), http.StatusConflict)
+	case errors.Is(err, errExcess):
+		if refused, warn := s.excess.count(); warn {
+			s.options.Logger.Warn("Report history requests refused; too many are running",
+				"path", r.URL.Path, "limit", maxHistoryRequests, "refused_since_last_warning", refused)
+		}
+		// An idle connection would still count against the limit of all routes.
+		w.Header().Set("Connection", "close")
+		http.Error(w, reportapi.ErrHistoryUnavailable.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, reportapi.ErrHistoryTooLarge):
 		s.options.Logger.Warn("Report history request is too large", "path", r.URL.Path, "error", err)
 		http.Error(w, reportapi.ErrHistoryTooLarge.Error(), http.StatusGatewayTimeout)
+	case errors.Is(err, reportapi.ErrHistoryUnavailable):
+		// The source or the server foresaw this, unlike a failed query.
+		s.options.Logger.Warn("Report history is unavailable", "path", r.URL.Path, "error", err)
+		http.Error(w, reportapi.ErrHistoryUnavailable.Error(), http.StatusServiceUnavailable)
 	default:
 		s.options.Logger.Error("Report history request failed", "path", r.URL.Path, "error", err)
 		http.Error(w, reportapi.ErrHistoryUnavailable.Error(), http.StatusServiceUnavailable)
 	}
+}
+
+const excessWarningInterval = time.Minute
+
+// warningLimiter allows one warning per excessWarningInterval.
+type warningLimiter struct {
+	pending atomic.Int64
+	last    atomic.Pointer[time.Time]
+}
+
+// count records an occurrence. When a warning is due, it returns the occurrences
+// since the last one.
+func (l *warningLimiter) count() (int64, bool) {
+	l.pending.Add(1)
+	now, last := time.Now(), l.last.Load()
+	if last != nil && now.Sub(*last) < excessWarningInterval || !l.last.CompareAndSwap(last, &now) {
+		return 0, false
+	}
+	return l.pending.Swap(0), true
 }
 
 // parameters reads a query string. Each method takes the parameters that it

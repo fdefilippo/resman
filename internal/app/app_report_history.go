@@ -57,8 +57,8 @@ func (a *App) reportHistoryState() reportapi.HistoryState {
 	}
 }
 
-// queryHistory runs one query on the open reader. The report socket answers every
-// other error as unavailable history.
+// queryHistory runs one query on the open reader and names the errors with a
+// remedy. The report socket answers every other error as unavailable history.
 func queryHistory[T any](a *App, query func(*database.ReportReader) (T, error)) (T, error) {
 	reader, err := a.reportHistory()
 	if err != nil {
@@ -66,8 +66,11 @@ func queryHistory[T any](a *App, query func(*database.ReportReader) (T, error)) 
 		return zero, err
 	}
 	result, err := query(reader)
-	if errors.Is(err, database.ErrReportDeadline) {
+	switch {
+	case errors.Is(err, database.ErrReportDeadline):
 		err = fmt.Errorf("%w: %w", reportapi.ErrHistoryTooLarge, err)
+	case errors.Is(err, database.ErrReportBusy):
+		err = fmt.Errorf("%w: %w", reportapi.ErrHistoryUnavailable, err)
 	}
 	return result, err
 }

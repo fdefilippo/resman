@@ -5,16 +5,20 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/fdefilippo/resman/internal/readiness"
 	"github.com/fdefilippo/resman/internal/reportapi"
 )
 
 // stubHistory answers with fixed values. A set query function replaces the
-// answer of Usage.
+// answer of Usage, and a set wait function delays HostCPU.
 type stubHistory struct {
+	wait       func(context.Context) error
 	query      func(context.Context, reportapi.Range) (reportapi.Usage, error)
 	usage      reportapi.Usage
 	series     reportapi.UserSeries
@@ -38,7 +42,10 @@ func (s *stubHistory) UserSeries(_ context.Context, uids []int, metric reportapi
 	return s.series, s.historyErr
 }
 
-func (s *stubHistory) HostCPU(_ context.Context, period reportapi.Range) (reportapi.HostCPU, error) {
+func (s *stubHistory) HostCPU(ctx context.Context, period reportapi.Range) (reportapi.HostCPU, error) {
+	if s.wait != nil {
+		return s.hostCPU, s.wait(ctx)
+	}
 	s.called = []any{period}
 	return s.hostCPU, s.historyErr
 }
@@ -139,12 +146,14 @@ func TestHistoryErrors(t *testing.T) {
 		status int
 		want   error
 		logged string // Empty: nothing is logged.
+		level  string
 	}{
-		{"disabled", stubHistory{historyErr: reportapi.ErrHistoryDisabled}, 409, reportapi.ErrHistoryDisabled, ""},
-		{"query failure", stubHistory{historyErr: secret}, 503, reportapi.ErrHistoryUnavailable, "disk I/O error"},
-		{"reader deadline", stubHistory{historyErr: errors.Join(reportapi.ErrHistoryTooLarge, secret)}, 504, reportapi.ErrHistoryTooLarge, "disk I/O error"},
-		{"oversized response", stubHistory{usage: huge}, 504, reportapi.ErrHistoryTooLarge, "exceeds"},
-		{"panic in the shared query", stubHistory{query: func(context.Context, reportapi.Range) (reportapi.Usage, error) { panic(secret) }}, 503, reportapi.ErrHistoryUnavailable, "panicked"},
+		{"disabled", stubHistory{historyErr: reportapi.ErrHistoryDisabled}, 409, reportapi.ErrHistoryDisabled, "", ""},
+		{"query failure", stubHistory{historyErr: secret}, 503, reportapi.ErrHistoryUnavailable, "disk I/O error", "ERROR"},
+		{"no free connection", stubHistory{historyErr: errors.Join(reportapi.ErrHistoryUnavailable, secret)}, 503, reportapi.ErrHistoryUnavailable, "disk I/O error", "WARN"},
+		{"reader deadline", stubHistory{historyErr: errors.Join(reportapi.ErrHistoryTooLarge, secret)}, 504, reportapi.ErrHistoryTooLarge, "disk I/O error", "WARN"},
+		{"oversized response", stubHistory{usage: huge}, 504, reportapi.ErrHistoryTooLarge, "exceeds", "WARN"},
+		{"panic in the shared query", stubHistory{query: func(context.Context, reportapi.Range) (reportapi.Usage, error) { panic(secret) }}, 503, reportapi.ErrHistoryUnavailable, "panicked", "ERROR"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -165,8 +174,8 @@ func TestHistoryErrors(t *testing.T) {
 			if tt.logged == "" {
 				want = 0
 			}
-			if len(logger.lines) != want || logger.count(tt.logged) != want {
-				t.Errorf("log = %q, want %q for each of %d requests", logger.lines, tt.logged, want)
+			if len(logger.lines) != want || logger.count(tt.logged) != want || logger.count(tt.level+" ") != want {
+				t.Errorf("log = %q, want %s %q for each of %d requests", logger.lines, tt.level, tt.logged, want)
 			}
 			end := time.Now()
 			if _, err := reportapi.NewClient(path).Usage(t.Context(), end.Add(-time.Hour), end); !errors.Is(err, tt.want) {
@@ -228,35 +237,272 @@ func TestHistoryRefusesInvalidParameters(t *testing.T) {
 }
 
 func TestHistoryDeadlines(t *testing.T) {
+	end := time.Now()
+	usage := func(t *testing.T, limits timeouts, source *stubSource) (reportapi.Usage, error) {
+		path := socketPath(t)
+		server, _ := newTestServer(t, path, 0, source)
+		if want := (timeouts{io: 10 * time.Second, history: 40 * time.Second, historyAnswer: 35 * time.Second}); server.timeouts != want {
+			t.Errorf("timeouts = %+v, want %+v", server.timeouts, want)
+		}
+		server.timeouts = limits
+		mustApply(t, server, reportSettings("wheel"))
+		return reportapi.NewClient(path).Usage(t.Context(), end.Add(-time.Hour), end)
+	}
+
+	t.Run("a query outlasts the deadline of other routes", func(t *testing.T) {
+		got, err := usage(t, timeouts{io: 100 * time.Millisecond, history: 30 * time.Second, historyAnswer: 30 * time.Second},
+			&stubSource{stubHistory: stubHistory{query: func(context.Context, reportapi.Range) (reportapi.Usage, error) {
+				<-time.After(300 * time.Millisecond)
+				return reportapi.Usage{TotalUsers: 1}, nil
+			}}})
+		if err != nil || got.TotalUsers != 1 {
+			t.Errorf("slow query = %+v, %v; want its result", got, err)
+		}
+	})
+
+	t.Run("a late query is answered with its cause", func(t *testing.T) {
+		_, err := usage(t, timeouts{io: 30 * time.Second, history: 30 * time.Second, historyAnswer: 50 * time.Millisecond},
+			&stubSource{stubHistory: stubHistory{query: func(ctx context.Context, _ reportapi.Range) (reportapi.Usage, error) {
+				<-ctx.Done()
+				return reportapi.Usage{}, ctx.Err()
+			}}})
+		if !errors.Is(err, reportapi.ErrHistoryUnavailable) {
+			t.Errorf("Usage() error = %v, want %v", err, reportapi.ErrHistoryUnavailable)
+		}
+	})
+}
+
+// blockedHistory returns a source whose HostCPU queries announce themselves and
+// then wait for a value on release, for its closing or for their cancellation.
+func blockedHistory() (source *stubSource, begun chan struct{}, release chan error) {
+	begun, release = make(chan struct{}, 100), make(chan error)
+	return &stubSource{stubHistory: stubHistory{wait: func(ctx context.Context) error {
+		begun <- struct{}{}
+		select {
+		case err := <-release:
+			if err != nil {
+				panic(err)
+			}
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}}, begun, release
+}
+
+func askHostCPU(ctx context.Context, path string) chan error {
+	result := make(chan error, 1)
+	go func() {
+		end := time.Now()
+		_, err := reportapi.NewClient(path).HostCPU(ctx, end.Add(-time.Hour), end)
+		result <- err
+	}()
+	return result
+}
+
+func TestHistoryLeavesConnectionsForOtherRoutes(t *testing.T) {
+	const limit = 8 // Of the 16 connections.
+	path := socketPath(t)
+	source, begun, release := blockedHistory()
+	server, logger := newTestServer(t, path, 0, source)
+	mustApply(t, server, reportSettings("wheel"))
+	client := reportapi.NewClient(path)
+
+	ctx, disconnect := context.WithCancel(t.Context())
+	defer disconnect()
+	leaving := askHostCPU(ctx, path)
+	<-begun
+	var running []chan error
+	for range limit - 1 {
+		running = append(running, askHostCPU(t.Context(), path))
+		<-begun
+	}
+
+	// Sooner than the idle timeout: a refused client must not keep its connection.
+	soon := func() context.Context {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		t.Cleanup(cancel)
+		return ctx
+	}
+	assertFull := func(when string) {
+		t.Helper()
+		for range 10 { // More than the connections left.
+			select {
+			case err := <-askHostCPU(soon(), path):
+				if !errors.Is(err, reportapi.ErrHistoryUnavailable) {
+					t.Errorf("%s: excess request error = %v", when, err)
+				}
+			case <-begun:
+				t.Fatalf("%s: a query above the limit was started", when)
+			}
+		}
+	}
+	assertFull("8 running")
+	if got := logger.count("WARN"); got != 1 || len(logger.lines) != 1 {
+		t.Errorf("log = %q, want one warning for the excess requests", logger.lines)
+	}
+	if _, err := client.Status(soon()); err != nil {
+		t.Errorf("Status() error = %v", err)
+	}
+	if _, err := client.AccessPolicy(soon()); err != nil {
+		t.Errorf("AccessPolicy() error = %v", err)
+	}
+	if response, _, err := request(t, path, http.MethodGet, reportapi.PathHostCPU, nil); err != nil || response.StatusCode != http.StatusBadRequest {
+		t.Errorf("invalid request = %+v, %v; want 400 even without a free slot", response, err)
+	}
+
+	// Each kind of ending gives back exactly one slot. The slot is free only when
+	// the handler returns, which its client cannot see, so the refusal can repeat.
+	take := func(when string) {
+		t.Helper()
+		for {
+			result := askHostCPU(t.Context(), path)
+			select {
+			case <-begun:
+				running = append(running, result)
+				assertFull(when)
+				return
+			case err := <-result:
+				if !errors.Is(err, reportapi.ErrHistoryUnavailable) || t.Context().Err() != nil {
+					t.Fatalf("%s: request for the free slot error = %v", when, err)
+				}
+			}
+		}
+	}
+	disconnect()
+	<-leaving
+	take("after a disconnect")
+	release <- nil
+	take("after a success")
+	release <- errors.New("fault")
+	take("after a panic")
+
+	close(release)
+	for _, result := range running {
+		<-result
+	}
+}
+
+func TestExcessWarningIsRepeatedEveryMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var limiter warningLimiter
+		for _, step := range []struct {
+			after   time.Duration
+			refused int64
+			warn    bool
+		}{{0, 1, true}, {0, 0, false}, {time.Minute - 1, 0, false}, {1, 3, true}, {0, 0, false}} {
+			<-time.After(step.after)
+			if refused, warn := limiter.count(); refused != step.refused || warn != step.warn {
+				t.Errorf("after %s: count() = %d, %v; want %d, %v", step.after, refused, warn, step.refused, step.warn)
+			}
+		}
+	})
+}
+
+func TestReopenedSocketForgetsUsage(t *testing.T) {
 	path := socketPath(t)
 	source := &stubSource{}
 	server, _ := newTestServer(t, path, 0, source)
-	if want := (timeouts{io: 10 * time.Second, history: 40 * time.Second, historyAnswer: 35 * time.Second}); server.timeouts != want {
-		t.Fatalf("timeouts = %+v, want %+v", server.timeouts, want)
-	}
-	server.timeouts = timeouts{io: 50 * time.Millisecond, history: 10 * time.Second, historyAnswer: 200 * time.Millisecond}
 	mustApply(t, server, reportSettings("wheel"))
 	client := reportapi.NewClient(path)
-	end := time.Now()
+	start, end := time.Now().Add(-time.Hour), time.Now()
+	if _, err := client.Usage(t.Context(), start, end); err != nil {
+		t.Fatal(err)
+	}
+	mustApply(t, server, reportSettings())
+	source.historyErr = reportapi.ErrHistoryUnavailable // The database did not open again.
+	mustApply(t, server, reportSettings("wheel"))
+	if _, err := client.Usage(t.Context(), start, end); !errors.Is(err, reportapi.ErrHistoryUnavailable) {
+		t.Fatalf("Usage() error = %v, want the current state and not an old result", err)
+	}
+}
 
-	// Longer than the deadline of the other routes, which net/http enforces.
-	source.query = func(ctx context.Context, _ reportapi.Range) (reportapi.Usage, error) {
-		select {
-		case <-ctx.Done():
-			return reportapi.Usage{}, ctx.Err()
-		case <-time.After(120 * time.Millisecond):
-			return reportapi.Usage{TotalUsers: 1}, nil
-		}
+func TestReopenedSocketStillRunsOneUsageQuery(t *testing.T) {
+	path := socketPath(t)
+	begun, unwound := make(chan struct{}, 2), make(chan struct{})
+	source := &stubSource{stubHistory: stubHistory{query: func(context.Context, reportapi.Range) (reportapi.Usage, error) {
+		begun <- struct{}{}
+		<-unwound // Slow to notice a cancellation.
+		return reportapi.Usage{}, nil
+	}}}
+	server, _ := newTestServer(t, path, 0, source)
+	results := make(chan error, 2)
+	ask := func() {
+		end := time.Now()
+		_, err := reportapi.NewClient(path).Usage(context.Background(), end.Add(-time.Hour), end)
+		results <- err
 	}
-	if usage, err := client.Usage(t.Context(), end.Add(-time.Hour), end); err != nil || usage.TotalUsers != 1 {
-		t.Errorf("slow query = %+v, %v; want its result", usage, err)
+	mustApply(t, server, reportSettings("wheel"))
+	go ask()
+	<-begun
+	mustApply(t, server, reportSettings())
+	mustApply(t, server, reportSettings("wheel"))
+	if err := <-results; err == nil {
+		t.Error("the interrupted request succeeded")
 	}
-	source.query = func(ctx context.Context, _ reportapi.Range) (reportapi.Usage, error) {
-		<-ctx.Done()
-		return reportapi.Usage{}, ctx.Err()
+	go ask()
+	select {
+	case <-begun:
+		t.Error("two usage queries run at once")
+	case <-time.After(50 * time.Millisecond):
 	}
-	if _, err := client.Usage(t.Context(), end.Add(-2*time.Hour), end); !errors.Is(err, reportapi.ErrHistoryUnavailable) {
-		t.Errorf("query without an answer error = %v, want an answer that names the cause", err)
+	close(unwound)
+	if err := <-results; err != nil {
+		t.Errorf("request after reopening error = %v", err)
+	}
+}
+
+func TestDisablingEndsRunningHistoryQueries(t *testing.T) {
+	tests := []struct {
+		name string
+		stub func(wait func(context.Context) error) stubHistory
+		ask  func(*reportapi.Client, time.Time) error
+	}{
+		{"shared query", func(wait func(context.Context) error) stubHistory {
+			return stubHistory{query: func(ctx context.Context, _ reportapi.Range) (reportapi.Usage, error) {
+				return reportapi.Usage{}, wait(ctx)
+			}}
+		}, func(client *reportapi.Client, end time.Time) error {
+			_, err := client.Usage(context.Background(), end.Add(-time.Hour), end)
+			return err
+		}},
+		{"direct query", func(wait func(context.Context) error) stubHistory { return stubHistory{wait: wait} },
+			func(client *reportapi.Client, end time.Time) error {
+				_, err := client.HostCPU(context.Background(), end.Add(-time.Hour), end)
+				return err
+			}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := socketPath(t)
+			begun, ended := make(chan struct{}, 1), make(chan struct{}, 1)
+			server, logger := newTestServer(t, path, 0, &stubSource{stubHistory: tt.stub(func(ctx context.Context) error {
+				begun <- struct{}{}
+				<-ctx.Done()
+				ended <- struct{}{}
+				return ctx.Err()
+			})})
+			mustApply(t, server, reportSettings("wheel"))
+			result := make(chan error, 1)
+			go func() { result <- tt.ask(reportapi.NewClient(path), time.Now()) }()
+			<-begun
+			mustApply(t, server, reportSettings())
+			// Only the cancellation can end the query.
+			<-ended
+			// The connection closes at once, so the refusal may not arrive.
+			if err := <-result; !errors.Is(err, reportapi.ErrUnreachable) && !errors.Is(err, reportapi.ErrHistoryUnavailable) {
+				t.Errorf("interrupted request error = %v", err)
+			}
+			if got := server.State(); got != readiness.Disabled {
+				t.Errorf("State() = %s, want disabled", got)
+			}
+			for server.requests.Load() > 0 {
+				runtime.Gosched()
+			}
+			if got := logger.count("ERROR"); got != 0 {
+				t.Errorf("log = %q; disabling the report is not a query failure", logger.lines)
+			}
+		})
 	}
 }
 

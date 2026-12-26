@@ -237,13 +237,16 @@ explicitly and do not claim uninterrupted enforcement between samples.
 The node report reads aggregates through `database.ReportReader`, never through the
 connection that persists samples. For a file database the reader opens a second,
 read-only SQLite connection pool (`mode=ro` and `query_only`) with at most two concurrent
-queries. Each query has a deadline that includes the wait for a connection: 30 seconds
-for the usage of all users, whose cost grows with their number, and five seconds for
-every other query. A query stopped by its own deadline returns `ErrReportDeadline`.
+queries. A query waits at most five seconds for a connection, then has a deadline for its
+statements: 30 seconds for the usage of all users, whose cost grows with their number,
+and five seconds for every other query. Statements stopped by that deadline return
+`ErrReportDeadline`; a query that never got a connection returns `ErrReportBusy`.
 WAL mode lets these queries run beside the writer, and they do not take the manager's
 operation gate. The reader never creates, migrates or writes the database; a missing file
 or another schema version is an error. An in-memory database has a single connection, so
-its report queries keep the existing serialized path, all with the five-second deadline.
+its report queries keep the existing serialized path, where five seconds cover both the
+wait and the statements, because they hold back the writer. Opening the reader, and each
+wait for an SQLite lock, takes at most one second: a configuration reload waits for it.
 
 - Ranges include their start, exclude their end, and span at most 366 days.
 - User aggregates combine raw rows and hourly rollups from one consistent snapshot by
@@ -269,13 +272,17 @@ live data and enforcement are unaffected.
   ends now can miss the current minute. Responses state the range they cover.
 - One usage query runs at a time and later ones wait, which leaves the second connection
   to the other queries. A usage result is shared by concurrent requests for the same range
-  and reused for 60 seconds; at most 16 results are kept.
+  and reused for 60 seconds, as is the refusal of a range that is too large; at most 16
+  are kept, and none after the socket closes.
+- At most eight of the socket's 16 connections serve history. Further history requests are
+  refused at once as unavailable, so status and access policy stay reachable. The daemon
+  logs this at most once a minute.
 - A response holds at most 1000 users, decisions or processes and says when that limit, or
   the requested one, was reached. A series request names at most ten users.
 - A history request is answered within 35 seconds, and its connection is cut after 40. One
-  that spends that time waiting for another usage query is reported as unavailable; one
-  whose own query exceeds its deadline is reported as too large, and a shorter period can
-  succeed.
+  that runs out of time waiting for a connection or for another usage query is reported as
+  unavailable; one whose own statements exceed their deadline is reported as too large,
+  and a shorter period can succeed.
 
 Long ranges sort in SQLite temporary files, which the packaged service keeps in its
 private `/var/tmp`.

@@ -3,10 +3,12 @@ package reportsocket
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/fdefilippo/resman/internal/operationgate"
 	"github.com/fdefilippo/resman/internal/reportapi"
 )
 
@@ -31,7 +33,7 @@ func hours(count int) reportapi.Range {
 // queries in the order in which they started.
 func controlledCache() (*usageCache, chan usageRun) {
 	runs := make(chan usageRun, 100)
-	return newUsageCache(func(ctx context.Context, period reportapi.Range) (reportapi.Usage, error) {
+	return newUsageCache(new(operationgate.Gate), func(ctx context.Context, period reportapi.Range) (reportapi.Usage, error) {
 		run := usageRun{period: period, ctx: ctx, result: make(chan error, 1)}
 		runs <- run
 		select {
@@ -105,15 +107,38 @@ func TestUsageCache(t *testing.T) {
 			cache, runs := controlledCache()
 			first, second := ask(t.Context(), cache, hours(1)), ask(t.Context(), cache, hours(1))
 			synctest.Wait()
-			(<-runs).result <- reportapi.ErrHistoryTooLarge
+			(<-runs).result <- reportapi.ErrHistoryUnavailable
 			for _, answer := range []usageAnswer{<-first, <-second} {
-				if !errors.Is(answer.err, reportapi.ErrHistoryTooLarge) {
+				if !errors.Is(answer.err, reportapi.ErrHistoryUnavailable) {
 					t.Errorf("error = %v, want the query's own", answer.err)
 				}
 			}
 			retry := ask(t.Context(), cache, hours(1))
 			(<-runs).result <- nil
 			assertUsage(t, "retry", <-retry, hours(1))
+		})
+	})
+
+	t.Run("too large a range is not queried again for 60 seconds", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			cache, runs := controlledCache()
+			first := ask(t.Context(), cache, hours(1))
+			(<-runs).result <- fmt.Errorf("%w: 30s", reportapi.ErrHistoryTooLarge)
+			<-first
+			<-time.After(60*time.Second - time.Nanosecond)
+			again := ask(t.Context(), cache, hours(1))
+			synctest.Wait()
+			if len(runs) != 0 {
+				t.Fatal("the range was queried again")
+			}
+			if answer := <-again; !errors.Is(answer.err, reportapi.ErrHistoryTooLarge) {
+				t.Errorf("repeated request error = %v", answer.err)
+			}
+			<-time.After(time.Nanosecond)
+			synctest.Wait()
+			later := ask(t.Context(), cache, hours(1))
+			(<-runs).result <- nil
+			assertUsage(t, "after 60 seconds", <-later, hours(1))
 		})
 	})
 
@@ -214,7 +239,7 @@ func TestUsageCache(t *testing.T) {
 	t.Run("a request during a cancellation gets its own query", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			queries, unwound := 0, make(chan struct{})
-			cache := newUsageCache(func(ctx context.Context, period reportapi.Range) (reportapi.Usage, error) {
+			cache := newUsageCache(new(operationgate.Gate), func(ctx context.Context, period reportapi.Range) (reportapi.Usage, error) {
 				if queries++; queries == 1 {
 					<-unwound // Slow to notice the cancellation.
 					return reportapi.Usage{}, ctx.Err()

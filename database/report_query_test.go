@@ -9,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -784,6 +785,36 @@ func TestReportReaderIsReadOnly(t *testing.T) {
 	})
 }
 
+func TestOpenReportReaderDeadline(t *testing.T) {
+	path := privateTestDatabasePath(t, "metrics.db")
+	manager, err := NewDatabaseManager(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Close(); err != nil {
+		t.Fatal(err)
+	}
+	locked, err := sql.Open("sqlite3", path+"?_locking_mode=EXCLUSIVE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked.SetMaxOpenConns(1)
+	defer func() { _ = locked.Close() }()
+	if _, err := locked.Exec("BEGIN IMMEDIATE; DELETE FROM user_metrics; COMMIT"); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	reader, err := (&DatabaseManager{dbPath: path}).OpenReportReader()
+	elapsed := time.Since(began)
+	if err == nil {
+		_ = reader.Close()
+		t.Fatal("the locked database was opened")
+	}
+	if t.Logf("opening failed after %s: %v", elapsed, err); elapsed > 2500*time.Millisecond {
+		t.Errorf("opening took %s; a configuration reload waits for it", elapsed)
+	}
+}
+
 func TestReportReaderDeadlines(t *testing.T) {
 	start := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
 	end := start.Add(time.Hour)
@@ -792,14 +823,15 @@ func TestReportReaderDeadlines(t *testing.T) {
 		name         string
 		path         string
 		usageTimeout time.Duration
+		waitTimeout  time.Duration
 	}{
-		{"file", privateTestDatabasePath(t, "metrics.db"), 30 * time.Second},
-		{"memory", ":memory:", 5 * time.Second},
+		{"file", privateTestDatabasePath(t, "metrics.db"), 30 * time.Second, 5 * time.Second},
+		{"memory", ":memory:", 5 * time.Second, 0},
 	} {
 		t.Run(storage.name, func(t *testing.T) {
-			_, reader := openReportTestDatabase(t, storage.path)
-			if reader.timeout != 5*time.Second || reader.usageTimeout != storage.usageTimeout {
-				t.Fatalf("timeout=%s usage=%s", reader.timeout, reader.usageTimeout)
+			manager, reader := openReportTestDatabase(t, storage.path)
+			if reader.timeout != 5*time.Second || reader.usageTimeout != storage.usageTimeout || reader.waitTimeout != storage.waitTimeout {
+				t.Fatalf("timeout=%s usage=%s wait=%s", reader.timeout, reader.usageTimeout, reader.waitTimeout)
 			}
 
 			statement := func(ctx context.Context, timeout time.Duration, query string) error {
@@ -822,7 +854,7 @@ func TestReportReaderDeadlines(t *testing.T) {
 			for _, test := range []struct {
 				name    string
 				err     error
-				matches error // nil: none of the three
+				matches error // nil: none of the four
 			}{
 				{"own deadline", statement(t.Context(), 20*time.Millisecond, endless), ErrReportDeadline},
 				{"caller deadline", callerDeadline(), context.DeadlineExceeded},
@@ -832,14 +864,13 @@ func TestReportReaderDeadlines(t *testing.T) {
 				if test.err == nil {
 					t.Fatalf("%s: no error", test.name)
 				}
-				for _, target := range []error{ErrReportDeadline, context.DeadlineExceeded, context.Canceled} {
+				for _, target := range []error{ErrReportDeadline, ErrReportBusy, context.DeadlineExceeded, context.Canceled} {
 					if got, want := errors.Is(test.err, target), target == test.matches; got != want {
 						t.Errorf("%s: error %q matches %q = %v, want %v", test.name, test.err, target, got, want)
 					}
 				}
 			}
 
-			// Each query applies its own deadline: only the expired one stops.
 			queries := []struct {
 				name  string
 				usage bool
@@ -857,19 +888,96 @@ func TestReportReaderDeadlines(t *testing.T) {
 					return err
 				}},
 			}
-			for _, usageExpired := range []bool{true, false} {
-				reader.timeout, reader.usageTimeout = time.Nanosecond, 5*time.Second
-				if usageExpired {
-					reader.timeout, reader.usageTimeout = 5*time.Second, time.Nanosecond
-				}
+			assertQueries := func(name string, want func(usage bool) error) {
+				t.Helper()
 				for _, query := range queries {
-					err := query.run()
-					if want := query.usage == usageExpired; errors.Is(err, ErrReportDeadline) != want || !want && err != nil {
-						t.Errorf("%s with expired usage deadline=%v: %v", query.name, usageExpired, err)
+					if err := query.run(); !errors.Is(err, want(query.usage)) {
+						t.Errorf("%s, %s: error %v, want %v", name, query.name, err, want(query.usage))
 					}
 				}
 			}
+			// Each query applies its own deadline. An expired one stops the first statement
+			// of a file database, whose wait has a separate deadline, and otherwise the wait.
+			expired := ErrReportDeadline
+			if reader.memory != nil {
+				expired = ErrReportBusy
+			}
+			for _, usageExpired := range []bool{true, false} {
+				reader.timeout, reader.usageTimeout = time.Nanosecond, 30*time.Second
+				if usageExpired {
+					reader.timeout, reader.usageTimeout = 30*time.Second, time.Nanosecond
+				}
+				assertQueries(fmt.Sprintf("usage expired=%v", usageExpired), func(usage bool) error {
+					if usage == usageExpired {
+						return expired
+					}
+					return nil
+				})
+			}
+
+			// Behind other work no query begins, whatever its period.
+			reader.timeout, reader.usageTimeout, reader.waitTimeout = 3*time.Second, 3*time.Second, 20*time.Millisecond
+			var release func()
+			if reader.memory != nil {
+				reader.timeout, reader.usageTimeout = 20*time.Millisecond, 20*time.Millisecond
+				release = manager.dbGate.Enter()
+			} else {
+				release = holdReportConnections(t, reader)
+			}
+			assertQueries("no free connection", func(bool) error { return ErrReportBusy })
+			release()
+			reader.timeout, reader.usageTimeout = time.Minute, time.Minute
+			assertQueries("connection free again", func(bool) error { return nil })
 		})
+	}
+
+	for _, storage := range []struct {
+		name, path string
+		shared     bool // The wait uses up the time of the statements.
+	}{
+		{"file waits apart", privateTestDatabasePath(t, "metrics.db"), false},
+		{"memory has one timeout", ":memory:", true},
+	} {
+		t.Run(storage.name, func(t *testing.T) {
+			manager, reader := openReportTestDatabase(t, storage.path)
+			var release func()
+			if storage.shared {
+				release = manager.dbGate.Enter()
+			} else {
+				reader.waitTimeout = time.Minute
+				release = holdReportConnections(t, reader)
+			}
+			time.AfterFunc(500*time.Millisecond, release)
+			var left time.Duration
+			err := reader.snapshot(t.Context(), 10*time.Second, func(ctx context.Context, _ rowQuerier) error {
+				deadline, _ := ctx.Deadline()
+				left = time.Until(deadline)
+				return nil
+			})
+			if shared := left < 10*time.Second-400*time.Millisecond; err != nil || shared != storage.shared {
+				t.Fatalf("statements have %s of 10s after a wait of 500ms, %v; shared must be %v", left, err, storage.shared)
+			}
+		})
+	}
+}
+
+// holdReportConnections occupies every connection of a file reader until release.
+func holdReportConnections(t *testing.T, reader *ReportReader) (release func()) {
+	t.Helper()
+	var held []*sql.Conn
+	for range reportMaxConnections {
+		conn, err := reader.db.Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, conn)
+	}
+	return func() {
+		for _, conn := range held {
+			if err := conn.Close(); err != nil {
+				t.Error(err)
+			}
+		}
 	}
 }
 
@@ -906,9 +1014,11 @@ func TestReportLoadDoesNotBlockPersistence(t *testing.T) {
 	if len(queries) != reportMaxConnections {
 		t.Fatalf("%d concurrent queries do not use all %d connections", len(queries), reportMaxConnections)
 	}
+	// Only the writes are timed here, so a slow machine must not end the queries.
+	reader.timeout, reader.usageTimeout, reader.waitTimeout = 5*time.Minute, 5*time.Minute, 5*time.Minute
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
-	completed := make([]int, len(queries))
+	completed := make([]atomic.Int64, len(queries))
 	failures := make(chan error, len(queries))
 	for i, query := range queries {
 		go func() {
@@ -920,16 +1030,17 @@ func TestReportLoadDoesNotBlockPersistence(t *testing.T) {
 					failures <- err
 					return
 				}
-				completed[i]++
+				completed[i].Add(1)
 			}
 		}()
 	}
 
-	// The pace spreads the writes over several queries.
+	// The pace spreads the writes over whole queries, on a slow machine with more writes.
 	pace := time.NewTicker(100 * time.Millisecond)
 	defer pace.Stop()
 	var slowest, total time.Duration
-	for i := range writes {
+	count := 0
+	for ; count < writes || completed[0].Load() == 0 || completed[1].Load() == 0; count++ {
 		<-pace.C
 		for reader.db.Stats().InUse < reportMaxConnections {
 			if t.Context().Err() != nil || len(failures) > 0 {
@@ -937,7 +1048,7 @@ func TestReportLoadDoesNotBlockPersistence(t *testing.T) {
 			}
 			runtime.Gosched()
 		}
-		at := end.Add(time.Duration(i+1) * time.Second)
+		at := end.Add(time.Duration(count+1) * time.Second)
 		records := make([]*UserMetricsRecord, 0, users)
 		for _, uid := range uids {
 			records = append(records, &UserMetricsRecord{SampleEpochID: at.UnixNano(), IntervalEnd: at, Timestamp: at, UID: uid, Username: "user",
@@ -953,7 +1064,7 @@ func TestReportLoadDoesNotBlockPersistence(t *testing.T) {
 			t.Fatal(err)
 		}
 		if elapsed > bound {
-			t.Errorf("write %d took %s, want at most %s", i, elapsed, bound)
+			t.Errorf("write %d took %s, want at most %s", count, elapsed, bound)
 		}
 		slowest, total = max(slowest, elapsed), total+elapsed
 	}
@@ -963,7 +1074,12 @@ func TestReportLoadDoesNotBlockPersistence(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	t.Logf("%d writes during report queries: slowest %s, average %s; completed queries %v", writes, slowest, total/writes, completed)
+	usageRuns, seriesRuns := completed[0].Load(), completed[1].Load()
+	if usageRuns == 0 || seriesRuns == 0 {
+		t.Errorf("completed queries: %d usage, %d series; want both", usageRuns, seriesRuns)
+	}
+	t.Logf("%d writes during report queries: slowest %s, average %s; completed queries: %d usage, %d series",
+		count, slowest, total/time.Duration(count), usageRuns, seriesRuns)
 }
 
 // BenchmarkReportUserUsage measures thirty days of 30-second samples on hosts with many

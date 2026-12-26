@@ -23,7 +23,10 @@ import (
 
 const (
 	maxConnections = 16
-	maxHeaderBytes = 8 << 10
+	// maxHistoryRequests leaves connections to the routes that sign-ins need, because
+	// a history request can wait for the database.
+	maxHistoryRequests = 8
+	maxHeaderBytes     = 8 << 10
 	// net/http reads this much beyond Server.MaxHeaderBytes.
 	httpHeaderSlack = 4 << 10
 	ioTimeout       = 10 * time.Second
@@ -43,7 +46,7 @@ type Source interface {
 
 // History reads the metrics database. The server passes validated parameters. An
 // error that matches neither reportapi.ErrHistoryDisabled nor ErrHistoryTooLarge
-// is answered as ErrHistoryUnavailable.
+// is answered as ErrHistoryUnavailable; an expected one matches it already.
 type History interface {
 	Usage(context.Context, reportapi.Range) (reportapi.Usage, error)
 	UserSeries(ctx context.Context, uids []int, metric reportapi.SeriesMetric, period reportapi.Range) (reportapi.UserSeries, error)
@@ -73,7 +76,11 @@ type Server struct {
 	peerUID   func(*net.UnixConn) (int, error)
 	lookupUID func(string) (int, error)
 	timeouts  timeouts
-	usage     *usageCache
+
+	// These outlive an opened socket, whose last requests can overlap the next one.
+	historySlots chan struct{}      // One element for each history request with a query.
+	usageGate    operationgate.Gate // Held by the running usage query.
+	excess       warningLimiter
 
 	// lifecycle orders Apply and Stop across socket and filesystem I/O. It also
 	// guards running and stopped.
@@ -111,11 +118,12 @@ type endpoint struct {
 func New(options Options) *Server {
 	return &Server{
 		options:   options,
-		usage:     newUsageCache(options.Source.Usage),
 		peerUID:   socketPeerUID,
 		lookupUID: systemUID,
 		timeouts:  timeouts{io: ioTimeout, history: reportapi.HistoryTimeout, historyAnswer: historyAnswerTimeout},
 		state:     readiness.Disabled,
+
+		historySlots: make(chan struct{}, maxHistoryRequests),
 	}
 }
 

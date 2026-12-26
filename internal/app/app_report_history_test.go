@@ -221,14 +221,26 @@ func TestReportHistoryReadsDatabase(t *testing.T) {
 	}
 }
 
-func TestReaderDeadlineIsTooLarge(t *testing.T) {
+func TestReaderDeadlinesNameTheirRemedy(t *testing.T) {
 	manager, _ := reportDatabase(t)
 	application, _, _ := reportHistoryApp(t, manager, true)
-	other := errors.New("disk I/O error")
-	for _, cause := range []error{database.ErrReportDeadline, other} {
-		_, err := queryHistory(application, func(*database.ReportReader) (int, error) { return 0, cause })
-		if !errors.Is(err, cause) || errors.Is(err, reportapi.ErrHistoryTooLarge) != (cause == database.ErrReportDeadline) {
-			t.Errorf("cause %v: error = %v", cause, err)
+	for _, tt := range []struct {
+		name  string
+		cause error
+		want  error // nil: the server decides.
+	}{
+		{"statement deadline", database.ErrReportDeadline, reportapi.ErrHistoryTooLarge},
+		{"no free connection", database.ErrReportBusy, reportapi.ErrHistoryUnavailable},
+		{"other failure", errors.New("disk I/O error"), nil},
+	} {
+		_, err := queryHistory(application, func(*database.ReportReader) (int, error) { return 0, tt.cause })
+		if !errors.Is(err, tt.cause) {
+			t.Errorf("%s: error %v lost its cause", tt.name, err)
+		}
+		for _, target := range []error{reportapi.ErrHistoryTooLarge, reportapi.ErrHistoryUnavailable} {
+			if errors.Is(err, target) != (target == tt.want) {
+				t.Errorf("%s: error %v, want only %v", tt.name, err, tt.want)
+			}
 		}
 	}
 }

@@ -2,6 +2,7 @@ package reportsocket
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime/debug"
 	"slices"
@@ -18,12 +19,13 @@ const (
 )
 
 // usageCache shares the result of the most expensive query. Concurrent requests
-// for one range wait for one query, a result is reused for usageLifetime, and an
-// error is never reused. One query runs at a time, so that the other history
-// requests always find a free database connection.
+// for one range wait for one query, and a result is reused for usageLifetime. So is
+// ErrHistoryTooLarge, because repeating that query would occupy the gate for as
+// long again; other errors are not reused. One query runs at a time, so that the
+// other history requests find a free database connection.
 type usageCache struct {
 	query func(context.Context, reportapi.Range) (reportapi.Usage, error)
-	gate  operationgate.Gate // Held by the running query.
+	gate  *operationgate.Gate // Held by the running query.
 
 	mu      sync.Mutex // Guards the fields below; never held during a query.
 	entries map[usageKey]*usageEntry
@@ -45,8 +47,8 @@ type usageEntry struct {
 	err   error
 }
 
-func newUsageCache(query func(context.Context, reportapi.Range) (reportapi.Usage, error)) *usageCache {
-	return &usageCache{query: query, entries: make(map[usageKey]*usageEntry)}
+func newUsageCache(gate *operationgate.Gate, query func(context.Context, reportapi.Range) (reportapi.Usage, error)) *usageCache {
+	return &usageCache{query: query, gate: gate, entries: make(map[usageKey]*usageEntry)}
 }
 
 // get returns the usage of a range. The query does not depend on any one caller,
@@ -115,12 +117,12 @@ func (c *usageCache) run(ctx context.Context, entry *usageEntry, period reportap
 	defer c.mu.Unlock()
 	entry.usage, entry.err = usage, err
 	defer close(entry.done)
-	if err != nil {
+	if err != nil && !errors.Is(err, reportapi.ErrHistoryTooLarge) {
 		c.forget(entry)
 		return
 	}
 	if c.entries[entry.key] != entry {
-		return // Every caller left just before the query succeeded.
+		return // Every caller left just before the query finished.
 	}
 	entry.expiry = time.AfterFunc(usageLifetime, func() { c.expire(entry) })
 	c.results = append(c.results, entry)
