@@ -29,6 +29,7 @@ const (
 )
 
 type stubSource struct {
+	stubHistory
 	status reportapi.Status
 	users  []reportapi.CurrentUser
 	err    error
@@ -141,7 +142,16 @@ func request(t *testing.T, path, method, route string, header http.Header) (*htt
 	return response, body, err
 }
 
-var allRoutes = []string{reportapi.PathAccessPolicy, reportapi.PathListener, reportapi.PathStatus, reportapi.PathCurrentUsers}
+const testPeriod = "start=2026-12-01T00:00:00Z&end=2026-12-02T00:00:00Z"
+
+var allRoutes = []string{
+	reportapi.PathAccessPolicy, reportapi.PathListener, reportapi.PathStatus, reportapi.PathCurrentUsers,
+	reportapi.PathUsage + "?" + testPeriod,
+	reportapi.PathSeries + "?uid=1000&metric=process_count&" + testPeriod,
+	reportapi.PathHostCPU + "?" + testPeriod,
+	reportapi.PathDecisions + "?limit=10&" + testPeriod,
+	reportapi.PathProcesses + "?limit=10",
+}
 
 func TestServerPeerAuthorization(t *testing.T) {
 	missing := func(string) (int, error) { return 0, errors.New("no such user") }

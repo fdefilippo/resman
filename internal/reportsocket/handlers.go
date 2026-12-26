@@ -10,12 +10,14 @@ import (
 	"github.com/fdefilippo/resman/internal/reportapi"
 )
 
-func (s *Server) handler() http.Handler {
+// handler serves one opened socket. History requests end with lifetime.
+func (s *Server) handler(lifetime context.Context) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc(reportapi.PathAccessPolicy, s.handleAccessPolicy)
-	mux.HandleFunc(reportapi.PathListener, s.handleListener)
-	mux.HandleFunc(reportapi.PathStatus, s.handleStatus)
-	mux.HandleFunc(reportapi.PathCurrentUsers, s.handleCurrentUsers)
+	mux.HandleFunc(reportapi.PathAccessPolicy, s.live(s.handleAccessPolicy))
+	mux.HandleFunc(reportapi.PathListener, s.live(s.handleListener))
+	mux.HandleFunc(reportapi.PathStatus, s.live(s.handleStatus))
+	mux.HandleFunc(reportapi.PathCurrentUsers, s.live(s.handleCurrentUsers))
+	s.registerHistory(mux, lifetime)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.requests.Add(1)
 		defer s.requests.Add(-1)
@@ -25,10 +27,17 @@ func (s *Server) handler() http.Handler {
 			http.Error(w, "the report socket is read-only", http.StatusMethodNotAllowed)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), ioTimeout)
-		defer cancel()
-		mux.ServeHTTP(w, r.WithContext(ctx))
+		mux.ServeHTTP(w, r)
 	})
+}
+
+// live bounds a handler that reads in-memory state.
+func (s *Server) live(handle http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), s.timeouts.io)
+		defer cancel()
+		handle(w, r.WithContext(ctx))
+	}
 }
 
 func (s *Server) accessPolicy() reportapi.AccessPolicy {
@@ -66,21 +75,32 @@ func (s *Server) handleCurrentUsers(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, r, users, err)
 }
 
+var errOversized = fmt.Errorf("the response exceeds %d bytes", reportapi.MaxResponseBytes)
+
+func encode(value any) ([]byte, error) {
+	body, err := json.Marshal(value)
+	if err == nil && len(body) > reportapi.MaxResponseBytes {
+		return nil, errOversized
+	}
+	return body, err
+}
+
 // respond sends one bounded JSON value. A failure is logged with its cause and
 // answered without it.
 func (s *Server) respond(w http.ResponseWriter, r *http.Request, value any, err error) {
 	var body []byte
 	if err == nil {
-		body, err = json.Marshal(value)
-	}
-	if err == nil && len(body) > reportapi.MaxResponseBytes {
-		err = fmt.Errorf("the response of %d bytes exceeds %d", len(body), reportapi.MaxResponseBytes)
+		body, err = encode(value)
 	}
 	if err != nil {
 		s.options.Logger.Error("Report request failed", "path", r.URL.Path, "error", err)
 		http.Error(w, "the report request failed", http.StatusInternalServerError)
 		return
 	}
+	s.send(w, r, body)
+}
+
+func (s *Server) send(w http.ResponseWriter, r *http.Request, body []byte) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	if _, err := w.Write(body); err != nil {

@@ -57,6 +57,7 @@ type App struct {
 	mcpServer          *mcp.Server
 	reportGate         operationgate.Gate // Orders report configuration; guards reportServer until the daemon runs.
 	reportServer       *reportsocket.Server
+	reportReader       atomic.Pointer[database.ReportReader] // Nil without history; replaced under reportGate.
 	psiWatcher         *cgroup.PSIWatcher
 	psiEvents          <-chan cgroup.PSIEvent
 	psiEventDriven     bool

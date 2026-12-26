@@ -1,7 +1,7 @@
 # Node report dashboard design
 
-Status: approved by the maintainer on 2026-12-26. The daemon serves the live state on its
-report socket; the web service does not exist yet.
+Status: approved by the maintainer on 2026-12-26. The daemon serves the live state and
+the history on its report socket; the web service does not exist yet.
 
 Statements marked **[proposal]** are design calls made by the author of this document and
 accepted with it, not requirements the maintainer stated first.

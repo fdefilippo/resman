@@ -242,7 +242,7 @@ func TestReportSourceKeepsUnknownDistinctFromZero(t *testing.T) {
 		t.Errorf("unknown host values were reported as measured: %+v", status)
 	}
 	if status.DaemonVersion != "1.2.3" || status.Host == "" || status.TimeZone == "" || status.TotalCores != 4 || status.ObservedUsers != 2 ||
-		!status.SampledAt.Equal(sampledAt) || status.HistoryEnabled || status.EnforcementReason != "test" ||
+		!status.SampledAt.Equal(sampledAt) || status.History != reportapi.HistoryDisabled || status.EnforcementReason != "test" ||
 		status.RawRetentionDays != cfg.MetricsDBRetentionDays || status.RollupRetentionDays != cfg.GetMetricsDBRollupRetentionDays() {
 		t.Errorf("Status() = %+v", status)
 	}

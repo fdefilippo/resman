@@ -27,6 +27,9 @@ const (
 	// net/http reads this much beyond Server.MaxHeaderBytes.
 	httpHeaderSlack = 4 << 10
 	ioTimeout       = 10 * time.Second
+	// historyAnswerTimeout ends a history request early enough to tell its client
+	// why, before reportapi.HistoryTimeout cuts the connection on both sides.
+	historyAnswerTimeout = reportapi.HistoryTimeout - 5*time.Second
 )
 
 // Source supplies the observations that the socket serves. Implementations must
@@ -35,6 +38,18 @@ const (
 type Source interface {
 	Status(context.Context) (reportapi.Status, error)
 	CurrentUsers(context.Context) ([]reportapi.CurrentUser, error)
+	History
+}
+
+// History reads the metrics database. The server passes validated parameters. An
+// error that matches neither reportapi.ErrHistoryDisabled nor ErrHistoryTooLarge
+// is answered as ErrHistoryUnavailable.
+type History interface {
+	Usage(context.Context, reportapi.Range) (reportapi.Usage, error)
+	UserSeries(ctx context.Context, uids []int, metric reportapi.SeriesMetric, period reportapi.Range) (reportapi.UserSeries, error)
+	HostCPU(context.Context, reportapi.Range) (reportapi.HostCPU, error)
+	Decisions(ctx context.Context, period reportapi.Range, limit int) (reportapi.Decisions, error)
+	Processes(context.Context, reportapi.ProcessQuery) (reportapi.Processes, error)
 }
 
 // Logger receives the failures that no caller of the server can see.
@@ -57,6 +72,8 @@ type Server struct {
 	options   Options
 	peerUID   func(*net.UnixConn) (int, error)
 	lookupUID func(string) (int, error)
+	timeouts  timeouts
+	usage     *usageCache
 
 	// lifecycle orders Apply and Stop across socket and filesystem I/O. It also
 	// guards running and stopped.
@@ -73,21 +90,31 @@ type Server struct {
 	serviceUserFailed atomic.Bool
 }
 
+// timeouts bounds the I/O of a live request, the I/O of a history request and the
+// time in which the latter must have its answer.
+type timeouts struct {
+	io, history, historyAnswer time.Duration
+}
+
 // endpoint is one opened socket and the HTTP server that owns it.
 type endpoint struct {
 	listener *peerListener
 	http     *http.Server
 	socket   os.FileInfo
 	closing  atomic.Bool
-	done     chan struct{} // Closed when the server stops accepting.
+	// endHistory cancels the history requests, which can outlast a shutdown.
+	endHistory context.CancelFunc
+	done       chan struct{} // Closed when the server stops accepting.
 }
 
 // New returns a disabled server. Apply opens the socket.
 func New(options Options) *Server {
 	return &Server{
 		options:   options,
+		usage:     newUsageCache(options.Source.Usage),
 		peerUID:   socketPeerUID,
 		lookupUID: systemUID,
+		timeouts:  timeouts{io: ioTimeout, history: reportapi.HistoryTimeout, historyAnswer: historyAnswerTimeout},
 		state:     readiness.Disabled,
 	}
 }
@@ -167,16 +194,18 @@ func (s *Server) open() error {
 	if err != nil {
 		return err
 	}
+	lifetime, endHistory := context.WithCancel(context.Background())
 	opened := &endpoint{
-		listener: newPeerListener(listener, s),
-		socket:   socket,
-		done:     make(chan struct{}),
+		listener:   newPeerListener(listener, s),
+		socket:     socket,
+		endHistory: endHistory,
+		done:       make(chan struct{}),
 		http: &http.Server{
-			Handler:           s.handler(),
-			ReadHeaderTimeout: ioTimeout,
-			ReadTimeout:       ioTimeout,
-			WriteTimeout:      ioTimeout,
-			IdleTimeout:       ioTimeout,
+			Handler:           s.handler(lifetime),
+			ReadHeaderTimeout: s.timeouts.io,
+			ReadTimeout:       s.timeouts.io,
+			WriteTimeout:      s.timeouts.io,
+			IdleTimeout:       s.timeouts.io,
 			MaxHeaderBytes:    maxHeaderBytes - httpHeaderSlack,
 			ConnContext:       withPeerUID,
 			ErrorLog:          log.New(httpErrorLog{s.options.Logger}, "", 0),
@@ -208,9 +237,9 @@ func (e *endpoint) finished() bool {
 	}
 }
 
-// close stops accepting, lets running requests finish until ctx expires, then
-// disconnects their clients. A handler still running after that only reads, and
-// Stop reports it. The caller holds the lifecycle gate.
+// close stops accepting, cancels the history requests, lets the others finish
+// until ctx expires, then disconnects their clients. A handler still running after
+// that only reads, and Stop reports it. The caller holds the lifecycle gate.
 func (s *Server) close(ctx context.Context) error {
 	closed := s.running
 	if closed == nil {
@@ -218,6 +247,7 @@ func (s *Server) close(ctx context.Context) error {
 	}
 	s.running = nil
 	closed.closing.Store(true)
+	closed.endHistory()
 
 	var errs []error
 	if err := closed.http.Shutdown(ctx); err != nil {

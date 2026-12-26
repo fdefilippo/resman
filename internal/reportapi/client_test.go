@@ -131,6 +131,32 @@ func TestClientDecodesEveryRoute(t *testing.T) {
 	}
 }
 
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }
+
+func TestClientDeadlines(t *testing.T) {
+	var left time.Duration
+	client := &Client{http: &http.Client{Transport: roundTripper(func(request *http.Request) (*http.Response, error) {
+		deadline, _ := request.Context().Deadline()
+		left = time.Until(deadline)
+		return nil, errors.New("not sent")
+	})}}
+	end := time.Now()
+	for _, tt := range []struct {
+		name string
+		call func() error
+		want time.Duration
+	}{
+		{"status", func() error { _, err := client.Status(t.Context()); return err }, 10 * time.Second},
+		{"usage", func() error { _, err := client.Usage(t.Context(), end.Add(-time.Hour), end); return err }, 40 * time.Second},
+	} {
+		if err := tt.call(); !errors.Is(err, ErrUnreachable) || left > tt.want || left < tt.want-5*time.Second {
+			t.Errorf("%s: error = %v with %s left, want about %s", tt.name, err, left, tt.want)
+		}
+	}
+}
+
 func TestAccessPolicyGeneration(t *testing.T) {
 	base := NewAccessPolicy([]string{"a", "b"}).Generation
 	if len(base) != 64 {

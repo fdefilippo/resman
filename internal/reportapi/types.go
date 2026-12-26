@@ -93,9 +93,9 @@ type Status struct {
 	RAMLimitedUsers int `json:"ram_limited_users"`
 	IOLimitedUsers  int `json:"io_limited_users"`
 
-	HistoryEnabled      bool `json:"history_enabled"`
-	RawRetentionDays    int  `json:"raw_retention_days"`
-	RollupRetentionDays int  `json:"rollup_retention_days"`
+	History             HistoryState `json:"history"`
+	RawRetentionDays    int          `json:"raw_retention_days"`
+	RollupRetentionDays int          `json:"rollup_retention_days"`
 
 	// PolicyGeneration equals AccessPolicy.Generation, so a peer that may not
 	// read the groups still notices that they changed.

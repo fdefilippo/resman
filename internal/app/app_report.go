@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -54,8 +55,18 @@ func (a *App) applyReportConfig() {
 	if a.reportServer == nil {
 		return
 	}
-	if err := a.reportServer.Apply(a.currentConfig().ReportConfig()); err != nil {
+	settings := a.currentConfig().ReportConfig()
+	enabled := len(settings.AllowedGroups) > 0
+	if enabled {
+		a.openReportReader()
+	}
+	if err := a.reportServer.Apply(settings); err != nil {
 		a.logger.Error("Report socket is unavailable; the node report cannot read this daemon", "error", err)
+	}
+	if !enabled {
+		if err := a.closeReportReader(); err != nil {
+			a.logger.Error("Error closing report history", "error", err)
+		}
 	}
 }
 
@@ -67,7 +78,8 @@ func (a *App) stopReportServer() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), reportStopTimeout)
 	defer cancel()
-	return a.reportServer.Stop(ctx)
+	// The requests end before their reader, and the reader before the database.
+	return errors.Join(a.reportServer.Stop(ctx), a.closeReportReader())
 }
 
 // reportCollectorSource is the observation side of the metrics collector. It
@@ -134,7 +146,7 @@ func (s *reportSource) Status(ctx context.Context) (reportapi.Status, error) {
 		LimitedUsers:    enforcement.ActivelyLimitedUsersCount,
 		CPULimitedUsers: enforcement.CPUActivelyLimitedUsersCount,
 
-		HistoryEnabled:      s.app.dbManager != nil,
+		History:             s.app.reportHistoryState(),
 		RawRetentionDays:    cfg.MetricsDBRetentionDays,
 		RollupRetentionDays: cfg.GetMetricsDBRollupRetentionDays(),
 	}

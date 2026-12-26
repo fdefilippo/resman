@@ -807,18 +807,26 @@ func TestReportReaderDeadlines(t *testing.T) {
 					return eachRow(ctx, q, query, nil, func(*sql.Rows) error { return nil })
 				})
 			}
-			callerDeadline, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-			defer cancel()
-			cancelled, cancelNow := context.WithCancel(t.Context())
-			time.AfterFunc(20*time.Millisecond, cancelNow)
+			// Each caller context starts with its statement, so it ends during it.
+			callerDeadline := func() error {
+				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+				defer cancel()
+				return statement(ctx, 5*time.Second, endless)
+			}
+			callerCancellation := func() error {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				time.AfterFunc(20*time.Millisecond, cancel)
+				return statement(ctx, 5*time.Second, endless)
+			}
 			for _, test := range []struct {
 				name    string
 				err     error
 				matches error // nil: none of the three
 			}{
 				{"own deadline", statement(t.Context(), 20*time.Millisecond, endless), ErrReportDeadline},
-				{"caller deadline", statement(callerDeadline, 5*time.Second, endless), context.DeadlineExceeded},
-				{"caller cancellation", statement(cancelled, 5*time.Second, endless), context.Canceled},
+				{"caller deadline", callerDeadline(), context.DeadlineExceeded},
+				{"caller cancellation", callerCancellation(), context.Canceled},
 				{"other failure", statement(t.Context(), 5*time.Second, "SELECT * FROM absent"), nil},
 			} {
 				if test.err == nil {
@@ -863,6 +871,99 @@ func TestReportReaderDeadlines(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestReportLoadDoesNotBlockPersistence writes while the reader runs as many long
+// queries as it admits. The rows span 28 hours of ten users, sampled every second.
+func TestReportLoadDoesNotBlockPersistence(t *testing.T) {
+	if testing.Short() {
+		t.Skip("generates one million rows")
+	}
+	const users, samples, writes = 10, 100_000, 50
+	const bound = time.Second
+	manager, reader := openReportTestDatabase(t, privateTestDatabasePath(t, "metrics.db"))
+	end := time.Now().UTC().Truncate(time.Second)
+	start := end.Add(-samples * time.Second)
+	insertReportUserRows(t, manager, start, time.Second, samples, users)
+	uids := make([]int, users)
+	for i := range uids {
+		uids[i] = 1000 + i
+	}
+
+	queries := []func(context.Context) error{
+		func(ctx context.Context) error {
+			usage, err := reader.UserUsage(ctx, start, end)
+			if err == nil && len(usage) != users {
+				err = fmt.Errorf("%d users, want %d", len(usage), users)
+			}
+			return err
+		},
+		func(ctx context.Context) error {
+			_, err := reader.UserSeries(ctx, uids, SeriesMetric(metricrollup.CPUUsagePercent), start, end)
+			return err
+		},
+	}
+	if len(queries) != reportMaxConnections {
+		t.Fatalf("%d concurrent queries do not use all %d connections", len(queries), reportMaxConnections)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	completed := make([]int, len(queries))
+	failures := make(chan error, len(queries))
+	for i, query := range queries {
+		go func() {
+			for {
+				if err := query(ctx); ctx.Err() != nil {
+					failures <- nil
+					return
+				} else if err != nil {
+					failures <- err
+					return
+				}
+				completed[i]++
+			}
+		}()
+	}
+
+	// The pace spreads the writes over several queries.
+	pace := time.NewTicker(100 * time.Millisecond)
+	defer pace.Stop()
+	var slowest, total time.Duration
+	for i := range writes {
+		<-pace.C
+		for reader.db.Stats().InUse < reportMaxConnections {
+			if t.Context().Err() != nil || len(failures) > 0 {
+				t.Fatalf("report load ended early: %v", <-failures)
+			}
+			runtime.Gosched()
+		}
+		at := end.Add(time.Duration(i+1) * time.Second)
+		records := make([]*UserMetricsRecord, 0, users)
+		for _, uid := range uids {
+			records = append(records, &UserMetricsRecord{SampleEpochID: at.UnixNano(), IntervalEnd: at, Timestamp: at, UID: uid, Username: "user",
+				ConfiguredCPUClass: "best_effort", CPUPointsLifecycleState: "eligible_inactive"})
+		}
+		system := &SystemMetricsRecord{SampleEpochID: at.UnixNano(), IntervalEnd: at, Timestamp: at, IODeviceWeightState: "disabled", IODeviceWeightMechanism: "none",
+			IODeviceWeightProgrammedState: "not_attempted", IODeviceWeightReadBackState: "not_attempted", IODeviceWeightAuthorityCoverage: "unavailable",
+			IODeviceWeightEffectQualificationProvenance: "none", IODeviceWeightValuesJSON: "[]", IODeviceWeightObservedDelivery: "not_measured"}
+		began := time.Now()
+		err := manager.WriteMetricsBatch(system, records)
+		elapsed := time.Since(began)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if elapsed > bound {
+			t.Errorf("write %d took %s, want at most %s", i, elapsed, bound)
+		}
+		slowest, total = max(slowest, elapsed), total+elapsed
+	}
+	stop()
+	for range queries {
+		if err := <-failures; err != nil {
+			t.Error(err)
+		}
+	}
+	t.Logf("%d writes during report queries: slowest %s, average %s; completed queries %v", writes, slowest, total/writes, completed)
 }
 
 // BenchmarkReportUserUsage measures thirty days of 30-second samples on hosts with many

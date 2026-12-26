@@ -260,6 +260,23 @@ its report queries keep the existing serialized path, all with the five-second d
   an unknown sample. Host CPU, decisions and process activity are not rolled up and end
   with `METRICS_DB_RETENTION_DAYS`.
 
+The daemon serves these queries on its local report socket while `REPORT_ALLOWED_GROUPS`
+names a group. It opens the reader with the socket and closes it before the database. If
+the reader cannot be opened, history is unavailable until a configuration reload succeeds;
+live data and enforcement are unaffected.
+
+- Usage, series and host CPU ranges are rounded down to whole minutes, so a period that
+  ends now can miss the current minute. Responses state the range they cover.
+- One usage query runs at a time and later ones wait, which leaves the second connection
+  to the other queries. A usage result is shared by concurrent requests for the same range
+  and reused for 60 seconds; at most 16 results are kept.
+- A response holds at most 1000 users, decisions or processes and says when that limit, or
+  the requested one, was reached. A series request names at most ten users.
+- A history request is answered within 35 seconds, and its connection is cut after 40. One
+  that spends that time waiting for another usage query is reported as unavailable; one
+  whose own query exceeds its deadline is reported as too large, and a shorter period can
+  succeed.
+
 Long ranges sort in SQLite temporary files, which the packaged service keeps in its
 private `/var/tmp`.
 
