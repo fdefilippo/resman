@@ -3,6 +3,7 @@ resman (1.44.1-1) stable; urgency=medium
   * Reconcile newly eligible CPU, RAM and I/O workloads and retry pending restores.
   * Release recovered limits before CPU reconciliation during blackout.
   * Correct I/O intervals after failed scans, missing RAM capacity and threshold history on reload.
+  * Keep the decision I/O byte rates in Prometheus across observation refreshes.
 
  -- Francesco Defilippo <francesco@defilippo.org>  Sun, 27 Dec 2026 08:51:00 +0100
 

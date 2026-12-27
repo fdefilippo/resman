@@ -399,6 +399,7 @@ getent passwd resman-report >/dev/null ||
 - Reconcile newly eligible CPU, RAM and I/O workloads and retry pending restores.
 - Release recovered limits before CPU reconciliation during blackout.
 - Correct I/O intervals after failed scans, missing RAM capacity and threshold history on reload.
+- Keep the decision I/O byte rates in Prometheus across observation refreshes.
 
 * Sun Dec 27 2026 Francesco Defilippo <francesco@defilippo.org> - 1.44.0-1
 - Add resman-report, an optional read-only web report of one host with PAM sign-in; disabled by default.
