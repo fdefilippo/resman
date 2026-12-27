@@ -1,0 +1,142 @@
+2026-12-27T05:17:14+0000 resman-report[480]: time=2026-12-27T05:17:14.869Z level=INFO msg="Report service listening" address=127.0.0.1:1975
+2026-12-27T05:17:15+0000 resman-report[492]: time=2026-12-27T05:17:15.277Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=login user=keeper account=keeper remote=127.0.0.1
+2026-12-27T05:17:15+0000 resman-report[480]: time=2026-12-27T05:17:15.277Z level=INFO msg="Sign-in accepted" account=keeper remote=127.0.0.1
+2026-12-27T05:17:22+0000 resman-report[480]: time=2026-12-27T05:17:22.095Z level=INFO msg="Report service stopped"
+2026-12-27T05:17:22+0000 resman-report[736]: time=2026-12-27T05:17:22.606Z level=INFO msg="Report service listening" address=127.0.0.1:1975
+2026-12-27T05:17:23+0000 resman-report[785]: time=2026-12-27T05:17:23.303Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=login user=keeper account=keeper remote=127.0.0.1
+2026-12-27T05:17:23+0000 resman-report[736]: time=2026-12-27T05:17:23.304Z level=INFO msg="Sign-in accepted" account=keeper remote=127.0.0.1
+2026-12-27T05:17:23+0000 resman-report[736]: time=2026-12-27T05:17:23.412Z level=INFO msg="Report service stopped"
+2026-12-27T05:17:24+0000 resman-report[843]: time=2026-12-27T05:17:24.463Z level=ERROR msg="Listener settings are not available. Check that resman runs and that REPORT_ALLOWED_GROUPS is set" error="the resman daemon is not reachable: Get \"http://resman/v1/listener\": dial unix /run/resman-report/daemon.sock: connect: no such file or directory"
+2026-12-27T05:17:34+0000 resman-report[1202]: time=2026-12-27T05:17:34.594Z level=ERROR msg="Listener settings are not available. Check that resman runs and that REPORT_ALLOWED_GROUPS is set" error="the resman daemon is not reachable: Get \"http://resman/v1/listener\": dial unix /run/resman-report/daemon.sock: connect: no such file or directory"
+2026-12-27T05:17:44+0000 resman-report[1585]: time=2026-12-27T05:17:44.861Z level=ERROR msg="Listener settings are not available. Check that resman runs and that REPORT_ALLOWED_GROUPS is set" error="the resman daemon is not reachable: Get \"http://resman/v1/listener\": dial unix /run/resman-report/daemon.sock: connect: no such file or directory"
+2026-12-27T05:17:55+0000 resman-report[1804]: time=2026-12-27T05:17:55.367Z level=INFO msg="Report service listening" address=127.0.0.1:1975
+2026-12-27T05:18:06+0000 resman-report[2091]: time=2026-12-27T05:18:06.599Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=login user=keeper account=keeper remote=127.0.0.1
+2026-12-27T05:18:06+0000 resman-report[1804]: time=2026-12-27T05:18:06.599Z level=INFO msg="Sign-in accepted" account=keeper remote=127.0.0.1
+2026-12-27T05:18:07+0000 resman-report[2117]: time=2026-12-27T05:18:07.119Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=login user=locked account=locked remote=127.0.0.1
+2026-12-27T05:18:07+0000 resman-report[1804]: time=2026-12-27T05:18:07.119Z level=INFO msg="Sign-in accepted" account=locked remote=127.0.0.1
+2026-12-27T05:18:07+0000 resman-report[2130]: time=2026-12-27T05:18:07.600Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=login user=expired account=expired remote=127.0.0.1
+2026-12-27T05:18:07+0000 resman-report[1804]: time=2026-12-27T05:18:07.600Z level=INFO msg="Sign-in accepted" account=expired remote=127.0.0.1
+2026-12-27T05:18:08+0000 resman-report[2156]: time=2026-12-27T05:18:08.066Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=login user=leaver account=leaver remote=127.0.0.1
+2026-12-27T05:18:08+0000 resman-report[1804]: time=2026-12-27T05:18:08.066Z level=INFO msg="Sign-in accepted" account=leaver remote=127.0.0.1
+2026-12-27T05:18:11+0000 resman-report[2239]: pam_unix(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1  user=dana
+2026-12-27T05:18:11+0000 resman-report[2239]: pam_sss(resman-report:auth): authentication success; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1 user=dana
+2026-12-27T05:18:11+0000 resman-report[2239]: time=2026-12-27T05:18:11.370Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=login user=dana account=dana remote=127.0.0.1
+2026-12-27T05:18:11+0000 resman-report[1804]: time=2026-12-27T05:18:11.370Z level=INFO msg="Sign-in accepted" account=dana remote=127.0.0.1
+2026-12-27T05:18:11+0000 resman-report[2260]: pam_unix(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1  user=dana
+2026-12-27T05:18:11+0000 resman-report[2260]: pam_sss(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1 user=dana
+2026-12-27T05:18:11+0000 resman-report[2260]: pam_sss(resman-report:auth): received for user dana: 7 (Authentication failure)
+2026-12-27T05:18:13+0000 resman-report[2260]: time=2026-12-27T05:18:13.799Z level=WARN msg="Report access checked" outcome=refused reason="refused by the PAM service: authentication: Authentication failure" operation=login user=dana account="" remote=127.0.0.1
+2026-12-27T05:18:13+0000 resman-report[1804]: time=2026-12-27T05:18:13.799Z level=WARN msg="Sign-in refused" account=dana remote=127.0.0.1
+2026-12-27T05:18:21+0000 resman-report[2447]: pam_unix(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1  user=keeper
+2026-12-27T05:18:21+0000 resman-report[2447]: pam_sss(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1 user=keeper
+2026-12-27T05:18:21+0000 resman-report[2447]: pam_sss(resman-report:auth): received for user keeper: 10 (User not known to the underlying authentication module)
+2026-12-27T05:18:23+0000 resman-report[2447]: time=2026-12-27T05:18:23.619Z level=WARN msg="Report access checked" outcome=refused reason="refused by the PAM service: authentication: Authentication failure" operation=login user=keeper account="" remote=127.0.0.1
+2026-12-27T05:18:23+0000 resman-report[1804]: time=2026-12-27T05:18:23.620Z level=WARN msg="Sign-in refused" account=keeper remote=127.0.0.1
+2026-12-27T05:18:31+0000 resman-report[1804]: time=2026-12-27T05:18:31.312Z level=WARN msg="Sign-in refused" account=nopass remote=127.0.0.1 reason="a field is empty, too long or malformed"
+2026-12-27T05:18:31+0000 resman-report[2630]: pam_unix(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1  user=nopass
+2026-12-27T05:18:31+0000 resman-report[2630]: pam_sss(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1 user=nopass
+2026-12-27T05:18:31+0000 resman-report[2630]: pam_sss(resman-report:auth): received for user nopass: 10 (User not known to the underlying authentication module)
+2026-12-27T05:18:33+0000 resman-report[2630]: time=2026-12-27T05:18:33.373Z level=WARN msg="Report access checked" outcome=refused reason="refused by the PAM service: authentication: Authentication failure" operation=login user=nopass account="" remote=127.0.0.1
+2026-12-27T05:18:33+0000 resman-report[1804]: time=2026-12-27T05:18:33.373Z level=WARN msg="Sign-in refused" account=nopass remote=127.0.0.1
+2026-12-27T05:18:41+0000 resman-report[2809]: pam_unix(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1  user=locked
+2026-12-27T05:18:41+0000 resman-report[2809]: pam_sss(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1 user=locked
+2026-12-27T05:18:41+0000 resman-report[2809]: pam_sss(resman-report:auth): received for user locked: 10 (User not known to the underlying authentication module)
+2026-12-27T05:18:43+0000 resman-report[2809]: time=2026-12-27T05:18:43.081Z level=WARN msg="Report access checked" outcome=refused reason="refused by the PAM service: authentication: Authentication failure" operation=login user=locked account="" remote=127.0.0.1
+2026-12-27T05:18:43+0000 resman-report[1804]: time=2026-12-27T05:18:43.081Z level=WARN msg="Sign-in refused" account=locked remote=127.0.0.1
+2026-12-27T05:18:51+0000 resman-report[2982]: pam_unix(resman-report:account): account expired has expired (account expired)
+2026-12-27T05:18:51+0000 resman-report[2982]: time=2026-12-27T05:18:51.369Z level=WARN msg="Report access checked" outcome=refused reason="refused by the PAM service: account management: Authentication failure" operation=login user=expired account="" remote=127.0.0.1
+2026-12-27T05:18:51+0000 resman-report[1804]: time=2026-12-27T05:18:51.370Z level=WARN msg="Sign-in refused" account=expired remote=127.0.0.1
+2026-12-27T05:19:01+0000 resman-report[3168]: time=2026-12-27T05:19:01.371Z level=WARN msg="Report access checked" outcome=refused reason="the account is in no allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=login user=outsider account="" remote=127.0.0.1
+2026-12-27T05:19:01+0000 resman-report[1804]: time=2026-12-27T05:19:01.371Z level=WARN msg="Sign-in refused" account=outsider remote=127.0.0.1
+2026-12-27T05:19:11+0000 resman-report[3368]: pam_unix(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1  user=guessed
+2026-12-27T05:19:11+0000 resman-report[3367]: pam_unix(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1  user=guessed
+2026-12-27T05:19:11+0000 resman-report[3368]: pam_sss(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1 user=guessed
+2026-12-27T05:19:11+0000 resman-report[3368]: pam_sss(resman-report:auth): received for user guessed: 10 (User not known to the underlying authentication module)
+2026-12-27T05:19:11+0000 resman-report[3367]: pam_sss(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1 user=guessed
+2026-12-27T05:19:11+0000 resman-report[3367]: pam_sss(resman-report:auth): received for user guessed: 10 (User not known to the underlying authentication module)
+2026-12-27T05:19:12+0000 resman-report[3370]: pam_unix(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1  user=guessed
+2026-12-27T05:19:12+0000 resman-report[3370]: pam_sss(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1 user=guessed
+2026-12-27T05:19:12+0000 resman-report[3370]: pam_sss(resman-report:auth): received for user guessed: 10 (User not known to the underlying authentication module)
+2026-12-27T05:19:12+0000 resman-report[3369]: pam_unix(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1  user=guessed
+2026-12-27T05:19:12+0000 resman-report[3369]: pam_sss(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1 user=guessed
+2026-12-27T05:19:12+0000 resman-report[3369]: pam_sss(resman-report:auth): received for user guessed: 10 (User not known to the underlying authentication module)
+2026-12-27T05:19:13+0000 resman-report[3367]: time=2026-12-27T05:19:13.890Z level=WARN msg="Report access checked" outcome=refused reason="refused by the PAM service: authentication: Authentication failure" operation=login user=guessed account="" remote=127.0.0.1
+2026-12-27T05:19:13+0000 resman-report[3368]: time=2026-12-27T05:19:13.890Z level=WARN msg="Report access checked" outcome=refused reason="refused by the PAM service: authentication: Authentication failure" operation=login user=guessed account="" remote=127.0.0.1
+2026-12-27T05:19:13+0000 resman-report[1804]: time=2026-12-27T05:19:13.891Z level=WARN msg="Sign-in refused" account=guessed remote=127.0.0.1
+2026-12-27T05:19:13+0000 resman-report[1804]: time=2026-12-27T05:19:13.891Z level=WARN msg="Sign-in refused" account=guessed remote=127.0.0.1
+2026-12-27T05:19:14+0000 resman-report[3369]: time=2026-12-27T05:19:14.099Z level=WARN msg="Report access checked" outcome=refused reason="refused by the PAM service: authentication: Authentication failure" operation=login user=guessed account="" remote=127.0.0.1
+2026-12-27T05:19:14+0000 resman-report[1804]: time=2026-12-27T05:19:14.102Z level=WARN msg="Sign-in refused" account=guessed remote=127.0.0.1
+2026-12-27T05:19:14+0000 resman-report[3370]: time=2026-12-27T05:19:14.226Z level=WARN msg="Report access checked" outcome=refused reason="refused by the PAM service: authentication: Authentication failure" operation=login user=guessed account="" remote=127.0.0.1
+2026-12-27T05:19:14+0000 resman-report[1804]: time=2026-12-27T05:19:14.226Z level=WARN msg="Sign-in refused" account=guessed remote=127.0.0.1
+2026-12-27T05:19:16+0000 resman-report[3474]: pam_unix(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1  user=guessed
+2026-12-27T05:19:16+0000 resman-report[3474]: pam_sss(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1 user=guessed
+2026-12-27T05:19:16+0000 resman-report[3474]: pam_sss(resman-report:auth): received for user guessed: 10 (User not known to the underlying authentication module)
+2026-12-27T05:19:16+0000 resman-report[1804]: time=2026-12-27T05:19:16.663Z level=WARN msg="Sign-in throttled" account=guessed remote=127.0.0.1 wait=607.043543ms
+2026-12-27T05:19:18+0000 resman-report[3474]: time=2026-12-27T05:19:18.177Z level=WARN msg="Report access checked" outcome=refused reason="refused by the PAM service: authentication: Authentication failure" operation=login user=guessed account="" remote=127.0.0.1
+2026-12-27T05:19:18+0000 resman-report[1804]: time=2026-12-27T05:19:18.177Z level=WARN msg="Sign-in refused" account=guessed remote=127.0.0.1
+2026-12-27T05:19:21+0000 resman-report[3558]: time=2026-12-27T05:19:21.599Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=login user=guessed account=guessed remote=127.0.0.1
+2026-12-27T05:19:21+0000 resman-report[1804]: time=2026-12-27T05:19:21.600Z level=INFO msg="Sign-in accepted" account=guessed remote=127.0.0.1
+2026-12-27T05:19:26+0000 resman-report[3680]: pam_unix(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1  user=keeper
+2026-12-27T05:19:26+0000 resman-report[3680]: pam_sss(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1 user=keeper
+2026-12-27T05:19:26+0000 resman-report[3680]: pam_sss(resman-report:auth): received for user keeper: 10 (User not known to the underlying authentication module)
+2026-12-27T05:19:26+0000 resman-report[1804]: time=2026-12-27T05:19:26.364Z level=ERROR msg="Sign-in unavailable" account=keeper remote=127.0.0.1 error="ask the authentication service: the message is incomplete"
+2026-12-27T05:19:26+0000 resman-report[3698]: time=2026-12-27T05:19:26.775Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=login user=keeper account=keeper remote=127.0.0.1
+2026-12-27T05:19:26+0000 resman-report[1804]: time=2026-12-27T05:19:26.776Z level=INFO msg="Sign-in accepted" account=keeper remote=127.0.0.1
+2026-12-27T05:19:32+0000 resman-report[1804]: time=2026-12-27T05:19:32.000Z level=WARN msg="ResMan is not reachable" error="the resman daemon is not reachable: Get \"http://resman/v1/status\": dial unix /run/resman-report/daemon.sock: connect: no such file or directory"
+2026-12-27T05:19:32+0000 resman-report[3854]: time=2026-12-27T05:19:32.294Z level=ERROR msg="Report access checked" outcome=unavailable reason="read the access policy: the resman daemon is not reachable: Get \"http://resman/v1/access-policy\": dial unix /run/resman-report/daemon.sock: connect: no such file or directory" operation=login user=keeper account="" remote=127.0.0.1
+2026-12-27T05:19:32+0000 resman-report[1804]: time=2026-12-27T05:19:32.294Z level=ERROR msg="Sign-in unavailable" account=keeper remote=127.0.0.1 error="the access check was unavailable; the journal of resman-report-auth@ has the reason"
+2026-12-27T05:19:37+0000 resman-report[1804]: time=2026-12-27T05:19:37.010Z level=INFO msg="ResMan is reachable again"
+2026-12-27T05:23:18+0000 resman-report[7838]: time=2026-12-27T05:23:18.406Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=recheck user=keeper account=keeper remote=127.0.0.1
+2026-12-27T05:23:18+0000 resman-report[7861]: time=2026-12-27T05:23:18.758Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=recheck user=dana account=dana remote=127.0.0.1
+2026-12-27T05:23:23+0000 resman-report[7979]: time=2026-12-27T05:23:23.710Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=recheck user=locked account=locked remote=127.0.0.1
+2026-12-27T05:23:28+0000 resman-report[8095]: pam_unix(resman-report-recheck:account): account expired has expired (account expired)
+2026-12-27T05:23:28+0000 resman-report[8095]: pam_sss(resman-report-recheck:account): Access denied for user expired: 10 (User not known to the underlying authentication module)
+2026-12-27T05:23:28+0000 resman-report[8095]: time=2026-12-27T05:23:28.700Z level=WARN msg="Report access checked" outcome=refused reason="refused by the PAM service: account management: User account has expired" operation=recheck user=expired account="" remote=127.0.0.1
+2026-12-27T05:23:28+0000 resman-report[1804]: time=2026-12-27T05:23:28.700Z level=WARN msg="Session ended" account=expired remote=127.0.0.1 reason="the account was refused"
+2026-12-27T05:23:34+0000 resman-report[8213]: time=2026-12-27T05:23:34.006Z level=WARN msg="Report access checked" outcome=refused reason="the account is in no allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=recheck user=leaver account="" remote=127.0.0.1
+2026-12-27T05:23:34+0000 resman-report[1804]: time=2026-12-27T05:23:34.007Z level=WARN msg="Session ended" account=leaver remote=127.0.0.1 reason="the account was refused"
+2026-12-27T05:23:38+0000 resman-report[8317]: pam_unix(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1  user=dana
+2026-12-27T05:23:38+0000 resman-report[8317]: pam_sss(resman-report:auth): Request to sssd failed. Connection refused
+2026-12-27T05:23:41+0000 resman-report[8317]: time=2026-12-27T05:23:41.343Z level=WARN msg="Report access checked" outcome=refused reason="refused by the PAM service: authentication: Authentication failure" operation=login user=dana account="" remote=127.0.0.1
+2026-12-27T05:23:41+0000 resman-report[1804]: time=2026-12-27T05:23:41.343Z level=WARN msg="Sign-in refused" account=dana remote=127.0.0.1
+2026-12-27T05:23:43+0000 resman-report[8394]: time=2026-12-27T05:23:43.806Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; failed lookups: look up group \"no-such-group\": user: lookup groupname no-such-group: connection refused" operation=login user=keeper account=keeper remote=127.0.0.1
+2026-12-27T05:23:43+0000 resman-report[1804]: time=2026-12-27T05:23:43.807Z level=INFO msg="Sign-in accepted" account=keeper remote=127.0.0.1
+2026-12-27T05:23:51+0000 resman-report[8627]: pam_sss(resman-report-recheck:account): Request to sssd failed. Connection refused
+2026-12-27T05:23:51+0000 resman-report[8627]: time=2026-12-27T05:23:51.208Z level=ERROR msg="Report access checked" outcome=unavailable reason="PAM account management: Authentication service cannot retrieve authentication info" operation=recheck user=dana account="" remote=127.0.0.1
+2026-12-27T05:23:51+0000 resman-report[1804]: time=2026-12-27T05:23:51.208Z level=ERROR msg="Session check unavailable" account=dana remote=127.0.0.1 last_accepted=2026-12-27T05:23:18.758Z error="the access check was unavailable; the journal of resman-report-auth@ has the reason"
+2026-12-27T05:24:04+0000 resman-report[9082]: time=2026-12-27T05:24:04.793Z level=INFO msg="Report service listening" address=127.0.0.1:1975
+2026-12-27T05:24:05+0000 resman-report[9107]: time=2026-12-27T05:24:05.265Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=login user=keeper account=keeper remote=127.0.0.1
+2026-12-27T05:24:05+0000 resman-report[9082]: time=2026-12-27T05:24:05.265Z level=INFO msg="Sign-in accepted" account=keeper remote=127.0.0.1
+2026-12-27T05:24:05+0000 resman-report[9133]: pam_unix(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1  user=dana
+2026-12-27T05:24:05+0000 resman-report[9133]: pam_sss(resman-report:auth): authentication success; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1 user=dana
+2026-12-27T05:24:05+0000 resman-report[9133]: time=2026-12-27T05:24:05.689Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=login user=dana account=dana remote=127.0.0.1
+2026-12-27T05:24:05+0000 resman-report[9082]: time=2026-12-27T05:24:05.689Z level=INFO msg="Sign-in accepted" account=dana remote=127.0.0.1
+2026-12-27T05:24:46+0000 resman-report[10159]: time=2026-12-27T05:24:46.476Z level=WARN msg="Report access checked" outcome=refused reason="the account is in no allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=recheck user=keeper account="" remote=127.0.0.1
+2026-12-27T05:24:46+0000 resman-report[9082]: time=2026-12-27T05:24:46.476Z level=WARN msg="Session ended" account=keeper remote=127.0.0.1 reason="the account was refused"
+2026-12-27T05:24:46+0000 resman-report[10172]: time=2026-12-27T05:24:46.770Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=recheck user=dana account=dana remote=127.0.0.1
+2026-12-27T05:24:47+0000 resman-report[10199]: time=2026-12-27T05:24:47.194Z level=WARN msg="Report access checked" outcome=refused reason="the account is in no allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=login user=keeper account="" remote=127.0.0.1
+2026-12-27T05:24:47+0000 resman-report[9082]: time=2026-12-27T05:24:47.194Z level=WARN msg="Sign-in refused" account=keeper remote=127.0.0.1
+2026-12-27T05:24:52+0000 resman-report[10278]: time=2026-12-27T05:24:52.503Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=login user=keeper account=keeper remote=127.0.0.1
+2026-12-27T05:24:52+0000 resman-report[9082]: time=2026-12-27T05:24:52.503Z level=INFO msg="Sign-in accepted" account=keeper remote=127.0.0.1
+2026-12-27T05:24:55+0000 resman-report[10362]: time=2026-12-27T05:24:55.567Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=login user=locker account=locker remote=127.0.0.1
+2026-12-27T05:24:55+0000 resman-report[9082]: time=2026-12-27T05:24:55.567Z level=INFO msg="Sign-in accepted" account=locker remote=127.0.0.1
+2026-12-27T05:24:56+0000 resman-report[10375]: pam_unix(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1  user=locker
+2026-12-27T05:24:56+0000 resman-report[10375]: pam_sss(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1 user=locker
+2026-12-27T05:24:56+0000 resman-report[10375]: pam_sss(resman-report:auth): received for user locker: 10 (User not known to the underlying authentication module)
+2026-12-27T05:24:57+0000 resman-report[10375]: time=2026-12-27T05:24:57.881Z level=WARN msg="Report access checked" outcome=refused reason="refused by the PAM service: authentication: Permission denied" operation=login user=locker account="" remote=127.0.0.1
+2026-12-27T05:24:57+0000 resman-report[9082]: time=2026-12-27T05:24:57.881Z level=WARN msg="Sign-in refused" account=locker remote=127.0.0.1
+2026-12-27T05:25:01+0000 resman-report[10452]: pam_unix(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1  user=locker
+2026-12-27T05:25:01+0000 resman-report[10452]: pam_sss(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1 user=locker
+2026-12-27T05:25:01+0000 resman-report[10452]: pam_sss(resman-report:auth): received for user locker: 10 (User not known to the underlying authentication module)
+2026-12-27T05:25:03+0000 resman-report[10452]: time=2026-12-27T05:25:03.586Z level=WARN msg="Report access checked" outcome=refused reason="refused by the PAM service: authentication: Permission denied" operation=login user=locker account="" remote=127.0.0.1
+2026-12-27T05:25:03+0000 resman-report[9082]: time=2026-12-27T05:25:03.586Z level=WARN msg="Sign-in refused" account=locker remote=127.0.0.1
+2026-12-27T05:25:06+0000 resman-report[10529]: pam_unix(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1  user=locker
+2026-12-27T05:25:06+0000 resman-report[10529]: pam_sss(resman-report:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=127.0.0.1 user=locker
+2026-12-27T05:25:06+0000 resman-report[10529]: pam_sss(resman-report:auth): received for user locker: 10 (User not known to the underlying authentication module)
+2026-12-27T05:25:06+0000 resman-report[10529]: pam_faillock(resman-report:auth): Consecutive login failures for user locker account temporarily locked
+2026-12-27T05:25:07+0000 resman-report[10529]: time=2026-12-27T05:25:07.768Z level=WARN msg="Report access checked" outcome=refused reason="refused by the PAM service: authentication: Permission denied" operation=login user=locker account="" remote=127.0.0.1
+2026-12-27T05:25:07+0000 resman-report[9082]: time=2026-12-27T05:25:07.768Z level=WARN msg="Sign-in refused" account=locker remote=127.0.0.1
+2026-12-27T05:25:12+0000 resman-report[10612]: time=2026-12-27T05:25:12.358Z level=WARN msg="Report access checked" outcome=refused reason="refused by the PAM service: authentication: Authentication failure" operation=login user=locker account="" remote=127.0.0.1
+2026-12-27T05:25:12+0000 resman-report[9082]: time=2026-12-27T05:25:12.358Z level=WARN msg="Sign-in refused" account=locker remote=127.0.0.1
+2026-12-27T05:25:16+0000 resman-report[10690]: time=2026-12-27T05:25:16.196Z level=INFO msg="Report access checked" outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"no-such-group\"]" operation=login user=locker account=locker remote=127.0.0.1
+2026-12-27T05:25:16+0000 resman-report[9082]: time=2026-12-27T05:25:16.197Z level=INFO msg="Sign-in accepted" account=locker remote=127.0.0.1

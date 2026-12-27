@@ -1,0 +1,15 @@
+os="Debian GNU/Linux 12 (bookworm)"
+kernel=6.12.0-208.112.5.4.el9uek.x86_64
+systemd=systemd 252 (252.39-1~deb12u2)
+cgroup=cgroup2fs
+cgroup_controllers=cpuset cpu io memory hugetlb pids misc
+selinux=disabled
+package=libpam-modules 1.5.2-6+deb12u3
+package=resman 1.43.1-6
+package=resman-report 1.43.1-6
+package=sssd-ldap 2.8.2-4+deb12u2
+package=systemd 252.39-1~deb12u2
+policy_rc_d=absent
+auth_capabilities=cap_chown cap_dac_override cap_audit_write
+web_capabilities=
+configuration=POLLING_INTERVAL=5 MIN_ACTIVE_TIME=5 CPU_THRESHOLD=5 CPU_RELEASE_THRESHOLD=2 CPU_THRESHOLD_DURATION=0 RAM_LIMIT_ENABLED=true RAM_THRESHOLD=2 RAM_RELEASE_THRESHOLD=1 RAM_QUOTA_PER_USER=640M SYSTEM_UID_MIN=950 SYSTEM_UID_MAX=950 USER_INCLUDE_LIST=burner IGNORE_SYSTEM_LOAD=true REPORT_ALLOWED_GROUPS=viewers,dir-viewers,no-such-group METRICS_DB_ENABLED=true 

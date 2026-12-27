@@ -32,8 +32,9 @@ Each directory holds the RPM files of the three Enterprise Linux releases, the D
   archives, 4 CPUs, 5 GiB of free memory and less than 26 GiB of memory in all: the load must
   exceed 2 % of it.
 
-The guests run one after another, so that a run loads the host little. It takes about 40 minutes. More than five minutes are the
-real interval between two checks of a session; other scenarios run in that time.
+The guests run one after another, so that a run loads the host little. It takes about 40 minutes.
+More than five minutes of each guest are the real interval between two checks of a session; other
+scenarios run in that time.
 
 ## What it may touch
 
@@ -92,23 +93,16 @@ scenarios search the journal, `/var/log` and the evidence for them.
 
 ## Retained evidence
 
-One archive is retained: [`r20261226181736`](evidence/r20261226181736/matrix.tsv), an upgrade from
-1.43.1-2 to 1.43.1-3 on 2026-12-26. The result is PASS: 30 scenarios in each of Rocky Linux 8, 9 and
-10 and Debian 12, in 515 seconds with the images built already. `host.txt` has the kernel, the
-cgroup setup and the limits of the guests.
+One archive is retained: [`r20261227044556`](evidence/r20261227044556/matrix.tsv), an upgrade from
+1.43.1-4 to 1.43.1-6 on 2026-12-27. The result is PASS: 30 scenarios in each of Rocky Linux 8, 9 and
+10 and Debian 12, in 2,368 seconds with the images built in the same run. `host.txt` has the kernel,
+the cgroup setup and the limits of the guests.
 
 `request.txt` has the digests of the packages, of the base images and of the harness. Its `revision`
-is only the `HEAD` of the checkout from which the harness ran, not a statement of the packages:
-
-- The packages 1.43.1-3 were built from a staged copy of revision `26f84a4` in which `RELEASE` and
-  the `Release` of the RPM were set to 3. The commit itself says 1. They are identified by their
-  digests, and are not packages of a release.
-- The digests of `run.sh` and `guest.sh` are those of commit `7cbc77e`, the harness that ran. Both
-  files were changed after the run, and the changed version has not run in a guest. The results
-  still hold: the packages and the other files of the harness are the same; the changes of `run.sh`
-  concern the directory, the end of a run and kept images, not a scenario; and those of `guest.sh`
-  only make conditions stricter. `host_test.sh` asks the stricter conditions of the retained
-  journals, and they hold in all four guests.
+is only the `HEAD` of the checkout from which the harness ran, not a statement of the packages. The
+harness is that of commit `a4638d0`. The packages 1.43.1-6 were built from a staged copy of revision
+`0f2b249` in which `RELEASE` and the `Release` of the RPM were set to 6. The commit itself says 1.
+They are identified by their digests, and are not packages of a release.
 
 What the run showed besides:
 
@@ -119,9 +113,7 @@ What the run showed besides:
 
 `host_test.sh` checks that the archive is intact and that its matrix follows from its results.
 
-An earlier complete run failed on Rocky Linux 8 and is not retained. `curl` of Enterprise
-Linux 8 and 9 can wait for its whole time limit when a peer closes the connection first, so
-`checks.py` now makes these connections itself. In that run a process of the limited user outside
-of its slice also made ResMan withdraw the memory limits of the user for five seconds, and the
-harness now uses another account. One start of the daemon there lost its first control cycle to a
-process that ended while it was read ("UID not found"); the retained run does not show it.
+The run before it, with the same packages, is not retained. Its only failure was `undisturbed` on
+Rocky Linux 8, with "no sample of the limits": the window between the start of enforcement and the
+upgrade fell between two samples. All 391 samples of that guest showed the expected limits. A window
+now opens only once a sample was taken in it.
