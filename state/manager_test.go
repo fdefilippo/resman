@@ -544,7 +544,7 @@ func TestControlCyclePipelineContinuesOnlyAfterDeferredEnforcementFailure(t *tes
 		{
 			name:         "collection failure remains fatal",
 			failingStage: "collect_metrics",
-			wantVisited:  []string{"reconcile_cpu_points", "check_blackout", "collect_metrics"},
+			wantVisited:  []string{"check_blackout", "reconcile_cpu_points", "collect_metrics"},
 		},
 	}
 
@@ -1276,7 +1276,7 @@ func TestCollectSystemMetricsKeepsExcludedUsageOutOfEveryDecisionAggregate(t *te
 	if err != nil {
 		t.Fatalf("first collectSystemMetrics() error: %v", err)
 	}
-	manager.prevIOTime = time.Now().Add(-time.Second)
+	manager.decisionIO[1000] = decisionIOUser{username: "alice", eligibleAt: time.Now().Add(-time.Second)}
 	collector.allUserMetrics[1000].IOReadBytes += 1 << 30
 	second, err := manager.collectSystemMetrics()
 	if err != nil {
@@ -1300,15 +1300,13 @@ func TestManagerUpdateConfigResetsIODecisionBaselineOnProcessPolicyChange(t *tes
 	if err != nil {
 		t.Fatalf("NewManager() error: %v", err)
 	}
-	manager.previousIOEligibleUsers[1000] = struct{}{}
-	manager.prevIOTime = time.Now()
+	manager.decisionIO = map[int]decisionIOUser{1000: {eligibleAt: time.Now()}}
 
 	reloaded := config.DefaultConfig()
 	reloaded.ProcessExcludeList = []string{"^stress$"}
 	manager.UpdateConfig(reloaded)
-	if len(manager.previousIOEligibleUsers) != 0 || !manager.prevIOTime.IsZero() {
-		t.Fatalf("I/O baseline after process-policy reload = %v at %v, want empty",
-			manager.previousIOEligibleUsers, manager.prevIOTime)
+	if !manager.decisionIO[1000].eligibleAt.IsZero() {
+		t.Fatal("retained rate endpoint after process-policy reload")
 	}
 }
 

@@ -60,12 +60,14 @@ func (m *Manager) makeDecision(metrics *SystemMetrics) (string, string) {
 	cpuHostPercent, cpuMeasurable := eligibleHostCPUPercent(metrics)
 	cpuExceeded := cpuMeasurable && cpuHostPercent >= float64(cpuThreshold)
 
-	ramExceeded := false
-	ramCoverageIncomplete := cfg.RAMEnabled && metrics.RAMEligibleUnavailableProcesses > 0
-	if cfg.RAMEnabled && cfg.RAMThreshold > 0 && metrics.TotalMemoryMB > 0 {
-		limitedRAMMB := float64(metrics.RAMEligibleUsageBytes) / (1024 * 1024)
-		ramPercent := (limitedRAMMB / metrics.TotalMemoryMB) * 100
-		ramExceeded = ramPercent >= float64(cfg.RAMThreshold)
+	// Known process usage is a lower bound. Only a complete measurement
+	// with a valid host denominator can prove the release condition.
+	ramCoverageIncomplete := cfg.RAMEnabled && (metrics.TotalMemoryMB <= 0 || metrics.RAMEligibleUnavailableProcesses > 0)
+	ramExceeded, ramBelow := false, !cfg.RAMEnabled
+	if cfg.RAMEnabled && metrics.TotalMemoryMB > 0 {
+		ramPercent := float64(metrics.RAMEligibleUsageBytes) / (1024 * 1024) / metrics.TotalMemoryMB * 100
+		ramExceeded = cfg.RAMThreshold > 0 && ramPercent >= float64(cfg.RAMThreshold)
+		ramBelow = !ramCoverageIncomplete && ramPercent < float64(cfg.RAMReleaseThreshold)
 	}
 
 	ioPolicy := cfg.GetIODecisionPolicy()
@@ -112,13 +114,6 @@ func (m *Manager) makeDecision(metrics *SystemMetrics) (string, string) {
 
 	// Evaluate release thresholds independently for every resource.
 	cpuBelow := cpuMeasurable && cpuHostPercent < float64(cpuReleaseThreshold)
-
-	ramBelow := true
-	if cfg.RAMEnabled && cfg.RAMReleaseThreshold > 0 && metrics.TotalMemoryMB > 0 {
-		limitedRAMMB := float64(metrics.RAMEligibleUsageBytes) / (1024 * 1024)
-		ramPercent := (limitedRAMMB / metrics.TotalMemoryMB) * 100
-		ramBelow = ramPercent < float64(cfg.RAMReleaseThreshold)
-	}
 
 	ioReleasePressure := evaluateIOReleasePressure(ioPolicy, metrics, ioPolicy.ReleaseThreshold)
 	ioBelow := !ioCoverageIncomplete && !ioReleasePressure.exceeded()
@@ -305,6 +300,9 @@ func measureCPULoadAttribution(metrics *SystemMetrics) cpuLoadAttribution {
 }
 
 func ramCoverageReason(metrics *SystemMetrics, consequence string) string {
+	if metrics.TotalMemoryMB <= 0 {
+		return "Host RAM capacity unavailable; " + consequence
+	}
 	return fmt.Sprintf("RAM coverage incomplete for %d enforceable processes; %s", metrics.RAMEligibleUnavailableProcesses, consequence)
 }
 
@@ -397,20 +395,11 @@ func (m *Manager) executeDecision(decision string, metrics *SystemMetrics) error
 	if m.enforcementStatus.Mode == cgroup.EnforcementModeSystemdNative {
 		switch decision {
 		case "ACTIVATE_LIMITS":
-			return m.activateSystemdEnforcement(metrics)
+			return m.reconcileSystemdEnforcement(metrics, cgroup.EnforcementPolicyIntentActivate)
 		case "DEACTIVATE_LIMITS":
 			return m.restoreSystemdCPUPoints(context.Background())
 		case "MAINTAIN_CURRENT_STATE":
-			// The first control-cycle stage already reconciled topology and
-			// capacity for CPU. Resource authority depends on the freshly
-			// collected per-resource eligible sets and is reconciled here.
-			m.mu.RLock()
-			resourcesRequested := m.systemdResourcesRequested
-			m.mu.RUnlock()
-			if resourcesRequested {
-				return m.reconcileSystemdResources(context.Background(), metrics, m.GetConfig())
-			}
-			return nil
+			return m.reconcileSystemdEnforcement(metrics, cgroup.EnforcementPolicyIntentMaintain)
 		default:
 			return fmt.Errorf("unknown decision '%s': expected ACTIVATE_LIMITS, DEACTIVATE_LIMITS, or MAINTAIN_CURRENT_STATE", decision)
 		}

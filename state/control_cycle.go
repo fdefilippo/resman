@@ -55,8 +55,8 @@ type controlCycleStage struct {
 }
 
 var defaultControlCyclePipeline = []controlCycleStage{
-	{name: resmanmetrics.StageReconcileCPUPoints, run: (*Manager).stageReconcileCPUPoints, continueAfterError: true},
 	{name: resmanmetrics.StageCheckBlackout, run: (*Manager).stageCheckBlackout},
+	{name: resmanmetrics.StageReconcileCPUPoints, run: (*Manager).stageReconcileCPUPoints, continueAfterError: true},
 	{name: resmanmetrics.StageCollectMetrics, run: (*Manager).stageCollectMetrics},
 	{name: resmanmetrics.StageReconcileIOWeights, run: (*Manager).stageReconcileIODeviceWeights, continueAfterError: true},
 	{name: resmanmetrics.StageMakeDecision, run: (*Manager).stageMakeDecision},
@@ -263,10 +263,11 @@ func (m *Manager) stageCheckBlackout(run *controlCycleContext) error {
 		m.prometheusExporter.ObserveDecisionSuspension(until)
 	}
 	if nextEnd != nil {
-		m.mu.RLock()
-		limitsNeedDeactivation := m.limitsActive || m.resourceLimitsActive || len(m.activeUsers) > 0 || len(m.resourceLimits) > 0 || m.ioWeightStatus.Programmed
-		m.mu.RUnlock()
-		if limitsNeedDeactivation {
+		// Suspend before applying a recovered plan. Pressure before blackout
+		// cannot establish a continuous threshold crossing.
+		m.thresholdTracker.Reset()
+		m.ioThresholdTracker.Reset()
+		if m.needsDeactivation() {
 			if err := m.deactivateLimits(); err != nil {
 				return fmt.Errorf("failed to deactivate limits for blackout (cycle %d): %w", run.cycleID, err)
 			}
@@ -614,13 +615,14 @@ func (m *Manager) collectSystemMetricsForPurpose(decisionSample bool) (*SystemMe
 	// Decision samples own temporal enforcement state. Observation refreshes use
 	// a separate stream and cannot populate or advance the decision stream.
 	var allUserMetrics map[int]*resmanmetrics.UserMetrics
+	var scanErr error
+	var nextIO map[int]decisionIOUser
 	if decisionSample {
 		allUserMetrics = m.metricsCollector.GetAllUserMetricsForDecision()
 		if diagnostics, ok := m.metricsCollector.(resmanmetrics.DecisionProcessDiagnostics); ok {
-			if err := diagnostics.DecisionProcessScanError(); err != nil {
-				return nil, fmt.Errorf("authoritative process decision sample unavailable: %w", err)
-			}
+			scanErr = diagnostics.DecisionProcessScanError()
 		}
+		nextIO = make(map[int]decisionIOUser, len(allUserMetrics))
 	} else {
 		allUserMetrics = m.metricsCollector.GetAllUserMetrics()
 	}
@@ -661,6 +663,7 @@ func (m *Manager) collectSystemMetricsForPurpose(decisionSample bool) (*SystemMe
 			IOWriteOps:                             um.IOWriteOps,
 			ExecutableIdentityUnavailableProcesses: um.ExecutableIdentityUnavailableProcesses,
 			IOUnavailableProcesses:                 um.IOUnavailableProcesses,
+			IOSampledAt:                            um.IOSampledAt,
 			ObservedIODelta:                        um.ObservedIODelta,
 			IOCountersUnavailable:                  um.IOCountersUnavailable,
 			MemoryUnavailableProcesses:             um.MemoryUnavailableProcesses,
@@ -682,14 +685,19 @@ func (m *Manager) collectSystemMetricsForPurpose(decisionSample bool) (*SystemMe
 		if corrected.EligibleForIO {
 			metrics.IOEligibleUsers = append(metrics.IOEligibleUsers, uid)
 			metrics.IOEligibleUnavailableProcesses += um.EnforceableUsage.IOUnavailableProcesses
-			if decisionSample && !m.prevIOTime.IsZero() {
-				if _, wasEligible := m.previousIOEligibleUsers[uid]; wasEligible {
-					rates := calculateIOByteRates(um.EnforceableUsage.IODelta, sampleTime.Sub(m.prevIOTime))
-					metrics.IOEligibleReadBPS += rates.readBytes
-					metrics.IOEligibleWriteBPS += rates.writeBytes
-				}
-			}
 		}
+		if decisionSample {
+			nextIO[uid] = metrics.advanceDecisionIO(corrected, m.decisionIO[uid])
+		}
+	}
+	// The collector has consumed every surviving PID's counter, even when a
+	// peer failed or a later stage rejects this cycle. Commit the matching
+	// endpoints now. A scan that could not enumerate any PIDs consumed none.
+	if decisionSample && (scanErr == nil || len(nextIO) > 0) {
+		m.decisionIO = nextIO
+	}
+	if scanErr != nil {
+		return nil, fmt.Errorf("authoritative process decision sample unavailable: %w", scanErr)
 	}
 	metrics.CPUEligibleUsersCount = len(metrics.CPUEligibleUsers)
 	metrics.RAMEligibleUsersCount = len(metrics.RAMEligibleUsers)
@@ -707,16 +715,34 @@ func (m *Manager) collectSystemMetricsForPurpose(decisionSample bool) (*SystemMe
 			return nil, err
 		}
 		m.rememberBlockIOPSDecision(metrics)
-		m.prevIOTime = sampleTime
-		m.previousIOEligibleUsers = make(map[int]struct{}, len(metrics.IOEligibleUsers))
-		for _, uid := range metrics.IOEligibleUsers {
-			m.previousIOEligibleUsers[uid] = struct{}{}
-		}
 	} else {
 		m.projectBlockIOPSDecision(metrics)
 	}
 
 	return metrics, nil
+}
+
+// advanceDecisionIO keeps the current interval separate from counter growth
+// since the last export. Only matched consecutive eligibility contributes rates.
+func (s *SystemMetrics) advanceDecisionIO(user *resmanmetrics.UserMetrics, previous decisionIOUser) decisionIOUser {
+	if previous.username != user.Username {
+		previous = decisionIOUser{}
+	}
+	next := decisionIOUser{username: user.Username, unpublished: previous.unpublished}
+	next.unpublished.Add(user.ObservedIODelta)
+	if user.EligibleForIO {
+		next.eligibleAt = user.IOSampledAt
+		if next.eligibleAt.IsZero() {
+			// Collectors without a process timestamp sample at cycle start.
+			next.eligibleAt = s.Timestamp
+		}
+		if !previous.eligibleAt.IsZero() {
+			rates := calculateIOByteRates(user.EnforceableUsage.IODelta, next.eligibleAt.Sub(previous.eligibleAt))
+			s.IOEligibleReadBPS += rates.readBytes
+			s.IOEligibleWriteBPS += rates.writeBytes
+		}
+	}
+	return next
 }
 
 // calculateIOByteRates converts per-process counter growth into per-second rates.
@@ -844,6 +870,12 @@ func (m *Manager) updatePrometheusDecisionUserMetrics(metrics *SystemMetrics) {
 		ioReadBytes := userMetrics.IOReadBytes
 		ioWriteBytes := userMetrics.IOWriteBytes
 
+		delta := userMetrics.ObservedIODelta
+		if user, ok := m.decisionIO[uid]; ok {
+			delta = user.unpublished
+			user.unpublished = resmanmetrics.ProcessIODelta{}
+			m.decisionIO[uid] = user
+		}
 		// Publish the explicit observed CPU enforcement state.
 		m.prometheusExporter.UpdateUserSnapshot(resmanmetrics.UserExporterMetrics{
 			UID:                  uid,
@@ -855,7 +887,7 @@ func (m *Manager) updatePrometheusDecisionUserMetrics(metrics *SystemMetrics) {
 			MemoryUnavailable:    userMetrics.MemoryUnavailableProcesses > 0,
 			ProcessCount:         userMetrics.ProcessCount,
 			CPULimitActive:       userMetrics.CPULimitActive,
-			ObservedIODelta:      userMetrics.ObservedIODelta,
+			ObservedIODelta:      delta,
 			ObservedIOReadBytes:  ioReadBytes,
 			ObservedIOWriteBytes: ioWriteBytes,
 			ObservedIOReadOps:    userMetrics.IOReadOps,

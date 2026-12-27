@@ -1,7 +1,7 @@
 # ResMan - Technical Specification
 
-**Version:** 1.44.0
-**Last Updated:** November 2026
+**Version:** 1.44.1
+**Last Updated:** December 2026
 **License:** GPLv3
 **Repository:** https://github.com/fdefilippo/resman
 
@@ -358,9 +358,12 @@ watcher. Failed reconciliation extends that delay, and a process may appear and 
 between samples without observation. A late descendant inherits active `memory.high`,
 `memory.max`, `memory.swap.max`, and `io.max`; an intervening OOM or OOM kill is
 irreversible. After capture, all paths complete persistence/accounting and decision
-construction. `ACTIVATE_LIMITS` additionally reconciles CPU Points before RAM/I/O
-application; `MAINTAIN_CURRENT_STATE` enters resource reconciliation directly because
-the pipeline CPU stage preceded collection. That stage runs the complete CPU Points
+construction. Blackout is checked before CPU reconciliation and releases even
+recovered or partially applied leases. During an active episode, both activation
+and maintenance use the current sample to select RAM and I/O targets. Owned units
+remain tracked until release succeeds, even when the target set becomes empty.
+A newly eligible CPU population can join a RAM-only episode. An existing CPU
+plan is checked before collection. That stage runs the complete CPU Points
 verification at most once per `POLLING_INTERVAL` and otherwise reuses the plan it
 confirmed, unless configuration changed or the plan is incomplete, degraded or pending;
 external drift and new user slices are therefore found within one `POLLING_INTERVAL`.
@@ -480,7 +483,9 @@ failure and leaves the feature disabled.
   address space, one surviving thread can supply the shared PSS or RSS.
 - If no thread supplies memory, the process remains visible with unknown memory.
   Known usage can prove activation. Missing memory for an enforceable RAM-eligible
-  process blocks global release while RAM control is enabled.
+  process or unavailable total host RAM blocks automatic threshold-based
+  release while RAM control is enabled. Independent pressure can still activate
+  limits. Authority failure and explicit restoration have separate rules.
 - An incomplete memory sum is a lower bound for decisions. User history stores
   SQL `NULL` for that measurement. Prometheus omits each affected user or
   aggregate memory gauge until its own process set has complete coverage.
@@ -854,7 +859,14 @@ The attribution comparison converts normalized host CPU (0-100) into aggregate
 per-core percentage by multiplying it by `total_cores`, which is the unit used by the
 eligible process sum. If the host sample is unavailable, activation is delayed without
 claiming that the load is external. Temporary external-load suppression preserves the
-CPU threshold-duration tracker.
+CPU threshold-duration tracker. Reloading a changed threshold, duration or eligible
+population starts a fresh window for the affected resource. Unrelated reloads
+preserve accumulated time. A suspended cycle clears both activation windows.
+
+Each decision scan timestamps the per-process I/O counters. A valid peer advances
+its endpoint even if another process or a subsequent stage invalidates the cycle.
+Only the latest interval contributes to the decision rate. Observed growth for
+continuing users accumulates until the next Prometheus publication.
 
 CPU activation refreshes the online CPU denominator and programs one finite parent
 quota from `1000 - CPU_RESERVE_POINTS`. In native mode, mapped eligible slices receive
@@ -1622,7 +1634,7 @@ require (
 cd /path/to/resman
 export CGO_ENABLED=1
 export CC=gcc
-go build -v -ldflags="-s -w -X 'main.version=1.44.0-1'" -o resman .
+go build -v -ldflags="-s -w -X 'main.version=1.44.1-1'" -o resman .
 ```
 
 **Build RPM:**

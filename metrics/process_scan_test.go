@@ -252,3 +252,43 @@ func TestProcessZeroStartTicksPreserveDeltasAndDetectReuse(t *testing.T) {
 		t.Fatalf("unrelated PID baseline changed: %v", got)
 	}
 }
+
+func TestIOEndpointAdvancesForReadablePeersInRejectedScan(t *testing.T) {
+	root := processFixture(t, 2)
+	t.Setenv("HOST_PROC", root)
+	c := fixtureCollector(t, root)
+	at := time.Unix(100, 0)
+	c.now = func() time.Time { return at }
+	stat := filepath.Join(root, "10001", "stat")
+	saved, err := os.ReadFile(stat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		at = at.Add(30 * time.Second)
+		if i == 1 {
+			if err := os.WriteFile(stat, []byte("malformed"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if i == 2 {
+			if err := os.WriteFile(stat, saved, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(root, "10000", "io"), []byte("read_bytes: "+strconv.Itoa(1000+30000000*i)+"\nwrite_bytes: 1000\nsyscr: 10\nsyscw: 10\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		data := c.GetAllUserMetricsForDecision()
+		if data[1000] == nil || !data[1000].IOSampledAt.Equal(at) {
+			t.Fatal("no sample")
+		}
+		t.Logf("scan=%d diagnostic=%v delta=%d", i, c.DecisionProcessScanError(), data[1000].EnforceableUsage.IODelta.ReadBytes)
+		if (c.DecisionProcessScanError() != nil) != (i == 1) {
+			t.Fatal("unexpected diagnostic")
+		}
+		if i > 0 && data[1000].EnforceableUsage.IODelta.ReadBytes != 30000000 {
+			t.Fatal("unexpected delta")
+		}
+	}
+}

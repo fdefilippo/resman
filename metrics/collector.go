@@ -75,6 +75,8 @@ type UserMetrics struct {
 	IOCountersUnavailable                  bool    // At least one current cumulative I/O read failed
 	CPUUnavailableProcesses                int     // Processes without a current CPU interval: no baseline, or an observation baseline that is too old
 	MemoryUnavailableProcesses             int     // Processes without a usable PSS or RSS sample
+	// IOSampledAt is the common scan timestamp used by all per-process I/O baselines.
+	IOSampledAt time.Time `json:"-"`
 	// ObservedIODelta includes processes excluded from enforcement.
 	ObservedIODelta  ProcessIODelta
 	EnforceableUsage ProcessSetMetrics
@@ -105,6 +107,14 @@ type ProcessIODelta struct {
 	WriteBytes uint64
 	ReadOps    uint64
 	WriteOps   uint64
+}
+
+// Add accumulates growth already differenced by process lifetime.
+func (d *ProcessIODelta) Add(other ProcessIODelta) {
+	d.ReadBytes += other.ReadBytes
+	d.WriteBytes += other.WriteBytes
+	d.ReadOps += other.ReadOps
+	d.WriteOps += other.WriteOps
 }
 
 // ObservationMetrics is the typed observation snapshot consumed by external
@@ -178,10 +188,7 @@ func (u *processUsage) add(sample processUsage) {
 	u.ioWriteBytes += sample.ioWriteBytes
 	u.ioReadOps += sample.ioReadOps
 	u.ioWriteOps += sample.ioWriteOps
-	u.ioDelta.ReadBytes += sample.ioDelta.ReadBytes
-	u.ioDelta.WriteBytes += sample.ioDelta.WriteBytes
-	u.ioDelta.ReadOps += sample.ioDelta.ReadOps
-	u.ioDelta.WriteOps += sample.ioDelta.WriteOps
+	u.ioDelta.Add(sample.ioDelta)
 	u.executableIdentityUnavailableProcesses += sample.executableIdentityUnavailableProcesses
 	u.ioUnavailableProcesses += sample.ioUnavailableProcesses
 	u.cpuUnavailableProcesses += sample.cpuUnavailableProcesses
@@ -1458,6 +1465,7 @@ func (c *Collector) collectProcessMetrics(state *userMetricsSamplingState, procs
 			IOWriteOps:                             data.observed.ioWriteOps,
 			ExecutableIdentityUnavailableProcesses: data.observed.executableIdentityUnavailableProcesses,
 			IOUnavailableProcesses:                 data.observed.ioUnavailableProcesses,
+			IOSampledAt:                            sampleTime,
 			ObservedIODelta:                        data.observed.ioDelta,
 			IOCountersUnavailable:                  data.ioCountersUnavailable,
 			CPUUnavailableProcesses:                data.observed.cpuUnavailableProcesses,

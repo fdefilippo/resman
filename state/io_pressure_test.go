@@ -463,7 +463,7 @@ func TestCollectSystemMetricsKeepsSustainedIORateWhenProcessChurnLowersAggregate
 		user := collector.allUserMetrics[1000]
 		user.EnforceableUsage.IOWriteBytes = aggregate
 		user.EnforceableUsage.IODelta = resmanmetrics.ProcessIODelta{WriteBytes: 100}
-		manager.prevIOTime = time.Now().Add(-time.Second)
+		manager.decisionIO[1000] = decisionIOUser{username: "alice", eligibleAt: time.Now().Add(-time.Second)}
 
 		sample, collectErr := manager.collectSystemMetrics()
 		if collectErr != nil {

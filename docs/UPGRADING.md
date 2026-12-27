@@ -1,9 +1,9 @@
-# Upgrading from ResMan 1.25.x through 1.43.1 to ResMan 1.44.0
+# Upgrading from ResMan 1.25.x through 1.44.0 to ResMan 1.44.1
 
 Current metrics schema: 12. Schemas 7 through 11 migrate through transactional, versioned steps.
 
-This guide applies when moving from any ResMan release from 1.25.x through 1.43.1 to
-ResMan 1.44.0. This guide covers the post-1.25.1 audit remediation, the CPU Points
+This guide applies when moving from any ResMan release from 1.25.x through 1.44.0 to
+ResMan 1.44.1. This guide covers the post-1.25.1 audit remediation, the CPU Points
 cutover and systemd-native enforcement, and intentionally breaks
 incorrect or ambiguous contracts. The CPU Points cutover itself moved installations
 from releases through 1.30.8 to ResMan 1.31.1; version 1.32.0 suspended migration
@@ -38,6 +38,20 @@ and restores them before readiness.
 Read this document before installing the new package. Complete the required actions
 while ResMan is stopped; otherwise the service can correctly refuse startup before the
 operator-authored configuration has been recovered.
+
+## Enforcement corrections (1.44.1)
+
+No configuration or database migration is needed. Review the CPU, RAM and I/O
+include lists before upgrading. During an active limiting episode, a newly
+eligible workload can now receive its limit even if that resource had no
+eligible users at activation. A failed removal is retried on subsequent cycles.
+Blackout releases recovered limits before any CPU plan can be programmed.
+
+An unavailable host memory total blocks automatic threshold-based release
+when RAM control is enabled. A policy reload discards incompatible threshold
+history, so a new activation may take a full duration window. After a rejected
+scan, byte rates use the interval of the process counters. Prometheus receives
+the accumulated observed growth for continuing users at the next publication.
 
 ## Updated Go libraries (1.44.0)
 

@@ -254,9 +254,10 @@ func TestSystemdNativeResourceAuthorityResultMismatchInvalidatesTheCycle(t *test
 	manager.resolveSystemdIODevices = func(string) ([]string, error) { return []string{"/dev/vda"}, nil }
 	metrics := sampleWithProcessAuthority(adapter.topology, &SystemMetrics{RAMEligibleUsers: []int{1000}, IOEligibleUsers: []int{1000}})
 	initializeCycleResourceAuthorities(metrics)
-	resetCycleResourceAuthorities(metrics, manager.cfg)
+	targets := targetsForSample(manager.cfg, metrics)
+	resetCycleResourceAuthorities(metrics, targets)
 
-	err := manager.reconcileSystemdResourcesAttempt(context.Background(), metrics, manager.cfg)
+	err := manager.reconcileSystemdResourcesAttempt(context.Background(), metrics, manager.cfg, targets)
 	if err == nil || !strings.Contains(err.Error(), "adapter returned 0 results for 2 requests") {
 		t.Fatalf("resource reconciliation error = %v, want result-count mismatch", err)
 	}
@@ -320,9 +321,10 @@ func TestSystemdNativeResourceTopologyIsReconfirmedBeforeAcknowledgement(t *test
 	manager.cfg.RAMEnabled = true
 	metrics := sampleWithProcessAuthority(adapter.topology, &SystemMetrics{RAMEligibleUsers: []int{1000}})
 	initializeCycleResourceAuthorities(metrics)
-	resetCycleResourceAuthorities(metrics, manager.cfg)
+	targets := targetsForSample(manager.cfg, metrics)
+	resetCycleResourceAuthorities(metrics, targets)
 
-	err := manager.reconcileSystemdResourcesAttempt(context.Background(), metrics, manager.cfg)
+	err := manager.reconcileSystemdResourcesAttempt(context.Background(), metrics, manager.cfg, targets)
 	var reconciliationErr *SystemdResourceReconciliationError
 	if !errors.As(err, &reconciliationErr) || reconciliationErr.Step != "pre_acknowledgement_identity" {
 		t.Fatalf("resource reconciliation error = %v, want pre_acknowledgement_identity", err)
@@ -513,7 +515,7 @@ func TestSystemdNativeResourceRetryReusesCapturedTargetsAcrossUnrelatedTopologyC
 	manager.cfg.RAMEnabled = true
 	sample := sampleWithProcessAuthority(captured, &SystemMetrics{RAMEligibleUsers: []int{1000}})
 
-	if err := manager.reconcileSystemdResources(context.Background(), sample, manager.cfg); err != nil {
+	if err := manager.reconcileSystemdResources(context.Background(), sample, manager.cfg, targetsForSample(manager.cfg, sample)); err != nil {
 		t.Fatalf("reconcileSystemdResources() error = %v, want unrelated topology accepted on retry", err)
 	}
 	if adapter.authorityChecks != 2 || adapter.inventoryCaptures != 0 {
@@ -560,7 +562,7 @@ func TestSystemdNativeResourceReleaseDoesNotRemoveActiveCPUWeight(t *testing.T) 
 		t.Fatal(err)
 	}
 	manager.cfg.RAMEnabled = false
-	if err := manager.reconcileSystemdResources(context.Background(), &SystemMetrics{}, manager.cfg); err != nil {
+	if err := manager.reconcileSystemdResources(context.Background(), &SystemMetrics{}, manager.cfg, resourceTargets{}); err != nil {
 		t.Fatal(err)
 	}
 	if !manager.limitsActive || manager.resourceLimitsActive {

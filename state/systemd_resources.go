@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fdefilippo/resman/cgroup"
 	"github.com/fdefilippo/resman/config"
 	"github.com/fdefilippo/resman/internal/systemdunit"
 )
@@ -46,40 +47,72 @@ func (e *SystemdResourceReconciliationError) Error() string {
 // Unwrap exposes the typed adapter or authority error.
 func (e *SystemdResourceReconciliationError) Unwrap() error { return e.Err }
 
-func (m *Manager) activateSystemdEnforcement(metrics *SystemMetrics) error {
-	cfg := m.GetConfig()
-	m.mu.Lock()
-	m.systemdCPURequested = len(metrics.CPUEligibleUsers) > 0
-	m.systemdResourcesRequested = (cfg.RAMEnabled && len(metrics.RAMEligibleUsers) > 0) || (cfg.IOEnabled && len(metrics.IOEligibleUsers) > 0)
-	cpuRequested := m.systemdCPURequested
-	resourceRequested := m.systemdResourcesRequested
-	m.mu.Unlock()
-
-	var reconcileErrors []error
-	if cpuRequested {
-		if err := m.reconcileSystemdCPUPoints(context.Background(), m.CurrentCPUPointsPolicy()); err != nil {
-			reconcileErrors = append(reconcileErrors, err)
-		}
-	} else if err := m.restoreSystemdCPUProperties(context.Background()); err != nil {
-		reconcileErrors = append(reconcileErrors, err)
-	}
-	if resourceRequested {
-		if err := m.reconcileSystemdResources(context.Background(), metrics, cfg); err != nil {
-			reconcileErrors = append(reconcileErrors, err)
-		}
-	} else if err := m.restoreAllSystemdResourceProperties(context.Background()); err != nil {
-		reconcileErrors = append(reconcileErrors, err)
-	}
-	return errors.Join(reconcileErrors...)
+// resourceTargets is the desired hard-limit plan for one decision. Reuse it
+// for authority checks, application, release and retries of the same sample.
+type resourceTargets struct {
+	ram, io map[int]bool
 }
 
-func (m *Manager) reconcileSystemdResources(ctx context.Context, metrics *SystemMetrics, cfg *config.Config) error {
+func targetsForSample(cfg *config.Config, metrics *SystemMetrics) resourceTargets {
+	return resourceTargets{
+		ram: desiredResourceUsers(cfg.RAMEnabled, metrics.RAMEligibleUsers),
+		io:  desiredResourceUsers(cfg.IOEnabled, metrics.IOEligibleUsers),
+	}
+}
+
+// reconcileSystemdEnforcement joins newly eligible families to an existing
+// limiting episode. A maintain decision while idle must never start an episode.
+// A pending restore remains work even when no user is eligible anymore.
+func (m *Manager) reconcileSystemdEnforcement(metrics *SystemMetrics, intent cgroup.EnforcementPolicyIntent) error {
+	activate := intent == cgroup.EnforcementPolicyIntentActivate
+	cfg := m.GetConfig()
+	m.mu.Lock()
+	active := activate || m.limitsActive || m.resourceLimitsActive
+	// An existing CPU request was already reconciled before sampling.
+	startCPU := active && len(metrics.CPUEligibleUsers) > 0 && (activate || !m.systemdCPURequested)
+	if activate || startCPU {
+		m.systemdCPURequested = startCPU
+	}
+	keepResources := active || m.systemdResourcesRequested
+	tracked := len(m.systemdResourceUnits) > 0
+	var targets resourceTargets
+	if keepResources {
+		targets = targetsForSample(cfg, metrics)
+	}
+	requested := len(targets.ram) > 0 || len(targets.io) > 0
+	m.systemdResourcesRequested = requested
+	// A withdrawn request and a verified release are distinct. Keep applied
+	// observations until the adapter confirms the restore, including on error.
+	for uid, state := range m.resourceLimits {
+		state.ram, state.io = targets.ram[uid], targets.io[uid]
+		if !state.ram && !state.io && !state.ramApplied && !state.ioApplied {
+			delete(m.resourceLimits, uid)
+			continue
+		}
+		m.resourceLimits[uid] = state
+	}
+	m.mu.Unlock()
+
+	ctx := context.Background()
+	var cpuErr, resourceErr error
+	if startCPU {
+		cpuErr = m.reconcileSystemdCPUPoints(ctx, m.CurrentCPUPointsPolicy())
+	} else if activate {
+		cpuErr = m.restoreSystemdCPUProperties(ctx)
+	}
+	if requested || tracked {
+		resourceErr = m.reconcileSystemdResources(ctx, metrics, cfg, targets)
+	}
+	return errors.Join(cpuErr, resourceErr)
+}
+
+func (m *Manager) reconcileSystemdResources(ctx context.Context, metrics *SystemMetrics, cfg *config.Config, targets resourceTargets) error {
 	initializeCycleResourceAuthorities(metrics)
 	const attempts = 2
 	var err error
 	for attempt := 0; attempt < attempts; attempt++ {
-		resetCycleResourceAuthorities(metrics, cfg)
-		err = m.reconcileSystemdResourcesAttempt(ctx, metrics, cfg)
+		resetCycleResourceAuthorities(metrics, targets)
+		err = m.reconcileSystemdResourcesAttempt(ctx, metrics, cfg, targets)
 		if err == nil || ctx.Err() != nil || !systemdunit.IsRetryableReconciliation(err) {
 			return err
 		}
@@ -87,7 +120,7 @@ func (m *Manager) reconcileSystemdResources(ctx context.Context, metrics *System
 	return err
 }
 
-func (m *Manager) reconcileSystemdResourcesAttempt(ctx context.Context, metrics *SystemMetrics, cfg *config.Config) error {
+func (m *Manager) reconcileSystemdResourcesAttempt(ctx context.Context, metrics *SystemMetrics, cfg *config.Config, targets resourceTargets) error {
 	if m.systemdUnits == nil {
 		return fmt.Errorf("reconcile systemd-native resources: adapter is unavailable")
 	}
@@ -103,8 +136,7 @@ func (m *Manager) reconcileSystemdResourcesAttempt(ctx context.Context, metrics 
 		units[int(user.UID)] = user.Unit.Identity
 	}
 	m.pruneReleasedSystemdResourceState(units)
-	ramDesired := desiredResourceUsers(cfg.RAMEnabled, metrics.RAMEligibleUsers)
-	ioDesired := desiredResourceUsers(cfg.IOEnabled, metrics.IOEligibleUsers)
+	ramDesired, ioDesired := targets.ram, targets.io
 	desiredUIDs := unionResourceUIDs(ramDesired, ioDesired)
 	var inventory systemdunit.ProcessAuthorityInventory
 	if len(desiredUIDs) > 0 {
@@ -270,7 +302,6 @@ func (m *Manager) reconcileSystemdResourcesAttempt(ctx context.Context, metrics 
 		}
 	}
 	m.mu.Lock()
-	m.systemdResourcesRequested = len(ramDesired) > 0 || len(ioDesired) > 0
 	m.refreshResourceLimitsActiveLocked(time.Now())
 	m.mu.Unlock()
 	return errors.Join(reconcileErrors...)
@@ -305,16 +336,16 @@ func initializeCycleResourceAuthorities(metrics *SystemMetrics) {
 	metrics.systemdIOAuthority = make(map[int]*systemdunit.ResourceAuthority)
 }
 
-func resetCycleResourceAuthorities(metrics *SystemMetrics, cfg *config.Config) {
+func resetCycleResourceAuthorities(metrics *SystemMetrics, targets resourceTargets) {
 	if metrics == nil {
 		return
 	}
 	clear(metrics.systemdRAMAuthority)
 	clear(metrics.systemdIOAuthority)
-	for uid := range desiredResourceUsers(cfg.RAMEnabled, metrics.RAMEligibleUsers) {
+	for uid := range targets.ram {
 		metrics.systemdRAMAuthority[uid] = nil
 	}
-	for uid := range desiredResourceUsers(cfg.IOEnabled, metrics.IOEligibleUsers) {
+	for uid := range targets.io {
 		metrics.systemdIOAuthority[uid] = nil
 	}
 }
@@ -358,20 +389,9 @@ func (m *Manager) pruneReleasedSystemdResourceState(current map[int]systemdunit.
 	}
 	activity := make([]resourceActivity, 0, len(tracked))
 	for uid, identity := range tracked {
-		activeMemory := false
-		activeIO := false
-		for _, lease := range m.systemdUnits.Leases(identity) {
-			resource, ok := lease.Property.Resource()
-			if !ok || !lease.Active() {
-				continue
-			}
-			switch resource {
-			case systemdunit.ResourceMemory:
-				activeMemory = true
-			case systemdunit.ResourceIO:
-				activeIO = true
-			}
-		}
+		leases := m.systemdUnits.Leases(identity)
+		activeMemory := hasActiveResourceLease(leases, systemdunit.ResourceMemory)
+		activeIO := hasActiveResourceLease(leases, systemdunit.ResourceIO)
 		activity = append(activity, resourceActivity{uid: uid, identity: identity, activeMemory: activeMemory, activeIO: activeIO})
 	}
 	m.mu.Lock()
@@ -527,8 +547,25 @@ func (m *Manager) systemdIOAssignments(cfg *config.Config, multiplier float64) (
 	return result, nil
 }
 
+func hasActiveResourceLease(leases []systemdunit.PropertyLease, resource systemdunit.ResourceKind) bool {
+	for _, lease := range leases {
+		if kind, ok := lease.Property.Resource(); ok && kind == resource && lease.Active() {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Manager) mutateSystemdResource(ctx context.Context, uid int, identity systemdunit.UnitIdentity, resource systemdunit.ResourceKind, assignments []systemdunit.PropertyAssignment) error {
-	if _, err := m.systemdUnits.Apply(ctx, identity, assignments); err != nil {
+	// Ownership can precede acknowledgement (partial apply or failed readback).
+	// Keep the identity for cleanup without publishing an applied limit.
+	_, err := m.systemdUnits.Apply(ctx, identity, assignments)
+	if err == nil || hasActiveResourceLease(m.systemdUnits.Leases(identity), resource) {
+		m.mu.Lock()
+		m.systemdResourceUnits[uid] = identity
+		m.mu.Unlock()
+	}
+	if err != nil {
 		return &SystemdResourceReconciliationError{UID: uid, Resource: resource, Step: "apply", Err: err}
 	}
 	return nil
@@ -562,7 +599,7 @@ func (m *Manager) refuseSystemdResource(ctx context.Context, uid int, identity s
 	}
 	m.mu.RUnlock()
 	var restoreErr error
-	if applied && tracked && trackedIdentity == identity {
+	if tracked && trackedIdentity == identity && (applied || hasActiveResourceLease(m.systemdUnits.Leases(identity), resource)) {
 		restoreErr = m.restoreSystemdResource(ctx, uid, identity, resource)
 	}
 	// Retain the refusal after a successful release so every observation
@@ -619,9 +656,20 @@ func (m *Manager) restoreSystemdResource(ctx context.Context, uid int, identity 
 	if resource == systemdunit.ResourceIO {
 		properties = ioSystemdProperties
 	}
-	if _, err := m.systemdUnits.RestoreProperties(ctx, identity, properties); err != nil {
-		return &SystemdResourceReconciliationError{UID: uid, Resource: resource, Step: "restore", Err: err}
+	leases := m.systemdUnits.Leases(identity)
+	for _, lease := range leases {
+		if kind, ok := lease.Property.Resource(); !ok || kind != resource {
+			continue
+		}
+		if _, err := m.systemdUnits.RestoreProperties(ctx, identity, properties); err != nil {
+			return &SystemdResourceReconciliationError{UID: uid, Resource: resource, Step: "restore", Err: err}
+		}
+		leases = m.systemdUnits.Leases(identity)
+		break
 	}
+	// A successful restore of one family must not forget a failed release
+	// of its sibling, including after recovery without published state.
+	stillOwned := hasActiveResourceLease(leases, systemdunit.ResourceMemory) || hasActiveResourceLease(leases, systemdunit.ResourceIO)
 	m.mu.Lock()
 	state := m.resourceLimits[uid]
 	if resource == systemdunit.ResourceMemory {
@@ -636,35 +684,12 @@ func (m *Manager) restoreSystemdResource(ctx context.Context, uid int, identity 
 	}
 	if !state.ram && !state.io && !state.ramApplied && !state.ioApplied {
 		delete(m.resourceLimits, uid)
-		delete(m.systemdResourceUnits, uid)
+		if !stillOwned {
+			delete(m.systemdResourceUnits, uid)
+		}
 	} else {
 		m.resourceLimits[uid] = state
 	}
 	m.mu.Unlock()
 	return nil
-}
-
-func (m *Manager) restoreAllSystemdResourceProperties(ctx context.Context) error {
-	m.mu.RLock()
-	tracked := make(map[int]systemdunit.UnitIdentity, len(m.systemdResourceUnits))
-	for uid, identity := range m.systemdResourceUnits {
-		tracked[uid] = identity
-	}
-	m.mu.RUnlock()
-	var restoreErrors []error
-	for uid, identity := range tracked {
-		if err := m.restoreSystemdResource(ctx, uid, identity, systemdunit.ResourceMemory); err != nil {
-			restoreErrors = append(restoreErrors, err)
-		}
-		if err := m.restoreSystemdResource(ctx, uid, identity, systemdunit.ResourceIO); err != nil {
-			restoreErrors = append(restoreErrors, err)
-		}
-	}
-	if len(restoreErrors) == 0 {
-		m.mu.Lock()
-		m.systemdResourcesRequested = false
-		m.refreshResourceLimitsActiveLocked(time.Now())
-		m.mu.Unlock()
-	}
-	return errors.Join(restoreErrors...)
 }

@@ -152,10 +152,15 @@ type Manager struct {
 	blockIOPSAccounting     map[int]systemdunit.UnitIdentity
 	resolveBlockIOPSDevices func(string) ([]blockiops.Device, error)
 
-	// I/O rate tracking: per-process deltas from consecutive decision samples
-	// are converted to rates only for users eligible in both samples.
-	previousIOEligibleUsers map[int]struct{}
-	prevIOTime              time.Time
+	// Only the decision scan advances these endpoints. Pending counter growth
+	// survives a rejected cycle until the next publication for the same user.
+	decisionIO map[int]decisionIOUser
+}
+
+type decisionIOUser struct {
+	username    string
+	eligibleAt  time.Time
+	unpublished resmanmetrics.ProcessIODelta
 }
 
 type userResourceLimitState struct {
@@ -343,7 +348,6 @@ func NewManager(
 			entries: make([]ControlCycleEntry, 0),
 			maxSize: 100,
 		},
-		previousIOEligibleUsers: make(map[int]struct{}),
 	}
 	if cfg.LimitHookScript != "" {
 		identity, identityErr := limithook.ResolveScriptIdentity(cfg.LimitHookScriptUser, cfg.LimitHookScriptGroup)
@@ -615,14 +619,7 @@ func (m *Manager) Cleanup() error {
 		leaveOperation := m.opGate.Enter()
 		defer leaveOperation()
 
-		// Remove all active limits.
-		m.mu.RLock()
-		limitsActive := m.limitsActive || m.resourceLimitsActive || m.systemdCPURequested
-		m.mu.RUnlock()
-		if m.systemdUnits != nil && len(m.systemdUnits.OwnedUnits()) > 0 {
-			limitsActive = true
-		}
-		if limitsActive {
+		if m.needsDeactivation() {
 			if err := m.deactivateLimits(); err != nil {
 				m.logger.Error("Error during cleanup deactivation", "error", err)
 				cleanupErrors = append(cleanupErrors, fmt.Errorf("deactivate limits: %w", err))
@@ -678,10 +675,7 @@ func (m *Manager) UpdateConfig(newConfig *config.Config) {
 	leaveOperation := m.opGate.Enter()
 	defer leaveOperation()
 	oldConfig := m.GetConfig()
-	processPolicyChanged := oldConfig == nil || !slices.Equal(
-		oldConfig.GetProcessExcludeList(),
-		newConfig.GetProcessExcludeList(),
-	)
+	m.invalidateDecisionHistory(oldConfig, newConfig)
 	m.mu.Lock()
 	m.cfg = newConfig
 	if runtime, ok := m.blockIOPSPrepared[newConfig]; ok {
@@ -715,10 +709,6 @@ func (m *Manager) UpdateConfig(newConfig *config.Config) {
 		m.ioWeightCapabilityUnavailableAttempts = 0
 		m.ioWeightControlUnavailableCycles = 0
 	}
-	if processPolicyChanged {
-		m.previousIOEligibleUsers = make(map[int]struct{})
-		m.prevIOTime = time.Time{}
-	}
 	m.mu.Unlock()
 
 	m.logger.Info("State manager configuration updated",
@@ -727,6 +717,39 @@ func (m *Manager) UpdateConfig(newConfig *config.Config) {
 		"cpu_release_threshold", newConfig.CPUReleaseThreshold,
 		"cpu_threshold_duration", newConfig.CPUThresholdDuration,
 	)
+}
+
+// invalidateDecisionHistory retires evidence only when the policy that gave it
+// meaning changed. The operation gate excludes concurrent decision scans.
+func (m *Manager) invalidateDecisionHistory(old, next *config.Config) {
+	population := old == nil || old.GetSystemUIDMin() != next.GetSystemUIDMin() ||
+		old.GetSystemUIDMax() != next.GetSystemUIDMax() ||
+		!slices.Equal(old.GetProcessExcludeList(), next.GetProcessExcludeList())
+	cpuUsers := population || !slices.Equal(old.GetUserIncludeList(), next.GetUserIncludeList()) ||
+		!slices.Equal(old.GetUserExcludeList(), next.GetUserExcludeList())
+	ioUsers := population || !slices.Equal(old.IOUserIncludeList, next.IOUserIncludeList) ||
+		!slices.Equal(old.IOUserExcludeList, next.IOUserExcludeList)
+	if cpuUsers || old.GetCPUThreshold() != next.GetCPUThreshold() ||
+		old.GetCPUThresholdDuration() != next.GetCPUThresholdDuration() {
+		m.thresholdTracker.Reset()
+	}
+	ioChanged := ioUsers || old.GetIODecisionPolicy() != next.GetIODecisionPolicy() ||
+		old.GetIODeviceFilter() != next.GetIODeviceFilter()
+	if ioChanged {
+		m.ioThresholdTracker.Reset()
+	}
+	if ioUsers {
+		for uid, user := range m.decisionIO {
+			user.eligibleAt = time.Time{}
+			m.decisionIO[uid] = user
+		}
+	}
+	if cpuUsers || ioChanged || old.GetCPUReleaseThreshold() != next.GetCPUReleaseThreshold() ||
+		old.RAMEnabled != next.RAMEnabled || old.RAMReleaseThreshold != next.RAMReleaseThreshold ||
+		!slices.Equal(old.RAMUserIncludeList, next.RAMUserIncludeList) ||
+		!slices.Equal(old.RAMUserExcludeList, next.RAMUserExcludeList) {
+		m.stabilityTracker.Reset()
+	}
 }
 
 // BeginConfigUpdate starts an exclusive configuration epoch update. Component

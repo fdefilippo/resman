@@ -56,13 +56,24 @@ func (m *Manager) recordCPUTransitions(activated, deactivated bool) {
 func (m *Manager) activateLimits(metrics *SystemMetrics) error {
 	switch m.enforcementStatus.Mode {
 	case cgroup.EnforcementModeSystemdNative:
-		return m.activateSystemdEnforcement(metrics)
+		return m.reconcileSystemdEnforcement(metrics, cgroup.EnforcementPolicyIntentActivate)
 	case cgroup.EnforcementModeObservationOnly:
 		m.recordObservationOnlyIntent("ACTIVATE_LIMITS", metrics)
 		return nil
 	default:
 		return fmt.Errorf("refusing enforcement with unsupported mode %q", m.enforcementStatus.Mode)
 	}
+}
+
+// needsDeactivation includes leases reclaimed at startup or left by a partial
+// apply. Neither requires a successfully published plan. The caller holds opGate.
+func (m *Manager) needsDeactivation() bool {
+	m.mu.RLock()
+	pending := m.limitsActive || m.resourceLimitsActive || m.systemdCPURequested ||
+		m.systemdResourcesRequested || len(m.requestedCPUUsers) != 0 ||
+		len(m.activeUsers) != 0 || len(m.resourceLimits) != 0 || m.ioWeightStatus.Programmed
+	m.mu.RUnlock()
+	return pending || (m.systemdUnits != nil && len(m.systemdUnits.OwnedUnits()) != 0)
 }
 
 func (m *Manager) deactivateLimits() error {
