@@ -80,6 +80,31 @@ ResMan complements
 governs ordinary contention and never chooses what to kill
 ([how they fit together](docs/ARCHITECTURE.md#relationship-with-systemd-oomd)).
 
+## Web report
+
+The optional `resman-report` package shows one host in a browser: who uses the CPU and the
+memory now and over time, which limits are in force, and why ResMan set or released them.
+It is read-only. The administrators of the host sign in over HTTPS with their system
+account, and only members of the groups that you name have access. Nothing is enabled by
+the installation: the [web report guide](docs/NODE-REPORT.md#enable-it) has the steps.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/node-report-overview-dark.webp">
+  <img src="docs/images/node-report-overview-light.webp" width="1280" alt="Overview page of the web report: host CPU and memory, users with active limits, a chart of the host CPU, a chart of the CPU by user, a table of the users in the last 24 hours, and the latest decisions with their reasons">
+</picture>
+
+<details>
+<summary>The page of one user</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/node-report-user-dark.webp">
+  <img src="docs/images/node-report-user-light.webp" width="1280" alt="Page of one user in the web report: CPU, memory and processes now, the state of each limit, the I/O of the running processes, averages of the last 24 hours, and charts of CPU, memory, processes and active limits">
+</picture>
+
+</details>
+
+The host, the accounts and the figures in these pictures are invented.
+
 ## Quick start
 
 Download the RPM for Enterprise Linux 8, 9 or 10, or the Debian/Ubuntu package, from
