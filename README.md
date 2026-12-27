@@ -218,4 +218,5 @@ sharing a stable event identity for receiver deduplication and exposing every at
 
 ## License
 
-GNU General Public License v3.0. See [LICENSE](LICENSE).
+Copyright (C) 2026 Francesco Defilippo. Released under the GNU General Public License
+v3.0 or later. See [LICENSE](LICENSE).
