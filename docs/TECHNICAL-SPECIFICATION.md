@@ -1599,14 +1599,19 @@ type CgroupManager interface {
 ```go
 require (
 	github.com/cilium/ebpf v0.22.0
-	github.com/coreos/go-systemd/v22 v22.7.0
+	github.com/coreos/go-systemd/v22 v22.8.0
 	github.com/fsnotify/fsnotify v1.10.1
-	github.com/godbus/dbus/v5 v5.2.2
-	github.com/mattn/go-sqlite3 v1.14.52
-	github.com/modelcontextprotocol/go-sdk v1.7.0
-	github.com/prometheus/client_golang v1.24.1
+	github.com/go-echarts/go-echarts/v2 v2.7.3
+	github.com/godbus/dbus/v5 v5.2.4
+	github.com/golang-jwt/jwt/v5 v5.4.0
+	github.com/mattn/go-sqlite3 v1.14.55
+	github.com/modelcontextprotocol/go-sdk v1.9.1
+	github.com/msteinert/pam/v2 v2.1.0
+	github.com/prometheus/client_golang v1.25.0
 	github.com/shirou/gopsutil/v3 v3.24.5
-	golang.org/x/sys v0.48.0
+	github.com/tklauser/go-sysconf v0.4.0
+	golang.org/x/sys v0.51.0
+	gopkg.in/yaml.v3 v3.0.1
 )
 ```
 

@@ -39,6 +39,13 @@ Read this document before installing the new package. Complete the required acti
 while ResMan is stopped; otherwise the service can correctly refuse startup before the
 operator-authored configuration has been recovered.
 
+## Updated Go libraries (unreleased)
+
+ResMan now builds with newer libraries for systemd, D-Bus, SQLite, MCP, Prometheus and
+JSON Web Tokens. SQLite is version 3.55.0; the database schema does not change. When an
+MCP resource cannot be read, for example because a user has no metrics, the JSON-RPC error
+code is now `-32603` instead of `0`. The message is unchanged. No action is needed.
+
 ## Limit release timing (unreleased)
 
 Through 1.43.1 a second CPU limiting episode could reuse the previous
