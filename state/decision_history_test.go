@@ -171,6 +171,9 @@ func TestIORateAndPublishedGrowthAfterRejectedScans(t *testing.T) {
 					if err := m.RunControlCycle(t.Context()); !errors.Is(err, failure) {
 						t.Fatalf("missing rejection: %v", err)
 					}
+					if !exp.lastSystemSnapshot.IOByteRatesUnavailable {
+						t.Fatal("rejected cycle published a byte rate")
+					}
 					continue
 				}
 				cfg.IOReadIOPS = 0
@@ -200,6 +203,108 @@ func TestIORateAndPublishedGrowthAfterRejectedScans(t *testing.T) {
 					t.Fatalf("exported delta=%+v want %+v", got, delta)
 				}
 			}
+		})
+	}
+}
+
+func TestDecisionByteRatesSurviveObservationRefresh(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		refreshes int
+	}{
+		{"none", 0}, {"one", 1}, {"several", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := &metrics.UserMetrics{UID: 1000, Username: "alice", ProcessCount: 1, IOSampledAt: time.Unix(100, 0)}
+			c := &processDiagnosticCollector{}
+			c.preserveExplicitEnforceableUsage = true
+			c.allUserMetrics = map[int]*metrics.UserMetrics{1000: u}
+			exp := &mockPrometheusExporter{}
+			m, err := NewManager(ioDecisionConfig(), c, nil, exp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cycle := func(read, write uint64) {
+				t.Helper()
+				u.IOSampledAt = u.IOSampledAt.Add(5 * time.Second)
+				u.EnforceableUsage.IODelta = metrics.ProcessIODelta{ReadBytes: read, WriteBytes: write}
+				u.ObservedIODelta = u.EnforceableUsage.IODelta
+				if err := m.RunControlCycle(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if exp.lastUserSnapshot.ObservedIODelta != u.ObservedIODelta {
+					t.Fatalf("counter delta=%+v", exp.lastUserSnapshot.ObservedIODelta)
+				}
+				if got := m.GetControlHistory(1)[0].Decision; got != decisionMaintain {
+					t.Fatalf("decision=%s", got)
+				}
+			}
+			refresh := func() {
+				t.Helper()
+				updates := exp.userMetricUpdates
+				if err := m.RunMetricsRefresh(t.Context(), "test"); err != nil {
+					t.Fatal(err)
+				}
+				if exp.userMetricUpdates != updates {
+					t.Fatal("observation republished user counters")
+				}
+			}
+			check := func(read, write float64) {
+				t.Helper()
+				got := exp.lastSystemSnapshot
+				if got.IOByteRatesUnavailable || got.IOEligibleUsersReadBytesPerSecond != read || got.IOEligibleUsersWriteBytesPerSecond != write {
+					t.Fatalf("read/write B/s = %g/%g unavailable=%t, want %g/%g", got.IOEligibleUsersReadBytesPerSecond, got.IOEligibleUsersWriteBytesPerSecond, got.IOByteRatesUnavailable, read, write)
+				}
+			}
+			unavailable := func() {
+				t.Helper()
+				if !exp.lastSystemSnapshot.IOByteRatesUnavailable {
+					t.Fatal("published rates without a valid decision interval")
+				}
+			}
+			refresh()
+			unavailable()
+			cycle(0, 0)
+			unavailable()
+			cycle(500, 1000)
+			check(100, 200)
+			for range tc.refreshes {
+				refresh()
+				check(100, 200)
+			}
+			cycle(750, 2000)
+			check(150, 400)
+
+			// A threshold changes the decision, not the measured population.
+			next := ioDecisionConfig()
+			next.IOThreshold = 90
+			m.UpdateConfig(next)
+			refresh()
+			check(150, 400)
+			selected := ioDecisionConfig()
+			selected.IOUserIncludeList = []string{"^alice$"}
+			m.UpdateConfig(selected)
+			refresh()
+			unavailable()
+			cycle(500, 1000)
+			unavailable()
+			cycle(500, 1000)
+			check(100, 200)
+			u.EnforceableUsage.IOUnavailableProcesses = 1
+			cycle(0, 0)
+			refresh()
+			unavailable()
+			u.EnforceableUsage.IOUnavailableProcesses = 0
+			cycle(0, 0)
+			refresh()
+			check(0, 0)
+			cycle(100, 200)
+			check(20, 40)
+			c.allUserMetrics = nil
+			if err := m.RunControlCycle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			check(0, 0)
 		})
 	}
 }

@@ -868,6 +868,15 @@ its endpoint even if another process or a subsequent stage invalidates the cycle
 Only the latest interval contributes to the decision rate. Observed growth for
 continuing users accumulates until the next Prometheus publication.
 
+The two eligible-user byte-rate gauges belong to the last published decision.
+Observation refreshes, including those during blackout, keep that interval
+without advancing process counters. A decision with no eligible users or a
+measured idle interval publishes zero. The gauges are absent before the first
+decision, while an eligible population has no matched interval, or when
+eligible process I/O coverage is incomplete. A change to user or process
+selection expires the previous rates at the next publication. Threshold or
+quota changes alone preserve the measured byte rates.
+
 CPU activation refreshes the online CPU denominator and programs one finite parent
 quota from `1000 - CPU_RESERVE_POINTS`. In native mode, mapped eligible slices receive
 exactly scaled weights, root receives CPU_ROOT_POINTS, and unmapped/excluded slices

@@ -1205,3 +1205,42 @@ func TestDecisionEvidenceSurvivesObservationRefreshAndCadenceChanges(t *testing.
 		}
 	}
 }
+
+func TestIOByteRateGaugesDistinguishIdleFromUnavailable(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.EnablePrometheus = true
+	exporter, err := NewPrometheusExporter(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const read = "resman_io_eligible_users_read_bytes_per_second"
+	const write = "resman_io_eligible_users_write_bytes_per_second"
+	for _, tc := range []struct {
+		name                string
+		snapshot            *SystemExporterMetrics
+		present             bool
+		wantRead, wantWrite float64
+	}{
+		{"startup", nil, false, 0, 0},
+		{"baseline", &SystemExporterMetrics{IOByteRatesUnavailable: true}, false, 0, 0},
+		{"active", &SystemExporterMetrics{IOEligibleUsersReadBytesPerSecond: 100, IOEligibleUsersWriteBytesPerSecond: 200}, true, 100, 200},
+		{"invalidated", &SystemExporterMetrics{IOByteRatesUnavailable: true}, false, 0, 0},
+		{"idle", &SystemExporterMetrics{}, true, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.snapshot != nil {
+				exporter.UpdateSystemSnapshot(*tc.snapshot)
+			}
+			for name, want := range map[string]float64{read: tc.wantRead, write: tc.wantWrite} {
+				if hasMetricFamily(t, exporter, name) != tc.present {
+					t.Fatalf("%s presence = %t, want %t", name, !tc.present, tc.present)
+				}
+				if tc.present {
+					if got := gatheredMetricValue(t, exporter, name); got != want {
+						t.Errorf("%s=%g, want %g", name, got, want)
+					}
+				}
+			}
+		})
+	}
+}

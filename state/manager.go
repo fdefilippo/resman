@@ -155,6 +155,10 @@ type Manager struct {
 	// Only the decision scan advances these endpoints. Pending counter growth
 	// survives a rejected cycle until the next publication for the same user.
 	decisionIO map[int]decisionIOUser
+
+	// Last published decision rates, serialized by opGate. Refreshes can
+	// reuse these values but cannot establish a new interval.
+	publishedIOByteRate *ioByteRate
 }
 
 type decisionIOUser struct {
@@ -739,6 +743,7 @@ func (m *Manager) invalidateDecisionHistory(old, next *config.Config) {
 		m.ioThresholdTracker.Reset()
 	}
 	if ioUsers {
+		m.publishedIOByteRate = nil
 		for uid, user := range m.decisionIO {
 			user.eligibleAt = time.Time{}
 			m.decisionIO[uid] = user

@@ -53,6 +53,13 @@ history, so a new activation may take a full duration window. After a rejected
 scan, byte rates use the interval of the process counters. Prometheus receives
 the accumulated observed growth for continuing users at the next publication.
 
+Through 1.44.0 an observation refresh could overwrite both Prometheus
+`resman_io_eligible_users_{read,write}_bytes_per_second` gauges with zero.
+In 1.44.1 refreshes retain the last decision rates. The series are omitted
+while a baseline is missing or process I/O coverage is incomplete. This
+distinguishes unknown activity from a measured zero. Dashboards should
+display missing data as unavailable and use the decision timestamp for age.
+
 ## Updated Go libraries (1.44.0)
 
 ResMan now builds with newer libraries for systemd, D-Bus, SQLite, MCP, Prometheus and

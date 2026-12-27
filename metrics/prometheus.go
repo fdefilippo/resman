@@ -105,8 +105,8 @@ type PrometheusExporter struct {
 	ramEligibleUsersMemoryUsage   *prometheus.GaugeVec
 	ramEligibleUsersCount         prometheus.Gauge
 	ioEligibleUsersCount          prometheus.Gauge
-	ioEligibleUsersReadBPS        prometheus.Gauge
-	ioEligibleUsersWriteBPS       prometheus.Gauge
+	ioEligibleUsersReadBPS        *prometheus.GaugeVec
+	ioEligibleUsersWriteBPS       *prometheus.GaugeVec
 	ioEligibleUsersReadBlockIOPS  *prometheus.GaugeVec
 	ioEligibleUsersWriteBlockIOPS *prometheus.GaugeVec
 	blockIOPSBounds               *prometheus.GaugeVec
@@ -482,19 +482,19 @@ func (exp *PrometheusExporter) registerMetrics() error {
 		ConstLabels: staticLabels,
 	})
 
-	exp.ioEligibleUsersReadBPS = promauto.With(exp.registry).NewGauge(prometheus.GaugeOpts{
+	exp.ioEligibleUsersReadBPS = promauto.With(exp.registry).NewGaugeVec(prometheus.GaugeOpts{
 		Namespace:   namespace,
 		Name:        "io_eligible_users_read_bytes_per_second",
-		Help:        "Total enforceable read byte rate by users eligible under I/O policy",
+		Help:        "Enforceable bytes read per second by I/O-eligible users in the last decision interval",
 		ConstLabels: staticLabels,
-	})
+	}, []string{})
 
-	exp.ioEligibleUsersWriteBPS = promauto.With(exp.registry).NewGauge(prometheus.GaugeOpts{
+	exp.ioEligibleUsersWriteBPS = promauto.With(exp.registry).NewGaugeVec(prometheus.GaugeOpts{
 		Namespace:   namespace,
 		Name:        "io_eligible_users_write_bytes_per_second",
-		Help:        "Total enforceable write byte rate by users eligible under I/O policy",
+		Help:        "Enforceable bytes written per second by I/O-eligible users in the last decision interval",
 		ConstLabels: staticLabels,
-	})
+	}, []string{})
 
 	exp.ioEligibleUsersReadBlockIOPS = promauto.With(exp.registry).NewGaugeVec(prometheus.GaugeOpts{
 		Namespace:   namespace,
@@ -916,6 +916,7 @@ type SystemExporterMetrics struct {
 	RAMEligibleUsersMemoryUsage                  uint64
 	RAMEligibleUsersMemoryUnavailable            bool
 	IOEligibleUsersCount                         int
+	IOByteRatesUnavailable                       bool
 	IOEligibleUsersReadBytesPerSecond            float64
 	IOEligibleUsersWriteBytesPerSecond           float64
 	IOEligibleUsersReadBlockOperationsPerSecond  float64
@@ -973,8 +974,13 @@ func (exp *PrometheusExporter) UpdateSystemSnapshot(metrics SystemExporterMetric
 		exp.ramEligibleUsersMemoryUsage.WithLabelValues().Set(float64(metrics.RAMEligibleUsersMemoryUsage))
 	}
 	exp.ioEligibleUsersCount.Set(float64(metrics.IOEligibleUsersCount))
-	exp.ioEligibleUsersReadBPS.Set(metrics.IOEligibleUsersReadBytesPerSecond)
-	exp.ioEligibleUsersWriteBPS.Set(metrics.IOEligibleUsersWriteBytesPerSecond)
+	if metrics.IOByteRatesUnavailable {
+		exp.ioEligibleUsersReadBPS.DeleteLabelValues()
+		exp.ioEligibleUsersWriteBPS.DeleteLabelValues()
+	} else {
+		exp.ioEligibleUsersReadBPS.WithLabelValues().Set(metrics.IOEligibleUsersReadBytesPerSecond)
+		exp.ioEligibleUsersWriteBPS.WithLabelValues().Set(metrics.IOEligibleUsersWriteBytesPerSecond)
+	}
 	if decision := metrics.CPUDecision; decision != nil {
 		timestamp := float64(0)
 		if !decision.At.IsZero() {

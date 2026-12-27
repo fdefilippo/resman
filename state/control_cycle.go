@@ -311,6 +311,15 @@ func (m *Manager) stageUpdatePrometheus(run *controlCycleContext) error {
 			Available:         run.metrics.HostCPUUsageAvailable,
 			UnavailableReason: run.metrics.HostCPUUsageUnavailableReason,
 		})
+		// Commit rates only at the decision publication boundary. A failed
+		// collection may publish diagnostics without publishing a new interval.
+		m.publishedIOByteRate = nil
+		if run.metrics.IOEligibleUsersCount == 0 || (run.metrics.hasIOByteInterval && run.metrics.IOEligibleUnavailableProcesses == 0) {
+			m.publishedIOByteRate = &ioByteRate{
+				readBytes:  run.metrics.IOEligibleReadBPS,
+				writeBytes: run.metrics.IOEligibleWriteBPS,
+			}
+		}
 		m.updatePrometheusSystemMetrics(run.metrics)
 		m.updatePrometheusDecisionUserMetrics(run.metrics)
 	}
@@ -512,6 +521,7 @@ type SystemMetrics struct {
 	IOEligibleUsersCount            int
 	RAMEligibleUsageBytes           uint64
 	RAMEligibleUnavailableProcesses int
+	hasIOByteInterval               bool
 	IOEligibleReadBPS               float64
 	IOEligibleWriteBPS              float64
 	IOEligibleReadBlockIOPS         float64
@@ -736,7 +746,8 @@ func (s *SystemMetrics) advanceDecisionIO(user *resmanmetrics.UserMetrics, previ
 			// Collectors without a process timestamp sample at cycle start.
 			next.eligibleAt = s.Timestamp
 		}
-		if !previous.eligibleAt.IsZero() {
+		if !previous.eligibleAt.IsZero() && next.eligibleAt.After(previous.eligibleAt) {
+			s.hasIOByteInterval = true
 			rates := calculateIOByteRates(user.EnforceableUsage.IODelta, next.eligibleAt.Sub(previous.eligibleAt))
 			s.IOEligibleReadBPS += rates.readBytes
 			s.IOEligibleWriteBPS += rates.writeBytes
@@ -802,6 +813,10 @@ func (m *Manager) updatePrometheusSystemMetrics(metrics *SystemMetrics) {
 		exactBlockIOPS = exactBlockIOPS && bounds.Read.ActivationMinimum == 0 && bounds.Read.ReleaseMaximum == 0 && bounds.Write.ActivationMinimum == 0 && bounds.Write.ReleaseMaximum == 0
 		blockDevices = append(blockDevices, resmanmetrics.BlockIOPSDeviceMetrics{Device: fmt.Sprintf("%d:%d", device.Major, device.Minor), ReadMinimum: bounds.Read.ActivationMinimum, ReadMaximum: bounds.Read.ReleaseMaximum, WriteMinimum: bounds.Write.ActivationMinimum, WriteMaximum: bounds.Write.ReleaseMaximum, Uncertain: bounds.Uncertain, UpperAvailable: metrics.IOBlockIOPSUnavailableUsers == 0})
 	}
+	var rates ioByteRate
+	if m.publishedIOByteRate != nil {
+		rates = *m.publishedIOByteRate
+	}
 	m.prometheusExporter.UpdateSystemSnapshot(resmanmetrics.SystemExporterMetrics{
 		Pressure:                metrics.Pressure,
 		CPUDecision:             metrics.CPUDecision,
@@ -825,8 +840,9 @@ func (m *Manager) updatePrometheusSystemMetrics(metrics *SystemMetrics) {
 		RAMEligibleUsersMemoryUsage:                  metrics.RAMEligibleUsageBytes,
 		RAMEligibleUsersMemoryUnavailable:            metrics.RAMEligibleUnavailableProcesses > 0,
 		IOEligibleUsersCount:                         metrics.IOEligibleUsersCount,
-		IOEligibleUsersReadBytesPerSecond:            metrics.IOEligibleReadBPS,
-		IOEligibleUsersWriteBytesPerSecond:           metrics.IOEligibleWriteBPS,
+		IOByteRatesUnavailable:                       m.publishedIOByteRate == nil,
+		IOEligibleUsersReadBytesPerSecond:            rates.readBytes,
+		IOEligibleUsersWriteBytesPerSecond:           rates.writeBytes,
 		IOEligibleUsersReadBlockOperationsPerSecond:  metrics.IOEligibleReadBlockIOPS,
 		IOEligibleUsersWriteBlockOperationsPerSecond: metrics.IOEligibleWriteBlockIOPS,
 		CPUActivelyLimitedUsersCount:                 len(summary.cpuUsers),
