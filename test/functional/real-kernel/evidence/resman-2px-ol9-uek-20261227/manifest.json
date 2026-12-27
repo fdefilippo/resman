@@ -1,0 +1,169 @@
+{
+  "issue": "resman-2px",
+  "revision": "30cf845fdb14385888807df2c6eb0961e281e1a3",
+  "version": "1.44.1-1",
+  "source_binary_sha256": "19afd7e660d54f27384c2a27980a5fa83089db7dd22e20c8e2183b2d47a36916",
+  "build": "CGO_ENABLED=1 /usr/local/go/bin/go build -ldflags=\"-s -w -X main.version=1.44.1-1\" -o /tmp/resman-2px.EjdCadKg/resman .",
+  "go": "go1.27.5",
+  "vcs_modified": false,
+  "host": {
+    "name": "venere",
+    "isolation": "Dedicated bare metal per operator request. Only the daemon mount namespace was isolated. PID 1 and cgroups were native.",
+    "smolvm": null,
+    "guest_image": null,
+    "os": "Oracle Linux Server 9.9",
+    "kernel": "6.12.0-208.112.5.4.el9uek.x86_64",
+    "systemd": "252-79.0.2.el9_9.4",
+    "cpu_online": "0-3",
+    "memory_kib": 15682856,
+    "cgroup_mount": "/sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec,relatime",
+    "controllers": "cpuset cpu io memory hugetlb pids rdma misc",
+    "device": "/dev/sda 8:0",
+    "installed_rpm": "resman-1.44.0-1.el9.x86_64 (stopped)"
+  },
+  "daemon_argv": [
+    "unshare",
+    "--mount",
+    "--propagation",
+    "private",
+    "/var/tmp/resman-2px.ANTnoA0j/resman",
+    "--config",
+    "/var/tmp/resman-2px.ANTnoA0j/{case}.conf"
+  ],
+  "worker_argv": [
+    "systemd-run",
+    "--quiet",
+    "--collect",
+    "--unit=rm2px-{i}.service",
+    "--slice=user-100{i}.slice",
+    "--uid=test{i}",
+    "-p",
+    "RuntimeMaxSec=300",
+    "/usr/bin/python3",
+    "-c",
+    "{workload}"
+  ],
+  "inputs": {
+    "base": {
+      "ENFORCEMENT_MODE": "systemd_native",
+      "CGROUP_ROOT": "/sys/fs/cgroup",
+      "LOG_LEVEL": "DEBUG",
+      "USE_SYSLOG": "false",
+      "POLLING_INTERVAL": "5",
+      "MIN_ACTIVE_TIME": "180",
+      "METRICS_CACHE_TTL": "1",
+      "METRICS_REFRESH_INTERVAL": "5",
+      "PROCESS_MIN_AGE_SECONDS": "0",
+      "IGNORE_SYSTEM_LOAD": "true",
+      "CPU_THRESHOLD": "5",
+      "CPU_RELEASE_THRESHOLD": "2",
+      "CPU_THRESHOLD_DURATION": "0",
+      "CPU_RESERVE_POINTS": "100",
+      "CPU_BEST_EFFORT_POINTS": "100",
+      "CPU_ROOT_POINTS": "100",
+      "USER_INCLUDE_LIST": "^test1$",
+      "USER_EXCLUDE_LIST": "root",
+      "RAM_LIMIT_ENABLED": "true",
+      "RAM_USER_INCLUDE_LIST": "^test2$",
+      "RAM_USER_EXCLUDE_LIST": "root",
+      "RAM_THRESHOLD": "2",
+      "RAM_RELEASE_THRESHOLD": "1",
+      "RAM_QUOTA_PER_USER": "768M",
+      "RAM_HIGH_RATIO": "0.75",
+      "DISABLE_SWAP": "false",
+      "IO_LIMIT_ENABLED": "true",
+      "IO_USER_INCLUDE_LIST": "^test2$",
+      "IO_USER_EXCLUDE_LIST": "root",
+      "IO_READ_BPS": "0",
+      "IO_WRITE_BPS": "8M",
+      "IO_READ_IOPS": "0",
+      "IO_WRITE_IOPS": "0",
+      "IO_DEVICE_FILTER": "8:0",
+      "IO_THRESHOLD": "60",
+      "IO_RELEASE_THRESHOLD": "30",
+      "IO_THRESHOLD_DURATION": "0",
+      "ENABLE_PROMETHEUS": "false",
+      "MCP_ENABLED": "false",
+      "METRICS_DB_ENABLED": "false",
+      "PSI_EVENT_DRIVEN": "false",
+      "PSI_MEMORY_EVENT_DRIVEN": "false",
+      "BLACKOUT": "",
+      "LOG_FILE": "/var/tmp/resman-2px.ANTnoA0j/daemon.log",
+      "CPU_POINTS_FILE": "/var/tmp/resman-2px.ANTnoA0j/map"
+    },
+    "cpu_map": [
+      "[resman-cpu-points-map-v1]",
+      "test1=400"
+    ],
+    "overrides": "Each config event overrides the base independently. LOG_FILE uses the case name. Live changes sent SIGHUP.",
+    "workloads": "One busy thread for test1, except timer (40% duty until SIGUSR1) and gap tests (idle peer). For test2, 390 MiB anonymous memory or repeated 1 MiB writes with fdatasync to a 32 MiB temporary file in /var/tmp and 45 ms sleep."
+  },
+  "observations": "systemctl show and cgroupfs sampled sequentially. Missing kernel files are null. An empty io.max has no configured limits. Journal is presence of /var/lib/resman/systemd-property-leases.json. Selected log lines are in cycles.jsonl.",
+  "qualification": "PASS for the scoped enforcement checks on this kernel and source binary. A separate metrics refresh defect was reproduced. No package or other kernel was qualified.",
+  "cases": {
+    "probe": {
+      "result": "PASS",
+      "scenario": "CPU first, then RAM and hard I/O for a new user.",
+      "command": "python3 -u probe.py probe",
+      "evidence": "probe.jsonl",
+      "sha256": "a1834500b09a34db09b0b97e9ecbf440b57b9a4654c1e2a246d64921c733673d"
+    },
+    "retry": {
+      "result": "PASS",
+      "scenario": "Selective I/O withdrawal, then two failed memory releases with a private read-only bind mount of /var/lib/resman. Removal retried after unmount.",
+      "command": "python3 -u retry.py retry",
+      "evidence": "retry.jsonl",
+      "sha256": "0ecf9bbce93eb495ec68ff0c31befdcf05324a7a5d2f684d9d5ebb577e31b8d8"
+    },
+    "recovery": {
+      "result": "PASS",
+      "scenario": "RAM first, then CPU, then hard I/O. SIGKILL and restart in blackout with both workloads live. Three suspended cycles.",
+      "command": "python3 -u recovery.py recovery",
+      "evidence": "recovery.jsonl",
+      "sha256": "3e0ee4a7163a7058aafd5d86777cc5fbb860291a3ea072eb6b4a7f2521c2fe37"
+    },
+    "conflict": {
+      "result": "PASS",
+      "scenario": "I/O first, then CPU, then RAM. systemctl set-property --runtime user-1002.slice MemoryMax=900M. Rejected reload preserved external change. Operator withdrew it with MemoryMax=768M. Reload succeeded. Two I/O release failures via private read-only journal directory, then automatic retry.",
+      "command": "python3 -u conflict.py conflict",
+      "evidence": "conflict.jsonl",
+      "sha256": "22b426ab7d90600cfd1555e228b8d9c429613030354d00dded4487264b931002"
+    },
+    "timer": {
+      "result": "PASS",
+      "scenario": "Raising CPU threshold from 5 to 18 during a 12 s duration guard. Increased workload at reload.",
+      "command": "python3 -u timer.py timer",
+      "evidence": "timer.jsonl",
+      "sha256": "83da489f780c9fd36046edd054ba4e00efb2be18375d2e29d1575043628d818f"
+    },
+    "capacity": {
+      "result": "PASS",
+      "scenario": "Remove MemTotal from a private bind of /proc/meminfo, free workload allocation, restore original view after two decisions.",
+      "command": "python3 -u capacity.py capacity",
+      "evidence": "capacity.jsonl",
+      "sha256": "331673026db6d0e8f15e8fcc5318b9b306f38687f53fbb66ce4ecc60af9089f1"
+    },
+    "interval": {
+      "result": "FAIL (resman-q1w)",
+      "scenario": "Same scan fault with 5 s refresh. Rate comparison failed after a refresh, despite correct activation. See resman-q1w.",
+      "command": "python3 -u interval.py interval",
+      "evidence": "interval.jsonl",
+      "sha256": "a6ef8d8edcf372ae41247f4b5ea5b2386ff8c15e77e5774be87d543954a27d61"
+    },
+    "refresh": {
+      "result": "FAIL (resman-q1w)",
+      "scenario": "No scan fault. 7 s refresh, 5 s polling. Two zero overwrites reproduced. The pass event refers to the reproducer assertion, not a correct gauge.",
+      "command": "python3 -u refresh.py refresh",
+      "evidence": "refresh.jsonl",
+      "sha256": "f1a08b9a7054e05b0f956f550ebbdc00192bda0938dc3b40ba943149a2a2ffb0"
+    },
+    "iodelta": {
+      "result": "PASS",
+      "scenario": "Private malformed /proc/PID/stat for the idle peer rejected two scans. Compare the next decision with writer /proc/PID/io. 60 s refresh isolates the decision publication.",
+      "command": "python3 -u iodelta.py iodelta",
+      "evidence": "iodelta.jsonl",
+      "sha256": "0428b62df60d529d1113351030a7359fe936513e2728b6085606e948fd41d205"
+    }
+  },
+  "cycle_log_sha256": "27790b6c26736a6ac6b0c612e1222fae48cd62471295320a9ffe623f34671ed3"
+}
