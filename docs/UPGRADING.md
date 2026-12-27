@@ -1,9 +1,9 @@
-# Upgrading from ResMan 1.25.x through 1.43.0 to ResMan 1.43.1
+# Upgrading from ResMan 1.25.x through 1.43.1 to ResMan 1.44.0
 
 Current metrics schema: 12. Schemas 7 through 11 migrate through transactional, versioned steps.
 
-This guide applies when moving from any ResMan release from 1.25.x through 1.43.0 to
-ResMan 1.43.1. This guide covers the post-1.25.1 audit remediation, the CPU Points
+This guide applies when moving from any ResMan release from 1.25.x through 1.43.1 to
+ResMan 1.44.0. This guide covers the post-1.25.1 audit remediation, the CPU Points
 cutover and systemd-native enforcement, and intentionally breaks
 incorrect or ambiguous contracts. The CPU Points cutover itself moved installations
 from releases through 1.30.8 to ResMan 1.31.1; version 1.32.0 suspended migration
@@ -39,14 +39,14 @@ Read this document before installing the new package. Complete the required acti
 while ResMan is stopped; otherwise the service can correctly refuse startup before the
 operator-authored configuration has been recovered.
 
-## Updated Go libraries (unreleased)
+## Updated Go libraries (1.44.0)
 
 ResMan now builds with newer libraries for systemd, D-Bus, SQLite, MCP, Prometheus and
 JSON Web Tokens. SQLite is version 3.55.0; the database schema does not change. When an
 MCP resource cannot be read, for example because a user has no metrics, the JSON-RPC error
 code is now `-32603` instead of `0`. The message is unchanged. No action is needed.
 
-## Limit release timing (unreleased)
+## Limit release timing (1.44.0)
 
 Through 1.43.1 a second CPU limiting episode could reuse the previous
 episode's stability window. A brief I/O burst during an activation delay
@@ -54,7 +54,7 @@ could also leave that window intact. ResMan now requires fresh stability
 in each episode and checks release pressure throughout active enforcement.
 Limits can therefore remain active longer. No configuration change is needed.
 
-## Prometheus per-user I/O counters (unreleased)
+## Prometheus per-user I/O counters (1.44.0)
 
 Through 1.43.1 a missing or incomplete process read could inflate the next
 increment and hide concurrent I/O by another process. A new series still
@@ -63,7 +63,7 @@ between successful consecutive reads of the same process lifetime.
 New and recovered processes establish a baseline while readable peers
 continue contributing. Metric names and labels are unchanged.
 
-## NEW: optional web report of one host, disabled by default
+## NEW: optional web report of one host, disabled by default (1.44.0)
 
 **Visible change.** A new package, `resman-report`, shows the state and the history of one
 host in a browser. `/etc/resman/resman.conf` accepts five new keys: `REPORT_ALLOWED_GROUPS`,
@@ -84,7 +84,7 @@ command: `apt install` with a new `resman` file alone removes `resman-report`.
 The pattern `resman-*.rpm` now matches both packages; `resman-[0-9]*.rpm` matches only ResMan.
 An older release refuses the new keys, so remove them before a downgrade.
 
-## Corrected process accounting after main thread exit (unreleased)
+## Corrected process accounting after main thread exit (1.44.0)
 
 **Visible change.** When a process's main thread exits, the remaining threads
 still contribute CPU, memory and I/O to decisions. ResMan can report the

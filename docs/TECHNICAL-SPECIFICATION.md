@@ -1,6 +1,6 @@
 # ResMan - Technical Specification
 
-**Version:** 1.43.1
+**Version:** 1.44.0
 **Last Updated:** November 2026
 **License:** GPLv3
 **Repository:** https://github.com/fdefilippo/resman
@@ -1622,7 +1622,7 @@ require (
 cd /path/to/resman
 export CGO_ENABLED=1
 export CC=gcc
-go build -v -ldflags="-s -w -X 'main.version=1.43.1-1'" -o resman .
+go build -v -ldflags="-s -w -X 'main.version=1.44.0-1'" -o resman .
 ```
 
 **Build RPM:**

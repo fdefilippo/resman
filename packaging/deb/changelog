@@ -1,3 +1,15 @@
+resman (1.44.0-1) stable; urgency=medium
+
+  * Add resman-report, an optional read-only web report of one host with PAM sign-in; disabled by default.
+  * Count the live threads of a process whose main thread has exited, and skip dead groups held by a tracer.
+  * Report unknown user memory as missing in the database, Prometheus and MCP.
+  * Require fresh stability in every limiting episode and check release pressure during active enforcement.
+  * Count per-user I/O growth in Prometheus by process lifetime.
+  * Keep a control cycle when a process exits while its UID is read.
+  * Update the systemd, D-Bus, SQLite, MCP, Prometheus and JSON Web Token libraries.
+
+ -- Francesco Defilippo <francesco@defilippo.org>  Sun, 27 Dec 2026 07:00:00 +0100
+
 resman (1.43.1-1) stable; urgency=medium
 
   * Fix a crash in the first control cycle when ENABLE_PROMETHEUS is false, the default (since 1.43.0).

@@ -12,7 +12,7 @@
 # - Standalone SMTP sendmail helper
 
 Name:    resman
-Version: 1.43.1
+Version: 1.44.0
 Release: 1%{?dist}
 Summary: Dynamic CPU, RAM and IO resource management tool using cgroups v2 with memory.high and io controller support
 
@@ -87,7 +87,7 @@ v1.37.0: share one sample-scoped process-authority inventory across CPU, RAM and
 v1.38.0: add capability-probed relative block-I/O weights with independent leases.
 v1.39.0: let an operator declare observation where the cpu controller cannot be delegated.
 
-Read /usr/share/doc/resman/UPGRADING.md before upgrading from 1.25.x through 1.43.0 to 1.43.1.
+Read /usr/share/doc/resman/UPGRADING.md before upgrading from 1.25.x through 1.43.1 to 1.44.0.
 
 **IMPORTANT: CGO is required for this package**
 
@@ -395,6 +395,15 @@ getent passwd resman-report >/dev/null ||
 %doc %{_docdir}/resman-report/NODE-REPORT.md
 
 %changelog
+* Sun Dec 27 2026 Francesco Defilippo <francesco@defilippo.org> - 1.44.0-1
+- Add resman-report, an optional read-only web report of one host with PAM sign-in; disabled by default.
+- Count the live threads of a process whose main thread has exited, and skip dead groups held by a tracer.
+- Report unknown user memory as missing in the database, Prometheus and MCP.
+- Require fresh stability in every limiting episode and check release pressure during active enforcement.
+- Count per-user I/O growth in Prometheus by process lifetime.
+- Keep a control cycle when a process exits while its UID is read.
+- Update the systemd, D-Bus, SQLite, MCP, Prometheus and JSON Web Token libraries.
+
 * Sat Dec 26 2026 Francesco Defilippo <francesco@defilippo.org> - 1.43.1-1
 - Fix a crash in the first control cycle when ENABLE_PROMETHEUS is false, the default (since 1.43.0).
 - Return active users in UID order from MCP tools, resources, reports and prompts.
