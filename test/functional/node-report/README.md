@@ -32,7 +32,7 @@ Each directory holds the RPM files of the three Enterprise Linux releases, the D
   archives, 4 CPUs, 5 GiB of free memory and less than 26 GiB of memory in all: the load must
   exceed 2 % of it.
 
-A run takes about 10 minutes, and 2 to 4 more to build the images. More than five minutes are the
+The guests run one after another, so that a run loads the host little. It takes about 40 minutes. More than five minutes are the
 real interval between two checks of a session; other scenarios run in that time.
 
 ## What it may touch

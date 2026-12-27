@@ -171,7 +171,7 @@ host_environment() {
 }
 
 run_host() {
-	local guest password job jobs=() status=0 name base script command
+	local guest password status=0 name base script command
 	command -v podman >/dev/null || blocked "podman is not installed"
 	[[ -r /sys/fs/cgroup/cgroup.controllers ]] || blocked "the host has no cgroup v2"
 	while read -r guest; do
@@ -184,12 +184,13 @@ run_host() {
 	# The caller holds standard input open. Its end means that the caller is gone.
 	{ cat >/dev/null; kill -TERM "$$"; } <&0 &
 
+	# One at a time, so that a run loads the host little. In the background, because a signal
+	# interrupts "wait" but not a command in the foreground.
 	while read -r name base script; do
 		command='["/sbin/init"]'
 		[[ $name != ldap ]] || command='["sleep", "infinity"]'
-		build_image "$name" "$base" "$script" "$command" & jobs+=($!)
+		build_image "$name" "$base" "$script" "$command" & wait "$!" || status=77
 	done <<<"$images"
-	for job in "${jobs[@]}"; do wait "$job" || status=77; done
 	((status == 0)) || blocked "an image is missing"
 	host_environment >"$root/evidence/host.txt"
 
@@ -199,11 +200,9 @@ run_host() {
 		--cpus 0.5 --memory 256m --pids-limit 128 -v "$root:/qual:ro" localhost/resman-qual-ldap >/dev/null
 	podman exec -i "$directory" /qual/ldap.sh <<<"$password" >"$root/ldap.crt" || blocked "the directory server does not start"
 
-	jobs=()
 	for guest in "${guests[@]}"; do
-		run_guest "$guest" "$password" & jobs+=($!)
+		run_guest "$guest" "$password" & wait "$!" || status=77
 	done
-	for job in "${jobs[@]}"; do wait "$job" || status=77; done
 	return "$status"
 }
 

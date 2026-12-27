@@ -129,11 +129,15 @@ limited() { [[ $(limits_now) == cpu.weight=10000\ *memory.max=[0-9]* ]]; }
 as_expected() { [[ $(limits_now) == "$expected" ]]; }
 cycled() { (($(python3 -I /qual/checks.py count "$log" "$1") >= $2)); }
 
-# A window is a time in which nobody stops the daemon on purpose.
+# sampled SINCE: whether the limits were sampled after that epoch.
+sampled() { tail -n 1 "$samples" | awk -v since="$1" '{taken = $1 > since} END {exit !taken}'; }
+
+# A window is a time in which nobody stops the daemon on purpose. It holds at least one
+# sample of the limits, also when the next scenario closes it at once.
 open_window() {
 	local from
 	from=$(now)
-	within 60 as_expected && within 20 cycled "$from" 1 && window_start=$(now)
+	within 60 as_expected && within 20 cycled "$from" 1 && window_start=$(now) && within 10 sampled "$window_start"
 }
 close_window() {
 	[[ -z $window_start ]] || windows+=("$window_start" "$(now)")
