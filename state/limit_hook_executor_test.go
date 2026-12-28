@@ -27,6 +27,7 @@ func (l *limitHookTestLogger) Warn(message string, _ ...interface{}) {
 		l.warnings.Add(1)
 	}
 }
+func (*limitHookTestLogger) WarnChecked(string, ...interface{}) error  { return nil }
 func (*limitHookTestLogger) DebugChecked(string, ...interface{}) error { return nil }
 func (*limitHookTestLogger) InfoChecked(string, ...interface{}) error  { return nil }
 

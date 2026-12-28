@@ -1,9 +1,9 @@
-# Upgrading from ResMan 1.25.x through 1.44.1 to ResMan 1.45.0
+# Upgrading from ResMan 1.25.x through 1.45.0 to ResMan 1.46.0
 
 Current metrics schema: 12. Schemas 7 through 11 migrate through transactional, versioned steps.
 
-This guide applies when moving from any ResMan release from 1.25.x through 1.44.1 to
-ResMan 1.45.0. This guide covers the post-1.25.1 audit remediation, the CPU Points
+This guide applies when moving from any ResMan release from 1.25.x through 1.45.0 to
+ResMan 1.46.0. This guide covers the post-1.25.1 audit remediation, the CPU Points
 cutover and systemd-native enforcement, and intentionally breaks
 incorrect or ambiguous contracts. The CPU Points cutover itself moved installations
 from releases through 1.30.8 to ResMan 1.31.1; version 1.32.0 suspended migration
@@ -38,6 +38,29 @@ and restores them before readiness.
 Read this document before installing the new package. Complete the required actions
 while ResMan is stopped; otherwise the service can correctly refuse startup before the
 operator-authored configuration has been recovered.
+
+## Cycle diagnostics and queued PSI events (1.46.0)
+
+The default `INFO` level now reports transitions and a summary on the first
+completed cycle at or after each five-minute window. Logging every PSI cycle
+at INFO shortened the time covered by rotated logs on busy hosts. To retain
+the full `Control cycle completed` records for log consumers such as
+`scripts/analyze-control-cycles.sh`, set `LOG_LEVEL=DEBUG` dynamically and
+accept the DEBUG prefix. The detailed fields are unchanged. Restore INFO after
+diagnosis. WARN also hides the summaries, limit transitions and recovery messages.
+
+Repeated identical process activity restore and metrics write warnings report
+the first failure, changes, five-minute reminders and recovery. Each reminder
+counts repetitions suppressed since the preceding report. Retries and error
+metrics continue independently. A partial write indicates whether raw metrics
+committed. Cycle summaries describe protective work. Separate warnings track database health.
+
+With PSI enabled, events already waiting when the loop handles a wake share one
+fresh sample. The first event identifies the trigger in history and cycle metrics.
+Each consumed event still contributes to `resman_psi_events_total`. Events arriving
+during sampling can wake the next cycle immediately. Sustained pressure can
+still drive consecutive scans. No threshold, fallback timer, database schema
+or retention setting changes.
 
 ## One package and a private report key (1.45.0)
 

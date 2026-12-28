@@ -37,7 +37,7 @@ type UserStabilityTracker struct {
 	belowThresholdSince map[int]time.Time
 }
 
-func (m *Manager) makeDecision(metrics *SystemMetrics) (string, string) {
+func (m *Manager) evaluateDecision(metrics *SystemMetrics, thresholds *activationThresholds) (string, string) {
 	cfg := m.GetConfig()
 	m.mu.RLock()
 	limitsActive := m.limitsActive || m.resourceLimitsActive
@@ -79,6 +79,8 @@ func (m *Manager) makeDecision(metrics *SystemMetrics) (string, string) {
 		(byteCoverageIncomplete || blockIOPSCoverageIncomplete)
 	ioActivationPressure := evaluateIOPressure(ioPolicy, metrics, ioPolicy.Threshold)
 	ioExceeded := ioActivationPressure.exceeded()
+	// Preserve the measured crossings before duration and load guards can defer action.
+	*thresholds = activationThresholds{cpu: cpuExceeded, ram: ramExceeded, io: ioExceeded}
 	ioThresholdPending := false
 
 	// An activation delay must never bypass the release checks of an

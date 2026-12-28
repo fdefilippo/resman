@@ -339,7 +339,7 @@ write_scenario_configuration() {
 	sed \
 		-e "s|^USER_INCLUDE_LIST=.*|USER_INCLUDE_LIST=$include_list|" \
 		-e "s|^USER_EXCLUDE_LIST=.*|USER_EXCLUDE_LIST=$exclude_list|" \
-		-e 's|^LOG_LEVEL=.*|LOG_LEVEL=INFO|' \
+		-e 's|^LOG_LEVEL=.*|LOG_LEVEL=DEBUG|' \
 		-e 's|^METRICS_DB_ENABLED=.*|METRICS_DB_ENABLED=false|' \
 		-e 's|^MCP_ENABLED=.*|MCP_ENABLED=false|' \
 		"$config_backup" >"$bundle_dir/scenario.conf"
@@ -574,13 +574,17 @@ scenario_service_start_stop() {
 # restart-required key is rejected by name and the active value survives.
 scenario_service_reload_lifecycle() {
 	write_scenario_configuration
+	sed -i 's|^LOG_LEVEL=.*|LOG_LEVEL=INFO|' "$config_path"
 	local cursor log_marker
 	log_marker=$(daemon_log_lines)
 	systemctl start resman || fail "systemctl start failed for the packaged unit"
 	local interval
 	interval=$(observed_polling_interval)
-	wait_for_daemon_log 'Control cycle completed' 2 $(( interval * 4 + 60 )) "$log_marker" >/dev/null \
-		|| fail "the daemon did not reach steady state before the reload probe"
+	wait_for_daemon_log 'Enforcement action state changed' 1 $(( interval * 4 + 60 )) "$log_marker" >/dev/null \
+		|| fail "the daemon did not publish its first decision before reload"
+	if daemon_log_since "$log_marker" | grep -F 'Control cycle completed' >/dev/null; then
+		fail "INFO unexpectedly emitted a detailed completion"
+	fi
 	[[ $(systemctl is-active resman 2>&1 || true) == active ]] \
 		|| fail "the packaged unit did not stay active after start"
 
@@ -592,7 +596,7 @@ scenario_service_reload_lifecycle() {
 		|| fail "the dynamic LOG_LEVEL change was not applied within the reload deadline"
 	# A logged intent is not an effect: DEBUG output must actually start appearing
 	# on subsequent cycles of the already-running daemon.
-	wait_for_daemon_log '\[DEBUG\]' 1 $(( interval * 3 + 60 )) "$log_marker" >/dev/null \
+	wait_for_daemon_log '\[DEBUG\] Control cycle completed' 2 $(( interval * 3 + 60 )) "$log_marker" >/dev/null \
 		|| fail "the running daemon never emitted DEBUG output after the level change"
 	daemon_log_since "$log_marker" >"$evidence_dir/journal-dynamic-reload.txt"
 	grep -q 'Log level updated' "$evidence_dir/journal-dynamic-reload.txt" \

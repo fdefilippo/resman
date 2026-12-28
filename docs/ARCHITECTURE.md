@@ -10,7 +10,7 @@ ResMan uses a single control cycle that runs every `POLLING_INTERVAL` seconds:
    ├─ Read cgroup stats (memory.events, io.stat)
    └─ Compute all-user and independent CPU/RAM/I/O eligibility aggregates
 
-2. makeDecision()
+2. evaluateDecision()
    ├─ cpuExceeded  = CPUEligibleCPUUsage >= CPUThreshold
    ├─ ramExceeded  = RAM% of RAM-eligible users >= RAMThreshold
    ├─ ioExceeded   = IO% of I/O-eligible users >= IOThreshold

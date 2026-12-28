@@ -94,6 +94,7 @@ func (l *systemdPlanCaptureLogger) Info(message string, _ ...interface{}) {
 }
 func (*systemdPlanCaptureLogger) Warn(string, ...interface{})               {}
 func (*systemdPlanCaptureLogger) Error(string, ...interface{})              {}
+func (*systemdPlanCaptureLogger) WarnChecked(string, ...interface{}) error  { return nil }
 func (*systemdPlanCaptureLogger) DebugChecked(string, ...interface{}) error { return nil }
 func (*systemdPlanCaptureLogger) InfoChecked(string, ...interface{}) error  { return nil }
 

@@ -150,7 +150,7 @@ func (a *App) psiEventChannel() <-chan cgroup.PSIEvent {
 	return a.psiEvents
 }
 
-func (a *App) handlePSIEvent(psiEvent cgroup.PSIEvent, cycleComplete *chan struct{}) {
+func (a *App) recordPSIEvent(psiEvent cgroup.PSIEvent) string {
 	a.logger.Debug("PSI event received",
 		"type", psiEvent.Type,
 		"uid", psiEvent.UID,
@@ -169,12 +169,23 @@ func (a *App) handlePSIEvent(psiEvent cgroup.PSIEvent, cycleComplete *chan struc
 		a.prometheusExporter.RecordPSIEvent(psiEvent.Type, psiScope, psiEvent.Timestamp)
 	}
 
+	return "psi_" + psiScope + "_" + psiEvent.Type
+}
+
+// handlePSIEvent takes one full decision sample for the events already queued
+// on this watcher. The main loop is the only consumer. Bound the drain to the
+// initial backlog so new events cannot starve the decision or a reload.
+func (a *App) handlePSIEvent(first cgroup.PSIEvent, events <-chan cgroup.PSIEvent, cycleComplete *chan struct{}) {
+	pending := len(events)
+	trigger := a.recordPSIEvent(first)
+	for range pending {
+		a.recordPSIEvent(<-events)
+	}
 	if !a.acquireCycleSlot(*cycleComplete, "psi", 0) {
 		return
 	}
 
 	*cycleComplete = make(chan struct{})
-	trigger := "psi_" + psiScope + "_" + psiEvent.Type
 	if err := a.stateManager.RunControlCycleWithTrigger(a.ctx, trigger); err != nil {
 		if !a.reportShutdownCycleCancellation(err, trigger) {
 			a.logger.Error("Error in control cycle (PSI-triggered)", "error", err)

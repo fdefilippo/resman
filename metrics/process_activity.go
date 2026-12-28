@@ -26,13 +26,18 @@ func (c *Collector) restoreProcessActivity() {
 	entries, err := writer.RestoreProcessActivity(ctx, c.processBootID)
 	if err != nil {
 		writer.setProcessActivityWriteFailed(true)
-		c.logger.Warn("Process activity restore unavailable", "error", err)
+		if report, suppressed := c.activityRestoreFailures.Failure(time.Now(), err.Error()); report {
+			c.logger.Warn("Process activity restore unavailable", "error", err, "suppressed_since_last_report", suppressed)
+		}
 		return
 	}
 	c.activity.Restore(entries)
 	c.mu.Lock()
 	c.activityRestored = true
 	c.mu.Unlock()
+	if failures, suppressed := c.activityRestoreFailures.Recovered(); failures > 0 {
+		c.logger.Info("Process activity restore recovered", "failed_attempts", failures, "suppressed_since_last_report", suppressed)
+	}
 }
 
 func (c *Collector) publishProcessActivity(state *userMetricsSamplingState, samples []processactivity.Sample, sampledAt time.Time, complete bool, unavailable int) {

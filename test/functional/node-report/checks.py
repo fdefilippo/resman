@@ -10,7 +10,7 @@ import sys
 import time
 from datetime import datetime
 
-CYCLE = re.compile(r"^\[([0-9: -]{19})\] \[INFO\] Control cycle completed .*?cycle_id=(\d+) trigger=(\w+).*? outcome=(\w+)")
+CYCLE = re.compile(r"^\[([0-9: -]{19})\] \[(?:INFO|DEBUG)\] Control cycle completed .*?cycle_id=(\d+) trigger=(\w+).*? outcome=(\w+)")
 
 
 def cycles(log, start, end):

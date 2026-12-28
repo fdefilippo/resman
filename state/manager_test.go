@@ -51,6 +51,10 @@ type mockMetricsCollector struct {
 	decisionCalls                    int
 }
 
+func (m *Manager) makeDecision(metrics *SystemMetrics) (string, string) {
+	return m.evaluateDecision(metrics, &activationThresholds{})
+}
+
 type failingCompletionLogger struct {
 	err           error
 	messages      []string
@@ -62,7 +66,14 @@ func (l *failingCompletionLogger) Debug(string, ...interface{}) {}
 func (l *failingCompletionLogger) Warn(string, ...interface{})  {}
 func (l *failingCompletionLogger) Error(string, ...interface{}) {}
 func (l *failingCompletionLogger) Info(string, ...interface{})  {}
-func (l *failingCompletionLogger) DebugChecked(string, ...interface{}) error {
+func (l *failingCompletionLogger) WarnChecked(message string, fields ...interface{}) error {
+	l.Warn(message, fields...)
+	return nil
+}
+func (l *failingCompletionLogger) DebugChecked(message string, fields ...interface{}) error {
+	if message == "Control cycle completed" {
+		return l.InfoChecked(message, fields...)
+	}
 	return nil
 }
 func (l *failingCompletionLogger) InfoChecked(message string, fields ...interface{}) error {
@@ -725,11 +736,12 @@ func TestObservationOnlyCyclesSeparateIntentFromAppliedActionAndSuppressRepeated
 	manager.logger = logger
 	newRun := func(cycleID int64, decision string) *controlCycleContext {
 		return &controlCycleContext{
-			cfg:      config.DefaultConfig(),
-			cycleID:  cycleID,
-			trigger:  ControlCycleTriggerManual,
-			decision: decision,
-			reason:   "test decision",
+			cfg:       config.DefaultConfig(),
+			cycleID:   cycleID,
+			startTime: time.Now(),
+			trigger:   ControlCycleTriggerManual,
+			decision:  decision,
+			reason:    "test decision",
 			metrics: &SystemMetrics{
 				CPUEligibleUsers: []int{1000},
 				UserMetrics: map[int]*metrics.UserMetrics{

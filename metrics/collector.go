@@ -341,7 +341,8 @@ type Collector struct {
 
 	// Frozen per-process activity is independent of decision temporal inputs.
 	activity                 *processactivity.Tracker
-	activityRestored         bool // serialized by userMetricsScan
+	activityRestored         bool                  // serialized by userMetricsScan
+	activityRestoreFailures  logging.FailureWindow // serialized by userMetricsScan
 	processBootID            string
 	processClockTicks        float64
 	processRoot              string

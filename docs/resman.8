@@ -1,4 +1,4 @@
-.TH RESMAN 8 "December 2026" "v1.45.0" "System Administration"
+.TH RESMAN 8 "December 2026" "v1.46.0" "System Administration"
 .SH NAME
 resman \- Dynamic CPU/RAM/IO resource manager for Linux using cgroups v2
 .SH SYNOPSIS
@@ -571,7 +571,9 @@ Afterwards
 must exist. If no pressure file can be monitored, the daemon keeps the polling
 control loop.
 .PP
-When a PSI event fires, the daemon immediately runs a control cycle.
+A PSI wake starts one cycle for all events already waiting. The first event
+identifies the trigger. Event counters include every consumed event, and later
+arrivals remain eligible for the next cycle without an added delay.
 Control-cycle logs and Prometheus metrics include the trigger source, such as
 .B initial ,
 .B ticker ,
@@ -821,9 +823,9 @@ The complete public-key inventory is generated from the runtime configuration,
 defaults, and lifecycle table. It is installed as
 .IR /usr/share/doc/resman/CONFIGURATION.md .
 .PP
-.B Upgrade from 1.25.x through 1.44.1 to 1.45.0
+.B Upgrade from 1.25.x through 1.45.0 to 1.46.0
 .PP
-ResMan 1.45.0 includes the intentional 1.34.0 filesystem, database,
+ResMan 1.46.0 includes the intentional 1.34.0 filesystem, database,
 configuration, MCP, Prometheus, hook, capability and container contracts. Before
 installing it, follow
 .IR /usr/share/doc/resman/UPGRADING.md .
@@ -1078,6 +1080,12 @@ cumulative and last-failure diagnostics. A control cycle whose completion record
 cannot be written finishes its protective work and returns a degraded result instead
 of claiming a successful cycle log. Ordinary diagnostic call sites use the same
 health and fallback contract without changing their owning operation's result.
+.PP
+INFO reports threshold crossings, changes in enforcement and a summary on the
+first completed cycle after five minutes. Set LOG_LEVEL=DEBUG dynamically to
+capture every completed cycle. Identical process activity restore and metrics
+write failures generate a first warning and five-minute reminders with suppressed
+counts. INFO reports recovery. WARN hides recoveries and summaries.
 .SH STATE FILES
 .I /var/lib/resman/systemd-property-leases.json
 .br

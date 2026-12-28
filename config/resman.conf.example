@@ -402,8 +402,8 @@ PROMETHEUS_JWT_AUDIENCE=prometheus
 # LOG_LEVEL is dynamic. LOG_MAX_SIZE, LOG_MAX_BACKUPS, USE_SYSLOG and LOG_FILE
 # require restart.
 # Available log levels:
-#   DEBUG - Detailed messages for troubleshooting
-#   INFO  - Normal operational information (recommended default)
+#   DEBUG - Detailed messages including every completed control cycle
+#   INFO  - Transitions, recoveries and five-minute cycle summaries (default)
 #   WARN  - Warnings and errors only
 #   ERROR - Errors only
 LOG_LEVEL=INFO
@@ -728,6 +728,7 @@ USERNAME_CACHE_TTL=60
 # only when system pressure exceeds configured thresholds, instead of
 # running at fixed intervals. Requires Linux >= 4.20 with CONFIG_PSI=y.
 #
+# Events already queued at dispatch share a scan. New arrivals can wake the next cycle.
 # PSI_EVENT_DRIVEN: Enable event-driven mode (true/false)
 # Default: false (use traditional polling)
 #

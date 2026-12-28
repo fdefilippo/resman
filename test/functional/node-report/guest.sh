@@ -211,6 +211,7 @@ prepare() {
 }
 
 configure() {
+	set_key LOG_LEVEL DEBUG
 	set_key POLLING_INTERVAL "$interval"
 	set_key MIN_ACTIVE_TIME 5
 	set_key PROCESS_MIN_AGE_SECONDS 0

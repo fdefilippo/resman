@@ -18,7 +18,7 @@ GOOD = "cpu.weight=10000 memory.max=1"
 
 def cycle(second, number, trigger="ticker", outcome="success"):
     when = datetime.fromtimestamp(BASE + second).strftime("%Y-%m-%d %H:%M:%S")
-    return (f"[{when}] [INFO] Control cycle completed cycle_id={number} trigger={trigger} "
+    return (f"[{when}] [DEBUG] Control cycle completed cycle_id={number} trigger={trigger} "
             f"decision_reason=Limits active, still above total_cpu_usage=1 outcome={outcome} deferred_error_count=0\n")
 
 

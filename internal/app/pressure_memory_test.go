@@ -120,7 +120,7 @@ func TestMemoryWakeRunsNormalSuspendedCycleWithNoAppliedIntent(t *testing.T) {
 	a := &App{cfg: cfg, ctx: t.Context(), stateManager: manager, logger: logging.GetLogger()}
 	complete := make(chan struct{})
 	close(complete)
-	a.handlePSIEvent(cgroup.PSIEvent{Type: "memory", Timestamp: time.Now()}, &complete)
+	a.handlePSIEvent(cgroup.PSIEvent{Type: "memory", Timestamp: time.Now()}, nil, &complete)
 	select {
 	case <-complete:
 	default:
@@ -129,5 +129,48 @@ func TestMemoryWakeRunsNormalSuspendedCycleWithNoAppliedIntent(t *testing.T) {
 	history := manager.GetControlHistory(1)
 	if len(history) != 1 || history[0].Trigger != "psi_system_memory" || !history[0].Suspended || history[0].ExecutionAttempted || history[0].SampleAvailable {
 		t.Fatalf("memory wake history=%+v", history)
+	}
+}
+
+type burstLogger struct {
+	recordingLogger
+	queue    chan cgroup.PSIEvent
+	observed int
+}
+
+func (l *burstLogger) Debug(message string, _ ...interface{}) {
+	if message != "PSI event received" {
+		return
+	}
+	l.observed++
+	if l.observed == 1 {
+		l.queue <- cgroup.PSIEvent{Type: "memory"}
+	}
+}
+
+func TestPSIBurstUsesOneCycleAndRetainsLaterWake(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.BlackoutTimeframes, _ = config.ParseTimeframe("* 00-24")
+	manager, err := state.NewManager(cfg, &blackoutCollector{}, &blackoutCgroups{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := make(chan cgroup.PSIEvent, 64)
+	for range 63 {
+		events <- cgroup.PSIEvent{Type: "io"}
+	}
+	logger := &burstLogger{queue: events}
+	a := &App{cfg: cfg, ctx: t.Context(), stateManager: manager, logger: logger}
+	done := make(chan struct{})
+	close(done)
+	a.handlePSIEvent(cgroup.PSIEvent{Type: "cpu"}, events, &done)
+	history := manager.GetControlHistory(100)
+	if len(history) != 1 || history[0].Trigger != "psi_system_cpu" || logger.observed != 64 || len(events) != 1 {
+		t.Fatalf("history=%+v observations=%d pending=%d", history, logger.observed, len(events))
+	}
+	a.handlePSIEvent(<-events, events, &done)
+	history = manager.GetControlHistory(100)
+	if len(history) != 2 || history[1].Trigger != "psi_system_memory" || logger.observed != 65 {
+		t.Fatalf("next wake history=%+v observations=%d", history, logger.observed)
 	}
 }

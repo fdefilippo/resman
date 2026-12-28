@@ -49,6 +49,7 @@ type stateLogger interface {
 	Error(string, ...interface{})
 	DebugChecked(string, ...interface{}) error
 	InfoChecked(string, ...interface{}) error
+	WarnChecked(string, ...interface{}) error
 }
 
 // Manager coordinates resource decisions and observed cgroup enforcement.
@@ -128,7 +129,8 @@ type Manager struct {
 	hookWorkersStarted       bool
 	hookInFlight             atomic.Int64
 	readinessCycle           CycleReadiness
-	cycleSequence            atomic.Int64 // Last control-cycle identifier issued in this daemon run.
+	cycleLog                 cycleLogState // Serialized by opGate.
+	cycleSequence            atomic.Int64  // Last control-cycle identifier issued in this daemon run.
 	hookScriptIdentity       limithook.ScriptIdentity
 	hookLastSaturationLog    time.Time
 	hookSaturationSuppressed uint64
@@ -791,7 +793,7 @@ func (m *Manager) OnUserPSIEvent(event cgroup.PSIEvent) {
 		return
 	}
 
-	m.logger.Info("PSI pressure observed for actively enforced user",
+	m.logger.Debug("PSI pressure observed for actively enforced user",
 		"uid", event.UID, "type", event.Type,
 		"psi_avg10", event.SomeAvg10)
 }

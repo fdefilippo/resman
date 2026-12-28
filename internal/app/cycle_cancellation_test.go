@@ -54,7 +54,7 @@ func TestApplicationReportsShutdownCancellationForEveryCycleTrigger(t *testing.T
 				ticker.Stop()
 			case "psi":
 				cancel()
-				a.handlePSIEvent(cgroup.PSIEvent{Type: "cpu"}, &done)
+				a.handlePSIEvent(cgroup.PSIEvent{Type: "cpu"}, nil, &done)
 			}
 			if logger.canceled != 1 || logger.failures != 0 {
 				t.Fatalf("canceled INFO=%d, ERROR=%d", logger.canceled, logger.failures)

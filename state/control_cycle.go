@@ -37,6 +37,7 @@ type controlCycleContext struct {
 	metrics              *SystemMetrics
 	decision             string
 	reason               string
+	thresholds           activationThresholds
 	enforcementState     cgroup.EnforcementCycleState
 	duration             time.Duration
 	activeLimitedUsers   int
@@ -273,12 +274,22 @@ func (m *Manager) stageCheckBlackout(run *controlCycleContext) error {
 			}
 		}
 
-		m.logger.Info("Control cycle suspended - blackout timeframe active",
-			"cycle_id", run.cycleID,
-			"trigger", run.trigger,
-			"next_check", nextEnd.Format("2006-01-02 15:04:05"),
-		)
 		run.stopWithoutError = true
+		if !m.cycleLog.blackoutEnd.Equal(*nextEnd) {
+			m.cycleLog.blackoutEnd = *nextEnd
+			m.cycleLog.thresholds = activationThresholds{}
+			return errors.Join(m.reportResourceChanges(run.cycleID),
+				m.logger.InfoChecked("Control cycle suspended - blackout timeframe active",
+					"cycle_id", run.cycleID, "trigger", run.trigger,
+					"next_check", nextEnd.Format("2006-01-02 15:04:05")))
+		}
+		return m.logger.DebugChecked("Control cycle suspended - blackout timeframe active",
+			"cycle_id", run.cycleID, "trigger", run.trigger, "next_check", nextEnd.Format("2006-01-02 15:04:05"))
+	} else if !m.cycleLog.blackoutEnd.IsZero() {
+		m.cycleLog.blackoutEnd = time.Time{}
+		if err := m.logger.InfoChecked("Control cycles resumed after blackout", "cycle_id", run.cycleID); err != nil {
+			run.degradedErrors = append(run.degradedErrors, err)
+		}
 	}
 	return nil
 }
@@ -334,7 +345,7 @@ func (m *Manager) stageWriteDatabase(run *controlCycleContext) error {
 
 func (m *Manager) stageMakeDecision(run *controlCycleContext) error {
 	// 4. Make a decision from the collected metrics.
-	run.decision, run.reason = m.makeDecision(run.metrics)
+	run.decision, run.reason = m.evaluateDecision(run.metrics, &run.thresholds)
 	return nil
 }
 
@@ -448,7 +459,8 @@ func (m *Manager) stageLogCompletion(run *controlCycleContext) error {
 	}
 
 	// Log the complete cycle outcome after all protective stages have run.
-	if err := m.logger.InfoChecked("Control cycle completed",
+	reportErr := m.reportCycle(run, outcome == "degraded")
+	if err := m.logger.DebugChecked("Control cycle completed",
 		"cycle_id", run.cycleID,
 		"trigger", run.trigger,
 		"requested_policy_intent", run.enforcementState.RequestedIntent,
@@ -469,10 +481,10 @@ func (m *Manager) stageLogCompletion(run *controlCycleContext) error {
 		"deferred_error_count", len(run.deferredErrors)+len(run.degradedErrors),
 		"degraded_warning_count", len(run.degradedWarnings),
 	); err != nil {
-		return fmt.Errorf("write control-cycle completion log: %w", err)
+		return errors.Join(reportErr, fmt.Errorf("write control-cycle completion log: %w", err))
 	}
 
-	return nil
+	return reportErr
 }
 
 // eligibleHostCPUPercentLogValue reports the value compared with the CPU
@@ -985,18 +997,25 @@ func (m *Manager) writeDatabaseMetrics(metrics *SystemMetrics) {
 		if errors.As(err, &partial) && partial.RawMetricsCommitted() {
 			m.clearPersistedCPUPointsLifecycleEvents()
 		}
-		m.logger.Warn("Failed to write metrics to database",
-			"users", len(metrics.UserMetrics),
-			"cpu_limits_active", summary.cpuLimitsActive,
-			"resource_limits_active", summary.resourceLimitsActive,
-			"error", err,
-		)
+		if report, suppressed := m.cycleLog.writes.Failure(time.Now(), err.Error()); report {
+			m.logger.Warn("Failed to write metrics to database",
+				"users", len(metrics.UserMetrics),
+				"cpu_limits_active", summary.cpuLimitsActive,
+				"resource_limits_active", summary.resourceLimitsActive,
+				"raw_metrics_committed", partial != nil && partial.RawMetricsCommitted(),
+				"suppressed_since_last_report", suppressed,
+				"error", err,
+			)
+		}
 		if m.prometheusExporter != nil {
 			m.prometheusExporter.RecordError(metricsDatabaseErrorComponent, metricsDatabaseWriteFailure)
 		}
 		return
 	}
 	m.clearPersistedCPUPointsLifecycleEvents()
+	if failures, suppressed := m.cycleLog.writes.Recovered(); failures > 0 {
+		m.logger.Info("Metrics database writes recovered", "failed_attempts", failures, "suppressed_since_last_report", suppressed)
+	}
 
 	m.logger.Debug("Metrics written to database",
 		"users", len(metrics.UserMetrics),

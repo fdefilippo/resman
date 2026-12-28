@@ -1,6 +1,6 @@
 # ResMan - Technical Specification
 
-**Version:** 1.45.0
+**Version:** 1.46.0
 **Last Updated:** December 2026
 **License:** GPLv3
 **Repository:** https://github.com/fdefilippo/resman
@@ -555,7 +555,7 @@ failure and leaves the feature disabled.
 - `NewManager(cfg, metrics, cgroups, prometheus)`: Creates state manager
 - `RunControlCycle(ctx)`: Executes one control cycle
 - `collectSystemMetrics()`: Collects all system metrics
-- `makeDecision(metrics)`: Decides whether to activate/deactivate limits
+- `evaluateDecision(metrics, thresholds)`: Decides whether to activate/deactivate limits
 - `executeDecision(decision, metrics)`: Executes the decision
 - `activateLimits(metrics)`: Activates CPU limits with proportional sharing
 - `deactivateLimits()`: Deactivates CPU limits
@@ -627,6 +627,10 @@ absent enforcement.
 **Features:**
 - Structured logging with key-value pairs
 - Log levels: DEBUG, INFO, WARN, ERROR
+- DEBUG captures individual completed cycles. INFO summarizes completed cycles
+  at five-minute intervals, including degraded cycles, PSI triggers and durations.
+- PSI events queued together share a decision sample attributed to the first
+  trigger. Each event retains its own pressure counter.
 - File logging with rotation
 - Optional syslog support
 - Bounded sink-health state with a non-recursive stderr fallback
@@ -1278,7 +1282,7 @@ never calls a partial host subset the complete UID workload and never promises t
 | Level | When Used |
 |-------|-----------|
 | DEBUG | Detailed debugging information |
-| INFO | Normal operational messages |
+| INFO | Lifecycle, threshold crossings, enforcement changes, recovery and five-minute cycle summaries |
 | WARN | Warning conditions (non-fatal) |
 | ERROR | Error conditions (may be fatal) |
 
@@ -1643,7 +1647,7 @@ require (
 cd /path/to/resman
 export CGO_ENABLED=1
 export CC=gcc
-go build -v -ldflags="-s -w -X 'main.version=1.45.0-2'" -o resman .
+go build -v -ldflags="-s -w -X 'main.version=1.46.0-1'" -o resman .
 ```
 
 **Build RPM:**

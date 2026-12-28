@@ -83,6 +83,7 @@ func (a *App) runControlLoop() error {
 	close(cycleComplete)
 
 	for {
+		psiEvents := a.psiEventChannel()
 		select {
 		case <-a.ctx.Done():
 			return a.shutdown()
@@ -109,9 +110,9 @@ func (a *App) runControlLoop() error {
 			if result.ActivateCycle {
 				a.runIODeviceWeightActivationCycle()
 			}
-		case psiEvent, ok := <-a.psiEventChannel():
+		case psiEvent, ok := <-psiEvents:
 			if ok {
-				a.handlePSIEvent(psiEvent, &cycleComplete)
+				a.handlePSIEvent(psiEvent, psiEvents, &cycleComplete)
 			}
 		}
 	}
@@ -174,10 +175,6 @@ func (a *App) handleTickerCycle(ticker *time.Ticker, pollingInterval *int, cycle
 		a.logger.Warn("Control cycle took longer than expected",
 			"duration_ms", duration.Milliseconds(),
 			"polling_interval_ms", *pollingInterval*1000,
-		)
-	} else {
-		a.logger.Debug("Control cycle completed",
-			"duration_ms", duration.Milliseconds(),
 		)
 	}
 

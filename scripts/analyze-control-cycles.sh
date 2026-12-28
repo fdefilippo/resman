@@ -7,6 +7,7 @@ Usage:
   analyze-control-cycles.sh [options] LOG_FILE...
 
 Summarize the CPU enforcement inputs recorded by completed ResMan control cycles.
+Use LOG_LEVEL=DEBUG on ResMan 1.46.0 and later to capture per-cycle records.
 LOG_FILE may be a plain log or a gzip-compressed .gz rotation.
 
 Thresholds come from /etc/resman/resman.conf by default. Command-line values

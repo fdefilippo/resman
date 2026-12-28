@@ -58,7 +58,7 @@ func productionCompletionLogKeys(t *testing.T, root string) map[string]bool {
 			return true
 		}
 		selector, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || selector.Sel.Name != "InfoChecked" {
+		if !ok || selector.Sel.Name != "DebugChecked" {
 			return true
 		}
 		message, ok := call.Args[0].(*ast.BasicLit)

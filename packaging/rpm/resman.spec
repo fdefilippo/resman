@@ -11,8 +11,8 @@
 # - Standalone SMTP sendmail helper
 
 Name:    resman
-Version: 1.45.0
-Release: 2%{?dist}
+Version: 1.46.0
+Release: 1%{?dist}
 Summary: Dynamic CPU, RAM and IO resource management tool using cgroups v2 with memory.high and io controller support
 
 License: GPLv3 and MIT and BSD and ASL 2.0 and 0BSD
@@ -93,7 +93,7 @@ v1.37.0: share one sample-scoped process-authority inventory across CPU, RAM and
 v1.38.0: add capability-probed relative block-I/O weights with independent leases.
 v1.39.0: let an operator declare observation where the cpu controller cannot be delegated.
 
-Read /usr/share/doc/resman/UPGRADING.md before upgrading from 1.25.x through 1.44.1 to 1.45.0.
+Read /usr/share/doc/resman/UPGRADING.md before upgrading from 1.25.x through 1.45.0 to 1.46.0.
 
 **IMPORTANT: CGO is required for this package**
 
@@ -409,6 +409,9 @@ verify_report_acl /etc/resman/report/tls 750 r-x
 %doc %{_docdir}/%{name}/NODE-REPORT.md
 
 %changelog
+* Mon Dec 28 2026 Francesco Defilippo <francesco@defilippo.org> - 1.46.0-1
+- Summarize control cycles at INFO and coalesce queued pressure events.
+
 * Mon Dec 28 2026 Francesco Defilippo <francesco@defilippo.org> - 1.45.0-2
 - Verify directory modes and report ACLs together during rpm verification.
 

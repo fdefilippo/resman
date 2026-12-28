@@ -226,7 +226,7 @@ class NativeGate:
             "CPU_THRESHOLD": "2", "CPU_RELEASE_THRESHOLD": "1", "CPU_THRESHOLD_DURATION": "0",
             "MIN_ACTIVE_TIME": "5", "IGNORE_SYSTEM_LOAD": "true", "ENABLE_PROMETHEUS": "true",
             "PROMETHEUS_METRICS_BIND_PORT": str(self.port), "LOG_FILE": str(self.log),
-            "CPU_POINTS_FILE": str(self.map), "LOG_LEVEL": "INFO", "RAM_LIMIT_ENABLED": "true",
+            "CPU_POINTS_FILE": str(self.map), "LOG_LEVEL": "DEBUG", "RAM_LIMIT_ENABLED": "true",
             "RAM_THRESHOLD": "2", "RAM_RELEASE_THRESHOLD": "1", "IO_LIMIT_ENABLED": "true",
             "IO_THRESHOLD": "2", "IO_RELEASE_THRESHOLD": "1", "IO_DEVICE_FILTER": "8:0",
             "METRICS_DB_ENABLED": "true", "METRICS_DB_PATH": str(self.db),

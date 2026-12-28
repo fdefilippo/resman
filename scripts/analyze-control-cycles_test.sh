@@ -23,7 +23,7 @@ EOF
 
 compressed_log="$scratch/resman.log.1.gz"
 cat >"$scratch/compressed-source.log" <<'EOF'
-[2026-10-21 00:00:03] [INFO] Control cycle completed cycle_id=3 requested_policy_intent=activate applied_enforcement_action=activate total_cpu_usage=90 cpu_eligible_users_cpu_usage=240 cpu_eligible_users_host_cpu_percent=60
+[2026-10-21 00:00:03] [DEBUG] Control cycle completed cycle_id=3 requested_policy_intent=activate applied_enforcement_action=activate total_cpu_usage=90 cpu_eligible_users_cpu_usage=240 cpu_eligible_users_host_cpu_percent=60
 EOF
 gzip -c "$scratch/compressed-source.log" >"$compressed_log"
 
