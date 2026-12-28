@@ -1,4 +1,4 @@
-.TH RESMAN-REPORT 8 "December 2026" "v1.44.1" "System Administration"
+.TH RESMAN-REPORT 8 "December 2026" "v1.45.0" "System Administration"
 .SH NAME
 resman-report \- read-only web report of one ResMan host
 .SH SYNOPSIS
@@ -21,7 +21,7 @@ systemd starts both commands. They take no option.
 .TP
 .B serve
 Runs the HTTPS service, as the unprivileged user
-.IR resman-report .
+.IR resman .
 It asks the
 .B resman
 daemon for its address, port and certificate, and cannot start until the daemon answers.
@@ -42,17 +42,13 @@ restart.
 Address and port of the service. The default is 127.0.0.1, port 1975.
 .TP
 .BR REPORT_TLS_CERT_FILE ", " REPORT_TLS_KEY_FILE
-Certificate chain and private key. The package supplies neither. The group
-.I resman-report
-must be able to read both. Do not add people to this group: its members can read the private
-key. The service cannot read files below
-.IR /etc/resman ,
-.IR /var/lib/resman ,
-.IR /home ,
-.I /root
-and
-.IR /run/user ,
-whatever their mode, and ends with status 78.
+Certificate chain and private key. The resman package generates a host-specific
+self-signed certificate valid for 365 days. Use a trusted certificate for shared access.
+The installer grants read access to the system user
+.IR resman .
+After replacing the default files, restore the ACLs with
+.BR /usr/lib/resman/setup-report-tls .
+The command also renews an unchanged generated certificate in its last 30 days.
 .PP
 After a change of an address, port or file name, restart
 .B resman
@@ -140,7 +136,7 @@ While the daemon does not answer, systemd starts the service again every 10 seco
 .TP
 .I resman-report-auth.socket
 Accepts the requests to check an account, from the user
-.I resman-report
+.I resman
 only.
 .TP
 .I resman-report-auth@.service
@@ -149,7 +145,7 @@ One check. systemd ends it after 30 seconds.
 To start the report now and at every boot:
 .sp
 .nf
-systemctl enable \-\-now resman-report-auth.socket resman-report.service
+systemctl enable \-\-now resman-report.service
 .fi
 .SH EXIT STATUS
 .TP
@@ -193,19 +189,19 @@ PAM rules for the repeated check of an account that is signed in. They must not 
 .BR pam_faillock (8),
 whose count of failures this check would clear.
 .TP
-.I /etc/resman-report/tls
-Directory of the certificate and key. An upgrade of the package restores its owner, root,
-its group,
-.IR resman-report ,
-and its mode, 0750.
+.I /etc/resman/report/tls
+Root-owned directory with a read and traversal ACL for the report user.
 .TP
-.I /etc/resman-report/tls/server.crt
+.I /usr/lib/resman/setup-report-tls
+Provision the default certificate and restore file ACLs.
+.TP
+.I /etc/resman/report/tls/server.crt
 Certificate chain.
 .TP
-.I /etc/resman-report/tls/server.key
+.I /etc/resman/report/tls/server.key
 Private key.
 .TP
-.I /usr/share/doc/resman-report/NODE-REPORT.md
+.I /usr/share/doc/resman/NODE-REPORT.md
 Guide for operators: first steps, access from the network, sessions, PAM, messages and
 remedies.
 .TP

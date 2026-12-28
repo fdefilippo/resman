@@ -1,0 +1,113 @@
+#!/bin/sh
+# Provision only the package defaults. Never interpret resman.conf as shell code.
+set -eu
+umask 077
+export LC_ALL=C
+base=/etc/resman
+tls=$base/report/tls
+legacy=/etc/resman-report/tls
+
+fail() {
+    echo "Report TLS setup: $*" >&2
+    exit 1
+}
+
+# Do not grant the key to an interactive, remote or privileged namesake.
+account=$(getent passwd resman) || fail "missing resman user"
+[ "$account" = "$(getent -s files passwd resman)" ] || fail "resman must be local"
+printf '%s\n' "$account" | awk -F: '$3 > 0 && $3 < 1000 && $4 > 0 && $7 ~ /^\/(usr\/)?sbin\/nologin$/ {valid=1} END {exit !valid}' ||
+    fail "resman must be a local system user with a nologin shell"
+
+safe_dir() {
+    if [ -L "$1" ] || [ ! -d "$1" ] || [ "$(stat -c %u "$1")" != 0 ]; then
+        fail "unsafe directory $1"
+    fi
+    mode=$(stat -c %a "$1")
+    [ "$((0$mode & 022))" = 0 ] || fail "writable directory $1"
+}
+
+for dir in "$base" "$base/report" "$tls"; do
+    safe_dir "$dir"
+done
+# chmod on package upgrades resets the ACL mask. Set the complete access ACL
+# so that restoring the mask cannot also revive access for unrelated users.
+setfacl --set=u::rwx,u:resman:--x,g::---,o::--- "$base"
+setfacl --set=u::rwx,u:resman:r-x,g::---,o::--- "$base/report" "$tls"
+
+# A partial pair, link or shared inode is operator work, never an empty slot.
+has_pair() {
+    for file in "$1/server.crt" "$1/server.key"; do
+        [ ! -L "$file" ] || fail "symbolic link $file"
+        if [ -e "$file" ]; then
+            [ -f "$file" ] && [ "$(stat -c %u:%h "$file")" = 0:1 ] ||
+                fail "expected a root-owned regular file with one link at $file"
+        fi
+    done
+    if [ ! -e "$1/server.crt" ] && [ ! -e "$1/server.key" ]; then
+        return 1
+    fi
+    [ -s "$1/server.crt" ] && [ -s "$1/server.key" ] || fail "incomplete pair in $1"
+}
+
+cd "$tls"
+if [ -L .managed ] || { [ -e .managed ] && [ ! -f .managed ]; }; then
+    fail "unsafe renewal marker in $tls"
+fi
+stage=$(mktemp -d .setup.XXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+trap 'exit 1' HUP INT TERM
+fingerprint() {
+    sha256sum server.crt server.key
+}
+
+generate() {
+    san=DNS:localhost,IP:127.0.0.1,IP:::1
+    for host in "$(hostname)" "$(hostname -f 2>/dev/null || true)"; do
+        case "$host" in
+            ''|localhost|*[!A-Za-z0-9.-]*) continue ;;
+        esac
+        case ",$san," in
+            *",DNS:$host,"*) continue ;;
+        esac
+        san="$san,DNS:$host"
+    done
+    if [ ! -e server.key ]; then
+        openssl genrsa -out "$stage/server.key" 3072
+        key=$stage/server.key
+    else
+        key=server.key
+    fi
+    openssl req -new -x509 -sha256 -days 365 -key "$key" -out "$stage/server.crt" \
+        -subj /CN=localhost -addext "subjectAltName=$san" \
+        -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth
+    if [ "$key" != server.key ]; then
+        mv "$key" server.key
+    fi
+    mv "$stage/server.crt" server.crt
+    fingerprint >"$stage/managed"
+    mv -T "$stage/managed" .managed
+}
+
+if has_pair "$tls"; then
+    # Renew only an unchanged package-generated certificate in its last 30 days.
+    if [ -f .managed ] && [ "$(stat -c %u .managed)" = 0 ] &&
+        [ "$(cat .managed)" = "$(fingerprint)" ] &&
+        ! openssl x509 -in server.crt -noout -checkend 2592000; then
+        generate
+    fi
+else
+    if [ -e /etc/resman-report ] || [ -L /etc/resman-report ]; then
+        safe_dir /etc/resman-report
+    fi
+    if [ -e "$legacy" ] || [ -L "$legacy" ]; then
+        safe_dir "$legacy"
+    fi
+    if has_pair "$legacy"; then
+        install -m 0600 "$legacy/server.crt" "$legacy/server.key" "$stage/"
+        mv "$stage/server.crt" "$stage/server.key" .
+        echo "Copied the existing report certificate and key from $legacy to $tls"
+    else
+        generate
+    fi
+fi
+setfacl --set=u::rw-,u:resman:r--,g::---,o::--- server.crt server.key

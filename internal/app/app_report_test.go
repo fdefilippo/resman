@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/user"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -82,14 +81,6 @@ func reportApp(t *testing.T, cfg *config.Config) (*App, *reportErrorLogger, stri
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(base) })
 	path := filepath.Join(base, "run", "daemon.sock")
-	serviceUser := "root"
-	if os.Getuid() != 0 {
-		current, err := user.Current()
-		if err != nil {
-			t.Skipf("the current UID has no account: %v", err)
-		}
-		serviceUser = current.Username
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	logger := &reportErrorLogger{}
@@ -98,7 +89,8 @@ func reportApp(t *testing.T, cfg *config.Config) (*App, *reportErrorLogger, stri
 	application := &App{cfg: cfg, ctx: ctx, logger: logger, stateManager: manager, configReloaded: make(chan struct{}, 1)}
 	application.startReportServer(reportsocket.New(reportsocket.Options{
 		SocketPath:  path,
-		ServiceUser: serviceUser,
+		ServiceUser: reportServiceUser,
+		LookupUID:   func(string) (int, error) { return os.Getuid(), nil },
 		Source:      application.newReportSource("test", collector),
 		Logger:      logger,
 	}))

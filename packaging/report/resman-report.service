@@ -11,8 +11,8 @@ StartLimitIntervalSec=0
 [Service]
 Type=notify
 NotifyAccess=main
-User=resman-report
-Group=resman-report
+User=resman
+Group=resman
 ExecStart=/usr/bin/resman-report serve
 Restart=on-failure
 RestartSec=10
@@ -33,14 +33,13 @@ MemoryMax=256M
 LimitCORE=0
 UMask=0077
 
-# The program needs no privilege. It reads its certificate and key as a member of the
-# resman-report group, and everything else through two sockets below /run, which a
+# The program needs no privilege. It reads its certificate and key through file ACLs, and everything else through two sockets below /run, which a
 # read-only file system does not block.
 CapabilityBoundingSet=
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
-InaccessiblePaths=-/etc/resman -/var/lib/resman
+InaccessiblePaths=-/etc/resman/resman.conf -/etc/resman/cpu-points.map -/etc/resman/io-weights.map -/etc/resman/tls -/var/lib/resman
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectProc=invisible

@@ -239,7 +239,7 @@ func TestReleaseRPMWorkflowUsesOneFreshAuthoritativeDirectory(t *testing.T) {
 		`test ! -e "$RPMBUILD_DIR"`,
 		`make RPMBUILD_DIR="$RPMBUILD_DIR" rpm`,
 		`bash packaging/rpm/collect-release-artifacts.sh "$RPMBUILD_DIR" build/release`,
-		"expected two DEBs, nine RPMs and SHA256SUMS",
+		"expected one DEB, six RPMs and SHA256SUMS",
 	} {
 		assertContains(t, releaseWorkflow, required)
 	}
@@ -284,12 +284,13 @@ func TestReleaseRPMWorkflowContractRejectsIncompleteOrDivergentMatrices(t *testi
 		},
 		{
 			name: "obsolete asset count",
-			old:  `${#rpm_assets[@]} != 9`,
-			new:  `${#rpm_assets[@]} != 6`,
+			old:  `${#rpm_assets[@]} != 6`,
+			new:  `${#rpm_assets[@]} != 9`,
 		},
 		{
-			name: "report package unchecked",
-			old:  `expected_report="resman-report-${version}-${release}.${EXPECTED_DIST}.x86_64.rpm"`,
+			name: "unified package unchecked",
+			old:  `expected_binary="resman-${version}-${release}.${EXPECTED_DIST}.x86_64.rpm"`,
+			new:  `true`,
 		},
 	}
 
@@ -310,13 +311,11 @@ func TestRPMArtifactCollectionRejectsDivergentOrStaleTrees(t *testing.T) {
 	root := repositoryRoot(t)
 	script := filepath.Join(root, "packaging/rpm/collect-release-artifacts.sh")
 
-	t.Run("collects both current binary packages and the source package", func(t *testing.T) {
+	t.Run("collects the unified binary package and the source package", func(t *testing.T) {
 		buildDir := t.TempDir()
 		binary := filepath.Join(buildDir, "RPMS/x86_64/resman-1.33.0-1.el8.x86_64.rpm")
-		report := filepath.Join(buildDir, "RPMS/x86_64/resman-report-1.33.0-1.el8.x86_64.rpm")
 		source := filepath.Join(buildDir, "SRPMS/resman-1.33.0-1.el8.src.rpm")
 		writeFixtureFile(t, binary)
-		writeFixtureFile(t, report)
 		writeFixtureFile(t, source)
 		outputDir := filepath.Join(t.TempDir(), "release")
 
@@ -324,7 +323,7 @@ func TestRPMArtifactCollectionRejectsDivergentOrStaleTrees(t *testing.T) {
 		if err != nil {
 			t.Fatalf("collector rejected the current RPMs: %v\n%s", err, output)
 		}
-		for _, name := range []string{filepath.Base(binary), filepath.Base(report), filepath.Base(source)} {
+		for _, name := range []string{filepath.Base(binary), filepath.Base(source)} {
 			if _, err := os.Stat(filepath.Join(outputDir, name)); err != nil {
 				t.Errorf("collected artifact %s: %v", name, err)
 			}
@@ -337,8 +336,8 @@ func TestRPMArtifactCollectionRejectsDivergentOrStaleTrees(t *testing.T) {
 		packages []string
 		want     string
 	}{
-		{name: "report package is missing", packages: []string{"resman-1.33.0-1.el8.x86_64.rpm"},
-			want: "found 1 resman, 0 resman-report and 0 other"},
+		{name: "legacy report package is present", packages: []string{"resman-1.33.0-1.el8.x86_64.rpm", "resman-report-1.33.0-1.el8.x86_64.rpm"},
+			want: "found 1 resman, 1 resman-report and 0 other"},
 		{name: "daemon package is missing", packages: []string{"resman-report-1.33.0-1.el8.x86_64.rpm"},
 			want: "found 0 resman, 1 resman-report and 0 other"},
 		{name: "two report packages", packages: []string{"resman-1.33.0-1.el8.x86_64.rpm",
@@ -349,7 +348,7 @@ func TestRPMArtifactCollectionRejectsDivergentOrStaleTrees(t *testing.T) {
 			want: "found 1 resman, 1 resman-report and 1 other"},
 		{name: "packages of different versions", packages: []string{"resman-1.33.0-1.el8.x86_64.rpm",
 			"resman-report-1.33.0-2.el8.x86_64.rpm"},
-			want: "do not have the same version"},
+			want: "found 1 resman, 1 resman-report"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			buildDir := t.TempDir()
@@ -386,7 +385,6 @@ func TestRPMArtifactCollectionRejectsDivergentOrStaleTrees(t *testing.T) {
 	t.Run("packages split across trees are rejected", func(t *testing.T) {
 		buildDir := t.TempDir()
 		writeFixtureFile(t, filepath.Join(buildDir, "RPMS/x86_64/resman-1.33.0-1.el8.x86_64.rpm"))
-		writeFixtureFile(t, filepath.Join(buildDir, "RPMS/x86_64/resman-report-1.33.0-1.el8.x86_64.rpm"))
 		if err := os.MkdirAll(filepath.Join(buildDir, "SRPMS"), 0700); err != nil {
 			t.Fatalf("create empty current SRPM directory: %v", err)
 		}
@@ -398,7 +396,7 @@ func TestRPMArtifactCollectionRejectsDivergentOrStaleTrees(t *testing.T) {
 		if err == nil {
 			t.Fatalf("collector joined packages from divergent trees: %s", output)
 		}
-		if !strings.Contains(output, "found 1 resman, 1 resman-report and 0 other binary RPMs, and 0 source RPMs") {
+		if !strings.Contains(output, "found 1 resman, 0 resman-report and 0 other binary RPMs, and 0 source RPMs") {
 			t.Fatalf("collector failure did not identify incomplete current tree: %s", output)
 		}
 	})
@@ -406,7 +404,6 @@ func TestRPMArtifactCollectionRejectsDivergentOrStaleTrees(t *testing.T) {
 	t.Run("pre-existing release output is rejected", func(t *testing.T) {
 		buildDir := t.TempDir()
 		writeFixtureFile(t, filepath.Join(buildDir, "RPMS/x86_64/resman-1.33.0-1.el8.x86_64.rpm"))
-		writeFixtureFile(t, filepath.Join(buildDir, "RPMS/x86_64/resman-report-1.33.0-1.el8.x86_64.rpm"))
 		writeFixtureFile(t, filepath.Join(buildDir, "SRPMS/resman-1.33.0-1.el8.src.rpm"))
 		outputDir := filepath.Join(t.TempDir(), "release")
 		writeFixtureFile(t, filepath.Join(outputDir, "resman-1.24.0-1.el8.x86_64.rpm"))
@@ -680,7 +677,6 @@ func validateReleaseRPMWorkflow(content string) error {
 	}
 	for _, required := range []string{
 		`expected_binary="resman-${version}-${release}.${EXPECTED_DIST}.x86_64.rpm"`,
-		`expected_report="resman-report-${version}-${release}.${EXPECTED_DIST}.x86_64.rpm"`,
 		`expected_source="resman-${version}-${release}.${EXPECTED_DIST}.src.rpm"`,
 		`packaging/layout/verify-package-layout.sh "$package"`,
 		`"$MAX_GLIBC" "$max_glibc"`,
@@ -703,10 +699,10 @@ func validateReleaseRPMWorkflow(content string) error {
 		return fmt.Errorf("release publication step is missing")
 	}
 	for _, required := range []string{
-		`${#deb_assets[@]} != 2 || ${#rpm_assets[@]} != 9`,
+		`${#deb_assets[@]} != 1 || ${#rpm_assets[@]} != 6`,
 		`for dist in el8 el9 el10`,
-		`release-assets/resman-report-[0-9]*."$dist".x86_64.rpm`,
-		`${#assets[@]} != 12`,
+		`release-assets/resman-[0-9]*."$dist".x86_64.rpm`,
+		`${#assets[@]} != 8`,
 	} {
 		if !strings.Contains(publish.Run, required) {
 			return fmt.Errorf("release publication guard is missing %q", required)

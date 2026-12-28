@@ -71,7 +71,7 @@ func reportMayImport(local string) bool {
 }
 
 // reportOnlyImport reports whether an import brings in a dependency reserved
-// to the separately packaged report.
+// to the out-of-process report.
 func reportOnlyImport(imported string) bool {
 	if local, inModule := moduleImport(imported); inModule {
 		return withinTree(local, "cmd/resman-report") || withinTree(local, "internal/nodereport")

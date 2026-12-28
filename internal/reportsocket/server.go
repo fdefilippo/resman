@@ -66,7 +66,8 @@ type Logger interface {
 // Options configures a Server.
 type Options struct {
 	SocketPath  string
-	ServiceUser string // System user of the web service, resolved per connection.
+	ServiceUser string                    // System user of the web service, resolved per connection.
+	LookupUID   func(string) (int, error) // Defaults to the local system account check.
 	Source      Source
 	Logger      Logger
 }
@@ -74,10 +75,9 @@ type Options struct {
 // Server owns the report socket. It listens only while the settings name at
 // least one group.
 type Server struct {
-	options   Options
-	peerUID   func(*net.UnixConn) (int, error)
-	lookupUID func(string) (int, error)
-	timeouts  timeouts
+	options  Options
+	peerUID  func(*net.UnixConn) (int, error)
+	timeouts timeouts
 
 	// These outlive an opened socket, whose last requests can overlap the next one.
 	historySlots chan struct{}      // One element for each history request with a query.
@@ -118,12 +118,14 @@ type endpoint struct {
 
 // New returns a disabled server. Apply opens the socket.
 func New(options Options) *Server {
+	if options.LookupUID == nil {
+		options.LookupUID = systemUID
+	}
 	return &Server{
-		options:   options,
-		peerUID:   socketPeerUID,
-		lookupUID: systemUID,
-		timeouts:  timeouts{io: ioTimeout, history: reportapi.HistoryTimeout, historyAnswer: historyAnswerTimeout},
-		state:     readiness.Disabled,
+		options:  options,
+		peerUID:  socketPeerUID,
+		timeouts: timeouts{io: ioTimeout, history: reportapi.HistoryTimeout, historyAnswer: historyAnswerTimeout},
+		state:    readiness.Disabled,
 
 		historySlots: make(chan struct{}, maxHistoryRequests),
 	}

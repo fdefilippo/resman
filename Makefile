@@ -9,8 +9,8 @@
 # Project name
 PROJECT_NAME = resman
 REPORT_NAME = resman-report
-VERSION = 1.44.1
-RELEASE = 1
+VERSION = 1.45.0
+RELEASE = 2
 PROJECT_ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
 # Paths
@@ -75,8 +75,6 @@ DEB_PACKAGE_VERSION = $(VERSION)-$(RELEASE)
 DEB_PACKAGE_DIR = $(DEB_BUILD_DIR)/$(PROJECT_NAME)_$(DEB_PACKAGE_VERSION)_$(DEB_ARCH)
 DEB_PACKAGE_FILE = $(DEB_BUILD_DIR)/$(PROJECT_NAME)_$(DEB_PACKAGE_VERSION)_$(DEB_ARCH).deb
 DEB_BINARY = $(DEB_BUILD_DIR)/$(PROJECT_NAME)
-DEB_REPORT_PACKAGE_DIR = $(DEB_BUILD_DIR)/$(REPORT_NAME)_$(DEB_PACKAGE_VERSION)_$(DEB_ARCH)
-DEB_REPORT_PACKAGE_FILE = $(DEB_REPORT_PACKAGE_DIR).deb
 DEB_REPORT_BINARY = $(DEB_BUILD_DIR)/$(REPORT_NAME)
 DEB_SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct)
 DEB_CGO_CFLAGS = $(CGO_CFLAGS) -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fPIE
@@ -524,18 +522,16 @@ rpm: rpm-source
 	@echo "Building RPM package..."
 	cp packaging/rpm/$(PROJECT_NAME).spec $(RPMBUILD_DIR)/SPECS/
 	$(RPMBUILD) --define "_topdir $(RPMBUILD_DIR)" -ba $(RPMBUILD_DIR)/SPECS/$(PROJECT_NAME).spec
-	@for name in $(PROJECT_NAME) $(REPORT_NAME); do \
-		set -- $(RPMBUILD_DIR)/RPMS/*/$$name-$(VERSION)-$(RELEASE).*.rpm; \
-		[ "$$#" -eq 1 ] && [ -f "$$1" ] || { echo "RPM build did not produce exactly one $$name package"; exit 1; }; \
-		scripts="$$($(RPM) -qp --scripts "$$1")" || exit 1; \
-		case "$$scripts" in *'%systemd_'*) echo "$$name RPM contains an unresolved systemd scriptlet macro"; exit 1 ;; esac; \
-		echo "RPM created: $$1"; \
-	done
+	@set -- $(RPMBUILD_DIR)/RPMS/*/$(PROJECT_NAME)-$(VERSION)-$(RELEASE).*.rpm; \
+	[ "$$#" -eq 1 ] && [ -f "$$1" ] || { echo "RPM build did not produce exactly one resman package"; exit 1; }; \
+	scripts="$$($(RPM) -qp --scripts "$$1")" || exit 1; \
+	case "$$scripts" in *'%systemd_'*) echo "resman RPM contains an unresolved systemd scriptlet macro"; exit 1 ;; esac; \
+	echo "RPM created: $$1"
 
 # Install the RPM locally.
 rpm-install: rpm
 	@echo "Installing RPM..."
-	sudo rpm -ivh --force $(RPMBUILD_DIR)/RPMS/*/$(PROJECT_NAME)-$(VERSION)-$(RELEASE).*.rpm
+	sudo dnf install -y $(RPMBUILD_DIR)/RPMS/*/$(PROJECT_NAME)-$(VERSION)-$(RELEASE).*.rpm
 
 # ============================================================================
 # DEBIAN PACKAGING
@@ -571,38 +567,19 @@ deb-report-binary: deps deb-check deb-dirs
 
 # Prepare the Debian package structures and metadata
 deb-prepare: deb-binary deb-report-binary
-	@echo "Preparing Debian package structures..."
-	SOURCE_DATE_EPOCH=$(DEB_SOURCE_DATE_EPOCH) packaging/deb/prepare-package.sh \
-		$(DEB_BINARY) \
-		$(VERSION) \
-		$(RELEASE) \
-		$(DEB_ARCH) \
-		$(DEB_PACKAGE_DIR)
-	SOURCE_DATE_EPOCH=$(DEB_SOURCE_DATE_EPOCH) GO="$(GO)" packaging/report/deb/prepare-package.sh \
-		$(DEB_REPORT_BINARY) \
-		$(VERSION) \
-		$(RELEASE) \
-		$(DEB_ARCH) \
-		$(DEB_REPORT_PACKAGE_DIR)
+	@echo "Preparing Debian package..."
+	SOURCE_DATE_EPOCH=$(DEB_SOURCE_DATE_EPOCH) GO="$(GO)" packaging/deb/prepare-package.sh \
+		$(DEB_BINARY) $(VERSION) $(RELEASE) $(DEB_ARCH) $(DEB_PACKAGE_DIR) $(DEB_REPORT_BINARY)
 
-# Build the Debian packages
+# Build the Debian package.
 deb: deb-prepare
-	@echo "Building $(DEB_PACKAGE_FILE) and $(DEB_REPORT_PACKAGE_FILE)..."
+	@echo "Building $(DEB_PACKAGE_FILE)..."
 	SOURCE_DATE_EPOCH=$(DEB_SOURCE_DATE_EPOCH) \
 		dpkg-deb --build --root-owner-group $(DEB_PACKAGE_DIR) $(DEB_PACKAGE_FILE)
-	SOURCE_DATE_EPOCH=$(DEB_SOURCE_DATE_EPOCH) \
-		dpkg-deb --build --root-owner-group $(DEB_REPORT_PACKAGE_DIR) $(DEB_REPORT_PACKAGE_FILE)
-	@echo "Debian packages created: $(DEB_PACKAGE_FILE) $(DEB_REPORT_PACKAGE_FILE)"
+	@echo "Debian package created: $(DEB_PACKAGE_FILE)"
 
-# Install the Debian package and resolve dependencies. An installed report needs the
-# identical version, and apt would remove it if it got resman alone.
 deb-install: deb
-	@set -- $(abspath $(DEB_PACKAGE_FILE)); \
-	if [ "$$(dpkg-query -W -f='$${db:Status-Status}' $(REPORT_NAME) 2>/dev/null)" = installed ]; then \
-		set -- "$$@" $(abspath $(DEB_REPORT_PACKAGE_FILE)); \
-	fi; \
-	echo "Installing $$*..."; \
-	sudo apt-get install -y "$$@"
+	sudo apt-get install -y $(abspath $(DEB_PACKAGE_FILE))
 
 # ============================================================================
 # CONTAINER
@@ -784,10 +761,10 @@ help:
 	@echo "    uninstall-man - Uninstall only the man page"
 	@echo ""
 	@echo "  PACKAGING:"
-	@echo "    rpm          - Build the resman and resman-report RPMs (needs PAM headers)"
+	@echo "    rpm          - Build the unified resman RPM (needs PAM headers)"
 	@echo "    rpm-install  - Build the RPMs and install resman"
-	@echo "    deb          - Build the resman and resman-report Debian packages (needs PAM headers)"
-	@echo "    deb-install  - Build the Debian packages and install resman, and resman-report if it is installed"
+	@echo "    deb          - Build the unified resman Debian package (needs PAM headers)"
+	@echo "    deb-install  - Build and install resman"
 	@echo ""
 	@echo "  DOCUMENTATION:"
 	@echo "    man          - Generate the compressed man page"

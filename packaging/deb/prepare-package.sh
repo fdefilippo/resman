@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-if [ "$#" -ne 5 ]; then
-    echo "usage: $0 BINARY VERSION RELEASE ARCH PACKAGE_DIR" >&2
+if [ "$#" -ne 6 ]; then
+    echo "usage: $0 BINARY VERSION RELEASE ARCH PACKAGE_DIR REPORT_BINARY" >&2
     exit 2
 fi
 
@@ -11,6 +11,7 @@ version=$2
 release=$3
 arch=$4
 package_dir=$5
+report_binary=$6
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 project_dir=$(CDPATH='' cd -- "$script_dir/../.." && pwd)
@@ -91,5 +92,29 @@ install -m 0755 "$script_dir/postinst" "$package_dir/DEBIAN/postinst"
 install -m 0755 "$script_dir/prerm" "$package_dir/DEBIAN/prerm"
 install -m 0755 "$script_dir/postrm" "$package_dir/DEBIAN/postrm"
 
+report_dir="$project_dir/packaging/report"
+doc_dir="$package_dir/usr/share/doc/resman"
+install -d -m 0755 "$package_dir/etc/pam.d" "$package_dir/usr/lib/sysusers.d"
+install -d -m 0700 "$package_dir/etc/resman/report" "$package_dir/etc/resman/report/tls"
+install -m 0755 "$report_dir/setup-tls" "$package_dir/usr/lib/resman/setup-report-tls"
+install -m 0755 "$report_binary" "$package_dir/usr/bin/resman-report"
+install -m 0644 \
+    "$report_dir/resman-report.service" \
+    "$report_dir/resman-report-auth.socket" \
+    "$report_dir/resman-report-auth@.service" \
+    "$package_dir/usr/lib/systemd/system/"
+install -m 0644 "$report_dir/resman-report.sysusers" \
+    "$package_dir/usr/lib/sysusers.d/resman.conf"
+install -m 0644 \
+    "$report_dir/pam/debian/resman-report" \
+    "$report_dir/pam/debian/resman-report-recheck" \
+    "$package_dir/etc/pam.d/"
+
+install -m 0644 "$project_dir/docs/NODE-REPORT.md" "$doc_dir/NODE-REPORT.md"
+sh "$report_dir/collect-notices.sh" "$doc_dir/third-party"
+install -m 0644 "$project_dir/docs/resman-report.8" "$package_dir/usr/share/man/man8/resman-report.8"
+gzip -n -9 "$package_dir/usr/share/man/man8/resman-report.8"
+
 depends=$(library_depends resman)
-close_package "$script_dir/control.in" "$version-$release" "$arch" "$depends, coreutils, procps, systemd"
+close_package "$script_dir/control.in" "$version-$release" "$arch" \
+    "$depends, acl, coreutils, hostname, openssl, procps, libpam-modules, libpam-runtime, systemd"

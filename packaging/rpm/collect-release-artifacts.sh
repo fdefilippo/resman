@@ -38,17 +38,10 @@ for package in "$source_dir"/**/resman-[0-9]*.src.rpm; do
 	fi
 done
 
-if (( ${#daemon_packages[@]} != 1 || ${#report_packages[@]} != 1 || ${#other_packages[@]} != 0 || ${#source_packages[@]} != 1 )); then
-	echo "expected exactly one resman, one resman-report and one source RPM below $rpm_build_dir;" \
+if (( ${#daemon_packages[@]} != 1 || ${#report_packages[@]} != 0 || ${#other_packages[@]} != 0 || ${#source_packages[@]} != 1 )); then
+	echo "expected exactly one resman and one source RPM below $rpm_build_dir;" \
 		"found ${#daemon_packages[@]} resman, ${#report_packages[@]} resman-report and ${#other_packages[@]} other binary RPMs," \
 		"and ${#source_packages[@]} source RPMs" >&2
-	exit 1
-fi
-
-daemon_name=${daemon_packages[0]##*/}
-report_name=${report_packages[0]##*/}
-if [[ ${daemon_name#resman-} != "${report_name#resman-report-}" ]]; then
-	echo "$daemon_name and $report_name do not have the same version, release and architecture" >&2
 	exit 1
 fi
 
@@ -66,7 +59,7 @@ if [[ -e $output_dir ]]; then
 fi
 
 mkdir -p "$output_dir"
-cp -- "${daemon_packages[0]}" "${report_packages[0]}" "${source_packages[0]}" "$output_dir/"
+cp -- "${daemon_packages[0]}" "${source_packages[0]}" "$output_dir/"
 
-printf 'Collected binary RPM: %s\n' "${daemon_packages[0]}" "${report_packages[0]}"
+printf 'Collected binary RPM: %s\n' "${daemon_packages[0]}"
 printf 'Collected source RPM: %s\n' "${source_packages[0]}"

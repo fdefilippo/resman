@@ -1,7 +1,7 @@
 # Third-party files of the ResMan report
 
-These files are embedded in the `resman-report` binary, unchanged. The `resman` binary,
-its packages and the container image do not contain them.
+These files are embedded in the `resman-report` binary, unchanged. The `resman` binary
+and the container image do not contain them.
 
 | File | Version | Origin | Licence | SHA-256 |
 |---|---|---|---|---|

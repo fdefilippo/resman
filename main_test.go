@@ -173,7 +173,7 @@ func TestMainCheckHelper(t *testing.T) {
 	main()
 }
 
-// TestDaemonDoesNotLinkPAM keeps the dependencies of the separately packaged
+// TestDaemonDoesNotLinkPAM keeps the dependencies of the out-of-process
 // report out of the daemon binary (Rule 22), however indirect the import.
 func TestDaemonDoesNotLinkPAM(t *testing.T) {
 	dependencies := func(target string) string {

@@ -10,7 +10,9 @@ fi
 
 # Automatically added by dh_installsystemd
 if [ "$1" = "purge" ] && [ -x /usr/bin/deb-systemd-helper ]; then
-    deb-systemd-helper purge 'resman.service' >/dev/null || true
+    for unit in resman.service resman-report.service resman-report-auth.socket; do
+        deb-systemd-helper purge "$unit" >/dev/null || true
+    done
 fi
 # End automatically added section
 

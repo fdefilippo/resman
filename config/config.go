@@ -215,7 +215,7 @@ type Config struct {
 	MCPAllowWriteOps   bool   `config:"MCP_ALLOW_WRITE_OPS"`
 
 	// Node report. The daemon does not listen on these network settings: it
-	// serves them to the separately packaged report over a local socket.
+	// serves them to the out-of-process report over a local socket.
 	ReportAllowedGroups []string `config:"REPORT_ALLOWED_GROUPS"`
 	ReportBindHost      string   `config:"REPORT_BIND_HOST"`
 	ReportBindPort      int      `config:"REPORT_BIND_PORT"`
@@ -400,8 +400,8 @@ func DefaultConfig() *Config {
 		ReportAllowedGroups: nil, // Empty = no report socket
 		ReportBindHost:      "127.0.0.1",
 		ReportBindPort:      1975,
-		ReportTLSCertFile:   "/etc/resman-report/tls/server.crt",
-		ReportTLSKeyFile:    "/etc/resman-report/tls/server.key",
+		ReportTLSCertFile:   "/etc/resman/report/tls/server.crt",
+		ReportTLSKeyFile:    "/etc/resman/report/tls/server.key",
 
 		// Metrics Database (SQLite)
 		MetricsDBEnabled:             false,

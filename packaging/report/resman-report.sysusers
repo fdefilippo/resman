@@ -1,2 +1,2 @@
 # The report service runs as this user. The daemon admits it, and root, to its socket.
-u resman-report - "ResMan report service"
+u resman - "ResMan report service"

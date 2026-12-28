@@ -1,9 +1,9 @@
-# Upgrading from ResMan 1.25.x through 1.44.0 to ResMan 1.44.1
+# Upgrading from ResMan 1.25.x through 1.44.1 to ResMan 1.45.0
 
 Current metrics schema: 12. Schemas 7 through 11 migrate through transactional, versioned steps.
 
-This guide applies when moving from any ResMan release from 1.25.x through 1.44.0 to
-ResMan 1.44.1. This guide covers the post-1.25.1 audit remediation, the CPU Points
+This guide applies when moving from any ResMan release from 1.25.x through 1.44.1 to
+ResMan 1.45.0. This guide covers the post-1.25.1 audit remediation, the CPU Points
 cutover and systemd-native enforcement, and intentionally breaks
 incorrect or ambiguous contracts. The CPU Points cutover itself moved installations
 from releases through 1.30.8 to ResMan 1.31.1; version 1.32.0 suspended migration
@@ -38,6 +38,31 @@ and restores them before readiness.
 Read this document before installing the new package. Complete the required actions
 while ResMan is stopped; otherwise the service can correctly refuse startup before the
 operator-authored configuration has been recovered.
+
+## One package and a private report key (1.45.0)
+
+Install only the new `resman` RPM or DEB. It replaces the former `resman-report`
+package. The daemon still runs as root. The web service runs as the local system
+user `resman`. Reserve that account for the service and resolve any name conflict
+before upgrading. The package now requires PAM, OpenSSL and ACL support even on
+hosts where the report stays off.
+
+Keep your configuration and local PAM rules when prompted. Setup copies an existing
+root-owned `server.crt` and `server.key` from `/etc/resman-report/tls` into
+`/etc/resman/report/tls` when the new pair is absent. The old default paths in
+a preserved configuration resolve to the new locations. Update certificate renewal
+jobs and check the new files before removing the old copies. The old user and group
+remain for any files owned by them. For custom paths outside these defaults, grant
+`resman` traversal of each parent and read access to both files yourself.
+Check the journal for a TLS setup warning if a file is missing, linked or unsafe.
+
+On the first migration APT stops the previous service before unpacking the new
+package. The installer starts the report only if enabled at boot. Start a previously
+manual instance again with `systemctl start resman-report`. RPM preserves the
+running and enabled states separately. Check `systemctl status resman resman-report`
+after upgrading. If you later purge the residual `resman-report` package on Debian,
+its old removal script disables the unit. Run `systemctl enable resman-report` again
+if needed. New installations leave the report off.
 
 ## Enforcement corrections (1.44.1)
 
@@ -86,11 +111,11 @@ continue contributing. Metric names and labels are unchanged.
 
 ## NEW: optional web report of one host, disabled by default (1.44.0)
 
-**Visible change.** A new package, `resman-report`, shows the state and the history of one
+**Visible change.** The web report shows the state and the history of one
 host in a browser. `/etc/resman/resman.conf` accepts five new keys: `REPORT_ALLOWED_GROUPS`,
 `REPORT_BIND_HOST`, `REPORT_BIND_PORT`, `REPORT_TLS_CERT_FILE` and `REPORT_TLS_KEY_FILE`.
 Nothing changes until `REPORT_ALLOWED_GROUPS` names a group. It is empty by default, and
-ResMan then opens no socket for the report. The `resman` package gets no new dependency.
+ResMan then opens no socket for the report.
 
 The Overview chart selects up to three users by mean CPU use over known samples
 across the entire period. The table still lists the first 1,000 users by CPU sum.
@@ -99,10 +124,7 @@ A user with a high average over few samples can appear only in the chart.
 **Cause.** Reading the history of a single host needed Prometheus, Grafana or an MCP client.
 
 **Action.** None, if you do not want the report. Otherwise follow the
-[operator guide](NODE-REPORT.md), which the `resman-report` package contains, or
-`man resman-report`. From then on, give the files of both packages to `apt` or `dnf` in one
-command: `apt install` with a new `resman` file alone removes `resman-report`.
-The pattern `resman-*.rpm` now matches both packages; `resman-[0-9]*.rpm` matches only ResMan.
+[operator guide](NODE-REPORT.md) or `man resman-report`.
 An older release refuses the new keys, so remove them before a downgrade.
 
 ## Corrected process accounting after main thread exit (1.44.0)
@@ -1053,7 +1075,7 @@ no live processes. The 1.35 daemon will neither adopt nor alter it.
    rejected keys, and account for corrected defaults and list semantics.
 3. Install the authoritative configuration as a regular mode-`0600` file at
    `/etc/resman/resman.conf` and prepare the packaged regular mode-`0600`
-   `/etc/resman/cpu-points.map` below a root-owned mode-`0700` `/etc/resman` directory.
+   `/etc/resman/cpu-points.map` below a root-owned `/etc/resman` directory with traversal for the report user.
 4. Remove or securely archive every legacy configuration artifact described below.
 5. Archive or delete the pre-1.34.0 metrics database. It cannot be opened by the new
    schema.
@@ -1206,7 +1228,7 @@ these checks do not grant an untrusted writer safe concurrent access to configur
 
 **Visible change.** CPU capacity is normalized to 1000 points. The package now
 installs and preserves `/etc/resman/cpu-points.map` as a root-owned regular mode-`0600`
-configuration file below mode-`0700` `/etc/resman`. The main configuration selects
+configuration file below the private `/etc/resman` directory. The main configuration selects
 the nominal reserve, the one aggregate best-effort entitlement, and that map path.
 The map starts with `[resman-cpu-points-map-v1]` and contains direct exact
 `username=points` records; `john.smith=200` refers to the complete dotted NSS name.

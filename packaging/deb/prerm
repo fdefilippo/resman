@@ -4,7 +4,7 @@ set -e
 # Automatically added by dh_installsystemd
 if [ -z "${DPKG_ROOT:-}" ] && [ "$1" = "remove" ] &&
     [ -d /run/systemd/system ]; then
-    deb-systemd-invoke stop 'resman.service' >/dev/null || true
+    deb-systemd-invoke stop resman-report.service resman-report-auth.socket resman.service >/dev/null || true
 fi
 # End automatically added section
 

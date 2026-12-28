@@ -20,7 +20,7 @@ func TestPackageSourcesDeclareRestrictiveLayout(t *testing.T) {
 		{
 			path: "packaging/deb/prepare-package.sh",
 			required: []string{
-				`$depends, coreutils, procps, systemd`,
+				`$depends, acl, coreutils, hostname, openssl, procps, libpam-modules, libpam-runtime, systemd`,
 				`install -d -m 0700`,
 				`"$package_dir/etc/resman"`,
 				`"$package_dir/var/lib/resman"`,
@@ -60,7 +60,7 @@ func TestPackageSourcesDeclareRestrictiveLayout(t *testing.T) {
 			path: "packaging/rpm/resman.spec",
 			required: []string{
 				"Requires:       coreutils",
-				"%dir %attr(0700,root,root) %{_sysconfdir}/resman",
+				"%dir %attr(0710,root,root) %{_sysconfdir}/resman\n",
 				"%config(noreplace) %attr(0600,root,root) %{_sysconfdir}/resman/resman.conf",
 				"%config(noreplace) %attr(0600,root,root) %{_sysconfdir}/resman/cpu-points.map",
 				"%config(noreplace) %attr(0600,root,root) %{_sysconfdir}/resman/io-weights.map",

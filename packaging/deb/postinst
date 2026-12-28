@@ -33,6 +33,16 @@ fi
 # Automatically added by dh_installsystemd with --no-enable
 if [ "$1" = "configure" ] || [ "$1" = "abort-upgrade" ] ||
     [ "$1" = "abort-deconfigure" ] || [ "$1" = "abort-remove" ]; then
+    # Older installations could enable the socket independently. It now
+    # follows the service, including when the operator switches it off.
+    if [ -L /etc/systemd/system/sockets.target.wants/resman-report-auth.socket ]; then
+        systemctl --no-reload disable resman-report-auth.socket >/dev/null || true
+    fi
+    systemd-sysusers resman.conf
+    /usr/lib/resman/setup-report-tls || echo "WARNING: check report TLS and ACLs before enabling the report." >&2
+    for unit in resman-report.service resman-report-auth.socket; do
+        deb-systemd-helper update-state "$unit" >/dev/null || true
+    done
     deb-systemd-helper unmask 'resman.service' >/dev/null || true
     deb-systemd-helper update-state 'resman.service' >/dev/null || true
 fi
@@ -46,7 +56,13 @@ if [ "$1" = "configure" ] || [ "$1" = "abort-upgrade" ] ||
 
         # Keep fresh installations stopped; restart only an active upgrade.
         if [ "$1" = "configure" ] && [ -n "${2:-}" ]; then
-            deb-systemd-invoke try-restart 'resman.service' >/dev/null || true
+            deb-systemd-invoke try-restart resman.service resman-report-auth.socket resman-report.service >/dev/null || true
+            # apt removes the old report (and runs its stop hook) before unpacking
+            # this package. The administrator's enablement survives that removal.
+            if dpkg --compare-versions "$2" lt 1.45.0 &&
+                systemctl is-enabled --quiet resman-report.service; then
+                deb-systemd-invoke start resman-report.service >/dev/null || true
+            fi
         fi
     fi
 fi

@@ -27,8 +27,8 @@ func TestReportConfiguration(t *testing.T) {
 		AllowedGroups: []string{},
 		BindHost:      "127.0.0.1",
 		BindPort:      1975,
-		CertFile:      "/etc/resman-report/tls/server.crt",
-		KeyFile:       "/etc/resman-report/tls/server.key",
+		CertFile:      "/etc/resman/report/tls/server.crt",
+		KeyFile:       "/etc/resman/report/tls/server.key",
 	}
 	with := func(change func(*ReportConfig)) ReportConfig {
 		changed := defaults
@@ -134,5 +134,20 @@ func TestReportGroupsAreNotEditable(t *testing.T) {
 	contract, ok := publicFieldContractByKey("REPORT_ALLOWED_GROUPS")
 	if !ok || contract.EmptyOrDisabledMeaning != "Empty disables the report socket and admits nobody." {
 		t.Fatalf("contract = %+v, %v", contract, ok)
+	}
+}
+
+func TestReportTLSMigration(t *testing.T) {
+	for _, tt := range []struct{ name, dir, want string }{
+		{"previous defaults", "/etc/resman-report/tls", "/etc/resman/report/tls"},
+		{"custom paths", "/etc/my-ca", "/etc/my-ca"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &Config{ReportTLSCertFile: tt.dir + "/server.crt", ReportTLSKeyFile: tt.dir + "/server.key"}
+			got := cfg.ReportConfig()
+			if got.CertFile != tt.want+"/server.crt" || got.KeyFile != tt.want+"/server.key" || cfg.ReportTLSKeyFile != tt.dir+"/server.key" {
+				t.Fatalf("unexpected migration result: %+v", got)
+			}
+		})
 	}
 }

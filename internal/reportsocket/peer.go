@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os/user"
+	"os"
 	"strconv"
+	"strings"
 	"sync"
 
 	"golang.org/x/sys/unix"
@@ -32,25 +33,43 @@ func socketPeerUID(conn *net.UnixConn) (int, error) {
 	return int(credentials.Uid), nil
 }
 
+// systemUID accepts only a local, non-interactive service account. An unrelated
+// login or a directory entry named resman must not gain access to report data.
 func systemUID(name string) (int, error) {
-	account, err := user.Lookup(name)
+	passwd, err := os.ReadFile("/etc/passwd")
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("read local service accounts: %w", err)
 	}
-	uid, err := strconv.Atoi(account.Uid)
-	if err != nil {
-		return 0, fmt.Errorf("user %s has the invalid UID %q", name, account.Uid)
+	return localServiceUID(name, string(passwd))
+}
+
+func localServiceUID(name, passwd string) (int, error) {
+	for line := range strings.Lines(passwd) {
+		if !strings.HasPrefix(line, name+":") {
+			continue
+		}
+		fields := strings.Split(strings.TrimSpace(line), ":")
+		if len(fields) != 7 {
+			continue
+		}
+		uid, uidErr := strconv.Atoi(fields[2])
+		gid, gidErr := strconv.Atoi(fields[3])
+		if uidErr != nil || uid <= 0 || uid >= 1000 || gidErr != nil || gid <= 0 ||
+			(fields[6] != "/sbin/nologin" && fields[6] != "/usr/sbin/nologin") {
+			return 0, fmt.Errorf("unsafe report service account %q", name)
+		}
+		return uid, nil
 	}
-	return uid, nil
+	return 0, fmt.Errorf("missing local report service account %q", name)
 }
 
 // authorize admits UID 0 and the service user. The name is resolved for every
-// connection because the report package may be installed after the daemon starts.
+// connection so changes to the service account take effect immediately.
 func (s *Server) authorize(uid int) bool {
 	if uid == 0 {
 		return true
 	}
-	serviceUID, err := s.lookupUID(s.options.ServiceUser)
+	serviceUID, err := s.options.LookupUID(s.options.ServiceUser)
 	if err != nil {
 		// Any local user can connect, so an outage is logged once.
 		if !s.serviceUserFailed.Swap(true) {

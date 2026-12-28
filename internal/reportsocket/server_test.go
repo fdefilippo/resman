@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	testServiceUser = "resman-report"
+	testServiceUser = "resman"
 	testServiceUID  = 991
 	testOtherUID    = 1000
 )
@@ -95,7 +95,7 @@ func newTestServer(t *testing.T, path string, uid int, source Source) (*Server, 
 	logger := &recordingLogger{}
 	server := New(Options{SocketPath: path, ServiceUser: testServiceUser, Source: source, Logger: logger})
 	server.peerUID = func(*net.UnixConn) (int, error) { return uid, nil }
-	server.lookupUID = func(name string) (int, error) {
+	server.options.LookupUID = func(name string) (int, error) {
 		if name != testServiceUser {
 			return 0, fmt.Errorf("unexpected user %q", name)
 		}
@@ -173,7 +173,7 @@ func TestServerPeerAuthorization(t *testing.T) {
 			path := socketPath(t)
 			server, _ := newTestServer(t, path, tt.uid, &stubSource{})
 			if tt.lookup != nil {
-				server.lookupUID = tt.lookup
+				server.options.LookupUID = tt.lookup
 			}
 			mustApply(t, server, reportSettings("wheel"))
 			for _, route := range allRoutes {
@@ -221,7 +221,7 @@ func assertSilentClose(t *testing.T, path, route string) {
 func TestServerWarnsOncePerServiceUserOutage(t *testing.T) {
 	path := socketPath(t)
 	server, logger := newTestServer(t, path, testOtherUID, &stubSource{})
-	server.lookupUID = func(string) (int, error) { return 0, errors.New("no such user") }
+	server.options.LookupUID = func(string) (int, error) { return 0, errors.New("no such user") }
 	mustApply(t, server, reportSettings("wheel"))
 	for range 3 {
 		assertSilentClose(t, path, reportapi.PathStatus)
@@ -241,7 +241,7 @@ func TestServerReadsKernelPeerCredentials(t *testing.T) {
 			path := socketPath(t)
 			server, _ := newTestServer(t, path, -1, &stubSource{status: reportapi.Status{Host: "host01"}})
 			server.peerUID = socketPeerUID
-			server.lookupUID = func(string) (int, error) {
+			server.options.LookupUID = func(string) (int, error) {
 				if admitted {
 					return uid, nil
 				}
@@ -260,8 +260,22 @@ func TestServerReadsKernelPeerCredentials(t *testing.T) {
 }
 
 func TestSystemUID(t *testing.T) {
-	if uid, err := systemUID("root"); err != nil || uid != 0 {
-		t.Fatalf("systemUID(root) = %d, %v", uid, err)
+	for _, tt := range []struct {
+		name, entry string
+		want        int
+	}{
+		{"local service", "resman:x:997:997:service:/:/usr/sbin/nologin", 997},
+		{"regular user", "resman:x:1000:1000::/:/sbin/nologin", 0},
+		{"privileged", "resman:x:0:1::/:/sbin/nologin", 0},
+		{"interactive", "resman:x:997:997::/:/bin/bash", 0},
+		{"old service", "resman-report:x:998:998::/:/sbin/nologin", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			uid, err := localServiceUID("resman", tt.entry+"\n")
+			if uid != tt.want || (err != nil) != (tt.want == 0) {
+				t.Fatalf("got %d, %v", uid, err)
+			}
+		})
 	}
 	if _, err := systemUID("no-such-user-here"); err == nil {
 		t.Fatal("systemUID() resolved an unknown user")

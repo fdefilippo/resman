@@ -22,13 +22,12 @@ between releases are in [UPGRADING.md](UPGRADING.md).
 # Development build
 make build
 
-# RPM packages: resman and the optional resman-report
+# RPM package with the optional report
 make rpm
 
 # Native Debian/Ubuntu packages (amd64 or arm64)
 make deb
-# Creates build/deb/resman_1.44.1-1_<architecture>.deb
-# and build/deb/resman-report_1.44.1-1_<architecture>.deb
+# Creates build/deb/resman_1.45.0-2_<architecture>.deb
 
 # All packages
 make all-with-packages
@@ -88,14 +87,15 @@ Package installation does not enable or start the service automatically. Review
 `/etc/resman/resman.conf`, then use `systemctl enable --now resman`. During an upgrade,
 an already active service is restarted after the new package is configured.
 
-The optional web report is a package of its own and needs `resman` of the same version. Give
-both files in one command, also for an upgrade: `apt install` with the new `resman` file
-alone removes the report. [NODE-REPORT.md](NODE-REPORT.md) explains how to enable it.
+The single `resman` RPM or DEB includes the optional report service. It requires
+PAM, OpenSSL and a filesystem supporting POSIX ACLs on `/etc/resman`. Installation
+generates a local certificate and leaves the report disabled. See the
+[report guide](NODE-REPORT.md) for access and certificate configuration.
 
 ```bash
-sudo dnf install ./resman-[0-9]*.rpm ./resman-report-[0-9]*.rpm
+sudo dnf install ./resman-[0-9]*.x86_64.rpm
 # or
-sudo apt install ./resman_*.deb ./resman-report_*.deb
+sudo apt install ./resman_*.deb
 ```
 
 Before installing a new release over an older one, complete the filesystem, database,

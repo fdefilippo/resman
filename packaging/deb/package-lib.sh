@@ -44,7 +44,7 @@ Description: $1 dependency calculation
 CONTROL
     shlibs=$(
         cd "$shlibdeps_dir" || exit 1
-        dpkg-shlibdeps -O -S"$package_dir" -e"$package_dir/usr/bin/$1"
+        dpkg-shlibdeps -O -S"$package_dir" -e"$package_dir/usr/bin/$1" -e"$package_dir/usr/bin/resman-report"
     )
     rm -rf -- "$shlibdeps_dir"
     libraries=${shlibs#shlibs:Depends=}

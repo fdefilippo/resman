@@ -8,7 +8,7 @@ set -eu
 	apt-get -q update
 	apt-get -q install -y --no-install-recommends mmdebstrap
 	mmdebstrap --mode=root --variant=minbase \
-		--include=ca-certificates,curl,dbus,iproute2,libnss-sss,libpam-sss,openssl,passwd,procps,python3-minimal,sssd-ldap,sssd-tools,systemd-sysv,util-linux \
+		--include=acl,ca-certificates,curl,dbus,iproute2,libnss-sss,libpam-sss,openssl,passwd,procps,python3-minimal,sssd-ldap,sssd-tools,systemd-sysv,util-linux \
 		bookworm /rootfs
 	test ! -e /rootfs/usr/sbin/policy-rc.d
 } >&2

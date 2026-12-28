@@ -1,3 +1,16 @@
+resman (1.45.0-2) stable; urgency=medium
+
+  * Keep the package revision in sync with the RPM directory ACL verification fix.
+
+ -- Francesco Defilippo <francesco@defilippo.org>  Mon, 28 Dec 2026 12:40:00 +0100
+
+resman (1.45.0-1) stable; urgency=medium
+
+  * Bundle the disabled node report with resman and migrate its TLS credentials.
+  * Grant the resman service user read-only access to the report key with ACLs.
+
+ -- Francesco Defilippo <francesco@defilippo.org>  Mon, 28 Dec 2026 12:20:00 +0100
+
 resman (1.44.1-1) stable; urgency=medium
 
   * Reconcile newly eligible CPU, RAM and I/O workloads and retry pending restores.

@@ -1,6 +1,6 @@
 # Node report
 
-`resman-report` is an optional package. It shows in a browser what ResMan observed and
+`resman-report` is an optional service in the `resman` package. It shows in a browser what ResMan observed and
 decided on one host: users, processes, limits and decisions. Users sign in with their
 system account. The report changes neither the configuration nor the limits nor the
 history.
@@ -13,10 +13,8 @@ source repository, explains the reasons.
 
 ## What it needs
 
-- ResMan of the same version and release, from its RPM or DEB package. The
-  [container image](CONTAINER.md) does not contain the report.
-- A TLS certificate and its private key. There is no access without HTTPS, and the package
-  creates no certificate.
+- Install the `resman` RPM or DEB. The [container image](CONTAINER.md) contains only the daemon.
+- Use HTTPS. The installer generates a self-signed certificate for this host.
 - `METRICS_DB_ENABLED=true` for everything about the past. It is `false` by default.
   Without it, the report shows only the current state: the host on the Overview, and on the
   page Users everybody who has a process now.
@@ -28,12 +26,12 @@ the past only how often an I/O limit was active.
 
 Follow this order. The examples use the group `resman-viewers` and the account `alice`.
 
-1. Install both packages in one command:
+1. Install ResMan.
 
    ```bash
-   sudo dnf install ./resman-VERSION.x86_64.rpm ./resman-report-VERSION.x86_64.rpm
+   sudo dnf install ./resman-VERSION.x86_64.rpm
    # or
-   sudo apt install ./resman_VERSION_amd64.deb ./resman-report_VERSION_amd64.deb
+   sudo apt install ./resman_VERSION_amd64.deb
    ```
 
    The installation enables and starts nothing.
@@ -52,16 +50,23 @@ Follow this order. The examples use the group `resman-viewers` and the account `
    sudo usermod -aG resman-viewers alice
    ```
 
-   Do not use the group `resman-report` for people: its members can read the private key.
-   Root cannot sign in.
+   Reserve the system account `resman` for the service. Root cannot sign in.
 
-4. Install the certificate chain and the key. The package has created the directory, with
-   owner `root:resman-report` and mode 0750. The certificate must contain the name or the
-   address that users type.
+4. Verify the certificate. Installation generates a 3072-bit RSA key and a self-signed
+   certificate valid for 365 days. Its subject alternative names include `localhost`,
+   the loopback addresses and the host name and fully qualified name when available.
+   Check its SHA-256 fingerprint on the host before trusting it. For shared access use
+   a certificate issued by a trusted CA for the actual DNS name.
 
    ```bash
-   sudo install -o root -g resman-report -m 0644 server.crt /etc/resman-report/tls/server.crt
-   sudo install -o root -g resman-report -m 0640 server.key /etc/resman-report/tls/server.key
+   sudo openssl x509 -in /etc/resman/report/tls/server.crt -noout -fingerprint -sha256 -dates -ext subjectAltName
+   ```
+
+   To install your own pair and restore the service ACLs, run
+
+   ```bash
+   sudo install -o root -g root -m 0600 server.crt server.key /etc/resman/report/tls/
+   sudo /usr/lib/resman/setup-report-tls
    ```
 
 5. Start ResMan, or restart it if it runs, because `METRICS_DB_ENABLED` needs a restart:
@@ -74,7 +79,7 @@ Follow this order. The examples use the group `resman-viewers` and the account `
 6. Start the report:
 
    ```bash
-   sudo systemctl enable --now resman-report-auth.socket resman-report.service
+   sudo systemctl enable --now resman-report.service
    systemctl status resman-report.service
    ```
 
@@ -136,15 +141,24 @@ All keys are in `/etc/resman/resman.conf`.
 | `REPORT_ALLOWED_GROUPS` | empty: nobody may sign in, and the report cannot start | Nothing to do: ResMan reads it again by itself |
 | `REPORT_BIND_HOST` | `127.0.0.1` | Restart `resman`, then `resman-report` |
 | `REPORT_BIND_PORT` | `1975`, from 1024 to 65535 | The same |
-| `REPORT_TLS_CERT_FILE` | `/etc/resman-report/tls/server.crt` | The same |
-| `REPORT_TLS_KEY_FILE` | `/etc/resman-report/tls/server.key` | The same |
+| `REPORT_TLS_CERT_FILE` | `/etc/resman/report/tls/server.crt` | The same |
+| `REPORT_TLS_KEY_FILE` | `/etc/resman/report/tls/server.key` | The same |
 
 Group names are exact and separated by commas. A name can contain spaces, as in
 `linux admins`. A name that the host does not know admits nobody.
 
-The service cannot read files below `/etc/resman`, `/var/lib/resman`, `/home`, `/root` and
-`/run/user`, whatever their mode. Keep the certificate and the key elsewhere, normally in
-`/etc/resman-report/tls`.
+The installer grants `resman` traversal only on `/etc/resman`, read and traversal on
+`report` and `report/tls`, and read access to the two TLS files. Check with
+`sudo getfacl /etc/resman /etc/resman/report/tls/server.key`. The ACL mask appears
+as the group mode bits. The owning group has no access. Keep the main configuration
+and maps at `0600`, and the daemon TLS and database directories at `0700`.
+The service sandbox hides those paths, home directories and `/run/user`.
+
+Run `sudo /usr/lib/resman/setup-report-tls` after replacing files or resetting permissions.
+Installation and upgrades run the same command. It renews an unchanged generated
+certificate within 30 days of expiry, reusing the key. If you do not upgrade regularly,
+schedule that check yourself. It never renews an imported or replaced pair.
+For custom paths supply your own permissions and renewal procedure.
 
 The service reads the certificate only when it starts. After a renewal in the same files,
 run `sudo systemctl restart resman-report`. This ends all sessions.
@@ -252,7 +266,7 @@ journal has the answer of PAM.
 
 | Unit | Purpose |
 |---|---|
-| `resman-report.service` | The HTTPS service. It runs as the user `resman-report`, without privileges |
+| `resman-report.service` | The HTTPS service. It runs as the user `resman`, without privileges |
 | `resman-report-auth.socket` | Accepts account checks from that service only |
 | `resman-report-auth@.service` | One check, as root. It ends after the answer |
 
@@ -274,7 +288,7 @@ journalctl -u resman-report.service -u 'resman-report-auth@*'
 | Message | Meaning and remedy |
 |---|---|
 | `Listener settings are not available` | Status 75. Start `resman` and set `REPORT_ALLOWED_GROUPS`. The log of ResMan says if it could not open the report socket |
-| `The TLS certificate cannot be used` | Status 78. Check the paths, that the key belongs to the certificate, and that the group `resman-report` can read both |
+| `The TLS certificate cannot be used` | Status 78. Check the paths, that the key belongs to the certificate, and that the user `resman` can read both |
 | `The listener cannot be opened` | Another program has the port, or the host does not have the address in `REPORT_BIND_HOST` |
 | `Report access checked`, `outcome=refused` | `reason` tells why: the password, the account, or no allowed group. Groups that the host does not know are named there |
 | `Report access checked`, `outcome=unavailable` | The check could not be completed. `reason` names PAM, the name service or ResMan |
@@ -289,36 +303,17 @@ The journal also has every sign-in, sign-out and CSV download, with account and 
 name that does not look like an account is not logged, because it can be a password.
 
 If a page says that ResMan has another version, the usual cause is a process that still runs from
-before an update. Restart `resman`, then `resman-report`. Only if that does not help, compare the
-versions of the two packages, and install both with the same one.
+before an update. Restart `resman`, then `resman-report`.
 
 ## Upgrade
 
-Give both files in one command, as for the installation. `apt install` with the new `resman`
-file alone **removes** `resman-report`; `dnf` refuses it.
+Install the single `resman` package. See [the upgrade guide](UPGRADING.md) for
+migration from the two packages. Check both services with
+`systemctl status resman resman-report`. The old TLS files are preserved for review.
 
-The upgrade restarts the units that run and leaves the others stopped. If `apt` had removed
-the report, install it again and start its units:
+## Switch off the report
 
-```bash
-sudo systemctl enable --now resman-report-auth.socket resman-report.service
-```
-
-Then check both services with `systemctl status resman resman-report`. An upgrade restores
-owner and mode of `/etc/resman-report/tls`, but not of the files in it.
-
-## Switch off or remove
-
-To switch the report off, stop its units:
-
-```bash
-sudo systemctl disable --now resman-report.service resman-report-auth.socket
-```
-
-An empty `REPORT_ALLOWED_GROUPS=` also makes ResMan close the report socket, without a restart.
-
-To remove the package, run `sudo dnf remove resman-report` or `sudo apt remove resman-report`.
-This stops the units. ResMan and its history stay as they are. The certificate, the key and the
-system user `resman-report` stay too. Delete the key yourself if nothing else needs it. Then set
-an empty `REPORT_ALLOWED_GROUPS=` in `/etc/resman/resman.conf`: while the key names a group, ResMan
-keeps the report socket open.
+Run `sudo systemctl disable --now resman-report.service`. This also stops
+`resman-report-auth.socket`. Clear `REPORT_ALLOWED_GROUPS` in `/etc/resman/resman.conf`.
+An empty `REPORT_ALLOWED_GROUPS=` closes the daemon socket without a restart.
+Removing the package would remove the daemon too.

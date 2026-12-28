@@ -43,7 +43,7 @@ boundaries, and [MCP readiness](docs/MCP-README.md#application-readiness) for pr
 - **Observable end to end.** Prometheus metrics, a Grafana dashboard, SQLite history
   and kernel read-back show what was configured, what was applied and what was
   delivered.
-- **Readable in a browser.** The optional `resman-report` package adds a read-only
+- **Readable in a browser.** The included `resman-report` service adds a read-only
   [web report](docs/NODE-REPORT.md) of one host for its administrators, who sign in with
   their system account.
 - **Built for operations.** Hot-reloaded configuration, include and exclude filters,
@@ -82,7 +82,7 @@ governs ordinary contention and never chooses what to kill
 
 ## Web report
 
-The optional `resman-report` package shows one host in a browser: who uses the CPU and the
+The included `resman-report` service shows one host in a browser: who uses the CPU and the
 memory now and over time, which limits are in force, and why ResMan set or released them.
 It is read-only. The administrators of the host sign in over HTTPS with their system
 account, and only members of the groups that you name have access. Nothing is enabled by

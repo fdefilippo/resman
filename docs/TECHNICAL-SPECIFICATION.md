@@ -1,6 +1,6 @@
 # ResMan - Technical Specification
 
-**Version:** 1.44.1
+**Version:** 1.45.0
 **Last Updated:** December 2026
 **License:** GPLv3
 **Repository:** https://github.com/fdefilippo/resman
@@ -1643,27 +1643,25 @@ require (
 cd /path/to/resman
 export CGO_ENABLED=1
 export CC=gcc
-go build -v -ldflags="-s -w -X 'main.version=1.44.1-1'" -o resman .
+go build -v -ldflags="-s -w -X 'main.version=1.45.0-2'" -o resman .
 ```
 
 **Build RPM:**
 ```bash
 make rpm
 # Creates: ~/rpmbuild/RPMS/*/resman-<version>-<release>.<architecture>.rpm
-#          ~/rpmbuild/RPMS/*/resman-report-<version>-<release>.<architecture>.rpm
 ```
 
 **Build Debian:**
 ```bash
 make deb
 # Creates: build/deb/resman_<version>-<release>_<architecture>.deb
-#          build/deb/resman-report_<version>-<release>_<architecture>.deb
 ```
 
 The Debian build is native because CGO is required for NSS, LDAP, NIS and SSSD
 username resolution. Run it on the target architecture (`amd64` or `arm64`) with
 `dpkg-dev`, `libpam0g-dev`, a C compiler and Go 1.27.1 or newer installed. The RPM build
-needs `pam-devel`. Only the optional `resman-report` package uses PAM.
+needs `pam-devel`. Only the optional `resman-report` executable uses PAM.
 `dpkg-shlibdeps` derives the minimum runtime library versions from the resulting
 binary. Build release artifacts on the oldest supported distribution baseline
 when the same package must run across multiple Debian and Ubuntu releases.
@@ -1735,7 +1733,8 @@ curl http://localhost:1974/metrics
 | `/usr/bin/resman` | Binary |
 | `/etc/resman/resman.conf` | Configuration |
 | `/etc/resman/resman.conf.backup` | Rolling configuration backup |
-| `/etc/resman/tls/` | Operator-supplied TLS material |
+| `/etc/resman/tls/` | Operator-supplied daemon TLS material |
+| `/etc/resman/report/tls/` | Report certificate and private key with read access for the `resman` system user |
 | `/var/lib/resman/metrics.db` | Mutable metrics database; mode `0600` below a process-owned mode `0700` directory, with the same regular-file contract for existing WAL/SHM sidecars |
 | `/var/log/resman.log` | Restrictive log file (new/package default mode `0600`) |
 | `/usr/lib/systemd/system/resman.service` | Systemd unit |

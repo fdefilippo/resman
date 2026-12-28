@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	// reportServiceUser is the system user created by the node report package.
-	reportServiceUser = "resman-report"
+	// reportServiceUser is the unprivileged system user of the node report.
+	reportServiceUser = "resman"
 	reportStopTimeout = 5 * time.Second
 	localtimeLink     = "/etc/localtime"
 	// maxHostCPUCycles is the age, in intervals between control cycles, up to which
@@ -25,7 +25,7 @@ const (
 	maxHostCPUCycles = 2
 )
 
-// WithReportSocket offers read-only data to the separately packaged node report
+// WithReportSocket offers read-only data to the node report service
 // while REPORT_ALLOWED_GROUPS names a group. The report is optional, so a
 // failure is logged and reported by readiness without stopping the daemon.
 func (a *App) WithReportSocket(version string) *App {

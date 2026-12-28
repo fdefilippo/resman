@@ -145,11 +145,19 @@ close_window() {
 }
 
 install_packages() {
+	local -a extra=()
+	if [[ $1 == old ]]; then
+		if [[ $family == debian ]]; then
+			if compgen -G "/qual/old/resman-report_*.deb" >/dev/null; then extra=(/qual/old/resman-report_*.deb); fi
+		elif compgen -G "/qual/old/resman-report-*.$family.x86_64.rpm" >/dev/null; then
+			extra=(/qual/old/resman-report-*."$family".x86_64.rpm)
+		fi
+	fi
 	if [[ $family == debian ]]; then
 		# dpkg asks about the changed resman.conf; its default answer keeps the file.
-		DEBIAN_FRONTEND=noninteractive apt-get -q install -y -o Dpkg::Options::=--force-confold "/qual/$1"/resman_*.deb "/qual/$1"/resman-report_*.deb
+		DEBIAN_FRONTEND=noninteractive apt-get -q install -y -o Dpkg::Options::=--force-confold "/qual/$1"/resman_*.deb "${extra[@]}"
 	else
-		dnf -q -y --disablerepo='*' install "/qual/$1"/resman-[0-9]*."$family".x86_64.rpm "/qual/$1"/resman-report-*."$family".x86_64.rpm
+		dnf -q -y --disablerepo='*' install "/qual/$1"/resman-[0-9]*."$family".x86_64.rpm "${extra[@]}"
 	fi >>"$evidence/packages.log" 2>&1
 }
 
@@ -221,8 +229,12 @@ configure() {
 	set_key USER_INCLUDE_LIST burner
 	set_key METRICS_DB_ENABLED true
 	set_key REPORT_ALLOWED_GROUPS "$allowed"
-	install -o root -g resman-report -m 0644 "$secrets/server.crt" /etc/resman-report/tls/server.crt
-	install -o root -g resman-report -m 0640 "$secrets/server.key" /etc/resman-report/tls/server.key
+	if [[ -d /etc/resman/report/tls ]]; then
+		install -m 0600 "$secrets/server.crt" "$secrets/server.key" /etc/resman/report/tls/
+		/usr/lib/resman/setup-report-tls
+	else
+		install -o root -g resman-report -m 0640 "$secrets/server.crt" "$secrets/server.key" /etc/resman-report/tls/
+	fi
 }
 
 record_environment() {
@@ -234,10 +246,10 @@ record_environment() {
 		echo "cgroup_controllers=$(cat /sys/fs/cgroup/cgroup.controllers)"
 		echo "selinux=$(cat /sys/fs/selinux/enforce 2>/dev/null || echo disabled)"
 		if [[ $family == debian ]]; then
-			dpkg-query -W -f 'package=${Package} ${Version}\n' resman resman-report libpam-modules sssd-ldap systemd
+			dpkg-query -W -f 'package=${Package} ${Version}\n' resman libpam-modules sssd-ldap systemd
 			echo "policy_rc_d=$(if [[ -e /usr/sbin/policy-rc.d ]]; then echo present; else echo absent; fi)"
 		else
-			rpm -q --qf 'package=%{NAME} %{VERSION}-%{RELEASE}\n' resman resman-report pam sssd-ldap systemd
+			rpm -q --qf 'package=%{NAME} %{VERSION}-%{RELEASE}\n' resman pam sssd-ldap systemd
 		fi
 		echo "auth_capabilities=$(property 'resman-report-auth@x.service' CapabilityBoundingSet)"
 		echo "web_capabilities=$(property resman-report.service CapabilityBoundingSet)"
@@ -251,10 +263,16 @@ scenario_installation() {
 	local unit
 	need "the packages of the previous release install" install_packages old || return 1
 	for unit in "${units[@]}"; do
-		need "$unit is disabled" test "$(systemctl is-enabled "$unit")" = disabled || return 1
+		if [[ $unit != resman-report-auth.socket || $(systemctl is-enabled "$unit") != static ]]; then
+			need "$unit is disabled" test "$(systemctl is-enabled "$unit")" = disabled || return 1
+		fi
 		need "$unit is inactive" test "$(systemctl is-active "$unit")" = inactive || return 1
 	done
-	DETAIL="all three units disabled and inactive"
+	if [[ -d /etc/resman/report/tls ]]; then
+		need "the installer generated a certificate" openssl x509 -in /etc/resman/report/tls/server.crt -noout -checkend 30000000 || return 1
+		need "a key was generated on the host" test -s /etc/resman/report/tls/server.key || return 1
+	fi
+	DETAIL="all three units inactive, no automatic start"
 }
 
 scenario_enforcement() {
@@ -276,13 +294,13 @@ while True: pass" || { DETAIL="the load cannot be started"; return 77; }
 
 scenario_upgrade() {
 	local daemon web socket before after
-	need "the report starts" systemctl start resman-report-auth.socket resman-report.service || return 1
+	need "the report starts" systemctl enable --now resman-report.service || return 1
 	need "sign-in before the upgrade" accepted upgrade keeper keeper.pw || return 1
 	before=$(daemon_version)
 	daemon=$(property resman.service MainPID) web=$(property resman-report.service MainPID)
 	socket=$(property resman-report-auth.socket InvocationID)
 	close_window
-	need "both packages upgrade in one command" install_packages new || return 1
+	need "the unified package upgrades in one command" install_packages new || return 1
 	need "resman has a new process" within 20 new_process resman.service MainPID "$daemon" || return 1
 	need "resman-report has a new process" within 30 new_process resman-report.service MainPID "$web" || return 1
 	need "the socket unit was started again" within 5 new_process resman-report-auth.socket InvocationID "$socket" || return 1
@@ -326,17 +344,28 @@ cut_off() { runuser -u "$1" -- python3 -I - refused "$2" "$3" </qual/checks.py; 
 scenario_sockets() {
 	need "/run/resman-report is 755 root:root" owner /run/resman-report '755 root:root' || return 1
 	need "daemon.sock is 666 root:root" owner "$daemon_socket" '666 root:root' || return 1
-	need "the auth socket is 600 resman-report:resman-report" owner "$auth_socket" '600 resman-report:resman-report' || return 1
+	need "the auth socket is 600 resman:resman" owner "$auth_socket" '600 resman:resman' || return 1
 	# Not the limited user: a process of that one outside of its slice would make ResMan
 	# give up the memory limits of the user.
 	local daemon auth
 	daemon=$(cut_off visitor "$daemon_socket" closed) || { DETAIL="an ordinary user at the daemon socket: $daemon"; return 1; }
 	auth=$(cut_off visitor "$auth_socket" denied) || { DETAIL="an ordinary user at the auth socket: $auth"; return 1; }
-	need "the service user reads the status" runuser -u resman-report -- \
+	need "the service user reads only the report credentials" runuser -u resman -- sh -ec '
+		test -r /etc/resman/report/tls/server.key
+		test -r /etc/resman/report/tls/server.crt
+		test ! -w /etc/resman/report/tls/server.key
+		test ! -w /etc/resman/report/tls
+		test ! -r /etc/resman
+		test ! -r /etc/resman/resman.conf
+		test ! -r /etc/resman/cpu-points.map
+		test ! -r /etc/resman/io-weights.map
+		test ! -x /etc/resman/tls
+		test ! -x /var/lib/resman' || return 1
+	need "the service user reads the status" runuser -u resman -- \
 		curl -sf -o /dev/null -m 5 --unix-socket "$daemon_socket" http://socket/v1/status || return 1
-	need "the service user does not read the groups" test "$(runuser -u resman-report -- curl -s -o /dev/null -w '%{http_code}' \
+	need "the service user does not read the groups" test "$(runuser -u resman -- curl -s -o /dev/null -w '%{http_code}' \
 		--unix-socket "$daemon_socket" http://socket/v1/access-policy)" = 403 || return 1
-	DETAIL="daemon.sock 666 root:root, auth.sock 600 resman-report:resman-report; ordinary user: $daemon; $auth"
+	DETAIL="daemon.sock 666 root:root, auth.sock 600 resman:resman; ordinary user: $daemon; $auth"
 }
 
 # --- scenarios: sign-in ---

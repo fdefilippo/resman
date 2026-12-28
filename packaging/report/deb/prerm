@@ -1,9 +1,0 @@
-#!/bin/sh
-set -e
-
-if [ -z "${DPKG_ROOT:-}" ] && [ "$1" = "remove" ] &&
-    [ -d /run/systemd/system ]; then
-    deb-systemd-invoke stop resman-report.service resman-report-auth.socket >/dev/null || true
-fi
-
-exit 0

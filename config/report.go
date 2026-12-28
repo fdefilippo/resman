@@ -24,7 +24,7 @@ const (
 )
 
 // ReportConfig is a detached copy of the settings that the daemon hands to the
-// separately packaged node report.
+// out-of-process node report.
 type ReportConfig struct {
 	AllowedGroups     []string // Sorted and unique; empty disables the report.
 	BindHost          string
@@ -36,12 +36,21 @@ type ReportConfig struct {
 func (cfg *Config) ReportConfig() ReportConfig {
 	cfg.mu.RLock()
 	defer cfg.mu.RUnlock()
+	// A preserved 1.44 configuration may still spell out the former defaults.
+	// Package setup copies that pair without modifying the configuration file.
+	cert, key := cfg.ReportTLSCertFile, cfg.ReportTLSKeyFile
+	if cert == "/etc/resman-report/tls/server.crt" {
+		cert = "/etc/resman/report/tls/server.crt"
+	}
+	if key == "/etc/resman-report/tls/server.key" {
+		key = "/etc/resman/report/tls/server.key"
+	}
 	return ReportConfig{
 		AllowedGroups: slices.Clone(cfg.ReportAllowedGroups),
 		BindHost:      cfg.ReportBindHost,
 		BindPort:      cfg.ReportBindPort,
-		CertFile:      cfg.ReportTLSCertFile,
-		KeyFile:       cfg.ReportTLSKeyFile,
+		CertFile:      cert,
+		KeyFile:       key,
 	}
 }
 

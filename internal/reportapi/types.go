@@ -1,5 +1,5 @@
 // Package reportapi defines the read-only contract between the daemon's local
-// report socket and the separately packaged node report. Both sides build from
+// report socket and the out-of-process node report. Both sides build from
 // it, so it contains no daemon logic and imports no package of this module.
 //
 // A pointer field is nil, and null in JSON, when the value is unknown.

@@ -163,7 +163,7 @@ func TestOverview(t *testing.T) {
 		{
 			name:    "protocol mismatch",
 			change:  func(f *fixture) { f.statusErr = fmt.Errorf("%w: daemon 2", reportapi.ErrProtocolMismatch) },
-			want:    []string{"Restart resman first, then resman-report. If that does not help, install both packages in the same version."},
+			want:    []string{"Restart resman first, then resman-report. If that does not help, reinstall the resman package."},
 			without: []string{"Host CPU", "ResMan is not reachable"},
 		},
 		{

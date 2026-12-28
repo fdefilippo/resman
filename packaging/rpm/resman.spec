@@ -1,8 +1,7 @@
 # ResMan RPM spec file
 # Build with: rpmbuild -ba resman.spec
 #
-# This spec creates two RPM packages. resman-report is the optional web report of one
-# host; its sections are marked "-n resman-report". resman contains:
+# One package includes the daemon and the disabled node report.
 # - Binary
 # - Configuration file
 # - systemd service
@@ -12,11 +11,11 @@
 # - Standalone SMTP sendmail helper
 
 Name:    resman
-Version: 1.44.1
-Release: 1%{?dist}
+Version: 1.45.0
+Release: 2%{?dist}
 Summary: Dynamic CPU, RAM and IO resource management tool using cgroups v2 with memory.high and io controller support
 
-License: GPLv3
+License: GPLv3 and MIT and BSD and ASL 2.0 and 0BSD
 URL:     https://github.com/fdefilippo/resman
 Source0: %{name}-%{version}.tar.gz
 
@@ -47,6 +46,13 @@ BuildRequires:  pam-devel
 Requires:       systemd
 Requires:       openssl
 Requires:       coreutils
+Requires:       pam
+Requires:       acl
+Requires:       hostname
+Requires:       gawk
+Requires(post): systemd
+Obsoletes: resman-report < 1.45.0
+Provides: resman-report = %{version}-%{release}
 
 # Dipendenze cgroups
 Requires(post): systemd-units
@@ -87,7 +93,7 @@ v1.37.0: share one sample-scoped process-authority inventory across CPU, RAM and
 v1.38.0: add capability-probed relative block-I/O weights with independent leases.
 v1.39.0: let an operator declare observation where the cpu controller cannot be delegated.
 
-Read /usr/share/doc/resman/UPGRADING.md before upgrading from 1.25.x through 1.44.0 to 1.44.1.
+Read /usr/share/doc/resman/UPGRADING.md before upgrading from 1.25.x through 1.44.1 to 1.45.0.
 
 **IMPORTANT: CGO is required for this package**
 
@@ -133,27 +139,8 @@ Current listener defaults:
 - Added SERVER_ROLE configuration for server identification
 - Enhanced documentation with log level descriptions
 
-%package -n resman-report
-Summary: Optional read-only web report of one ResMan host
-# The program contains the files and libraries that the third-party directory lists.
-License: GPLv3 and MIT and BSD and ASL 2.0 and 0BSD
-# Both programs come from one source and share a private protocol.
-Requires: %{name} = %{version}-%{release}
-Requires: pam
-Requires: systemd
-Requires(post): systemd
-Requires(preun): systemd
-Requires(postun): systemd
-Requires(pre): shadow-utils
-
-%description -n resman-report
-This package adds an HTTPS service that shows what ResMan observed and decided on this
-host: users, processes, limits and decisions, with their history. Users sign in with
-their system account and must belong to a group that REPORT_ALLOWED_GROUPS in
-/etc/resman/resman.conf names. The report changes nothing.
-
-The service runs without privileges, apart from the resman daemon. It is neither enabled
-nor started by the installation. See resman-report(8).
+The included read-only HTTPS report uses PAM. It remains disabled until
+explicitly enabled. See resman-report(8).
 
 %prep
 %setup -q
@@ -252,16 +239,27 @@ install -d -m 700 %{buildroot}/%{_sysconfdir}/resman/tls
 install -m 755 resman-report %{buildroot}/%{_bindir}/resman-report
 install -m 644 packaging/report/resman-report.service packaging/report/resman-report-auth.socket \
     packaging/report/resman-report-auth@.service %{buildroot}/%{_unitdir}/
-install -D -m 644 packaging/report/resman-report.sysusers %{buildroot}%{_sysusersdir}/resman-report.conf
+install -D -m 644 packaging/report/resman-report.sysusers %{buildroot}%{_sysusersdir}/resman.conf
 install -d %{buildroot}%{_sysconfdir}/pam.d
 install -m 644 packaging/report/pam/el/resman-report packaging/report/pam/el/resman-report-recheck \
     %{buildroot}%{_sysconfdir}/pam.d/
-install -d -m 755 %{buildroot}%{_sysconfdir}/resman-report
-install -d -m 750 %{buildroot}%{_sysconfdir}/resman-report/tls
+install -d -m 700 %{buildroot}%{_sysconfdir}/resman/report %{buildroot}%{_sysconfdir}/resman/report/tls
+install -D -m 755 packaging/report/setup-tls %{buildroot}%{_prefix}/lib/resman/setup-report-tls
 install -m 644 %{_builddir}/%{name}-%{version}/man/resman-report.8.gz %{buildroot}/%{_mandir}/man8/
-install -D -m 644 docs/NODE-REPORT.md %{buildroot}%{_docdir}/resman-report/NODE-REPORT.md
+install -D -m 644 docs/NODE-REPORT.md %{buildroot}%{_docdir}/%{name}/NODE-REPORT.md
 
 %pre
+# The obsoleted package disables and stops the web service in its final preun.
+# Remember enabled and running independently, only for this upgrade.
+rm -f /run/resman-upgrade.enabled /run/resman-upgrade.active
+if [ "$1" -gt 1 ] && [ -d /run/systemd/system ]; then
+    if systemctl is-enabled --quiet resman-report.service; then
+        touch /run/resman-upgrade.enabled
+    fi
+    if systemctl is-active --quiet resman-report.service; then
+        touch /run/resman-upgrade.active
+    fi
+fi
 # Pre-install script
 if [ $1 -eq 1 ]; then
     # New installation.
@@ -281,6 +279,8 @@ fi
 
 # Enforce the package-owned directory contract across upgrades as well as fresh installs.
 install -d -m 0700 -o root -g root /etc/resman /etc/resman/tls /var/lib/resman
+systemd-sysusers resman.conf
+/usr/lib/resman/setup-report-tls || echo "WARNING: check report TLS and ACLs before enabling the report." >&2
 
 # Report legacy state without migrating or deleting operator data.
 legacy_config_found=false
@@ -318,35 +318,50 @@ echo "Please review /etc/resman/resman.conf before starting the service."
 
 %preun
 # Pre-uninstall script
-%systemd_preun resman.service
+%systemd_preun resman.service resman-report-auth.socket resman-report.service
 
 %postun
 # Post-uninstall script
-%systemd_postun_with_restart resman.service
+%systemd_postun_with_restart resman.service resman-report-auth.socket resman-report.service
 
 # Update the man-page database.
 %{_bindir}/mandb -q 2>/dev/null || true
 
-# The group must exist before rpm unpacks the TLS directory, or that directory belongs to
-# root. Enterprise Linux 10 creates the accounts of a sysusers file only afterwards.
-%pre -n resman-report
-getent group resman-report >/dev/null || groupadd -r resman-report
-getent passwd resman-report >/dev/null ||
-    useradd -r -M -g resman-report -d / -s /sbin/nologin -c "ResMan report service" resman-report
+%posttrans
+if [ "$1" -gt 0 ] && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || :
+    if [ -f /run/resman-upgrade.enabled ]; then
+        systemctl enable resman-report.service || :
+    fi
+    if [ -f /run/resman-upgrade.active ] && ! systemctl is-active --quiet resman-report.service; then
+        systemctl --no-block start resman-report.service || :
+    fi
+    rm -f /run/resman-upgrade.enabled /run/resman-upgrade.active
+fi
 
-%post -n resman-report
-%systemd_post resman-report-auth.socket resman-report.service
-
-%preun -n resman-report
-%systemd_preun resman-report-auth.socket resman-report.service
-
-%postun -n resman-report
-%systemd_postun_with_restart resman-report-auth.socket resman-report.service
+# RPM's mode verifier rejects any extended ACL. For the three ACL-bearing
+# directories verify the mode, directory type and exact ACL together.
+%verifyscript
+verify_report_acl() {
+    expected="user::rwx
+user:resman:$3
+group::---
+mask::$3
+other::---"
+    if [ ! -d "$1" ] || [ -L "$1" ] || [ "$(stat -c %%a "$1")" != "$2" ] ||
+        [ "$(getfacl -cpE "$1")" != "$expected" ]; then
+        echo "Unexpected ResMan directory mode or ACL on $1" >&2
+        exit 1
+    fi
+}
+verify_report_acl /etc/resman 710 --x
+verify_report_acl /etc/resman/report 750 r-x
+verify_report_acl /etc/resman/report/tls 750 r-x
 
 %files
 %license LICENSE
 %{_bindir}/%{name}
-%dir %attr(0700,root,root) %{_sysconfdir}/resman
+%verify(not mode) %dir %attr(0710,root,root) %{_sysconfdir}/resman
 %config(noreplace) %attr(0600,root,root) %{_sysconfdir}/resman/resman.conf
 %config(noreplace) %attr(0600,root,root) %{_sysconfdir}/resman/cpu-points.map
 %config(noreplace) %attr(0600,root,root) %{_sysconfdir}/resman/io-weights.map
@@ -378,23 +393,29 @@ getent passwd resman-report >/dev/null ||
 %doc %{_docdir}/%{name}/dashboard-grafana-operations.json
 %doc %{_docdir}/%{name}/scripts/
 
-%files -n resman-report
-%license LICENSE
 %license third-party
 %{_bindir}/resman-report
 %{_unitdir}/resman-report.service
 %{_unitdir}/resman-report-auth.socket
 %{_unitdir}/resman-report-auth@.service
-%{_sysusersdir}/resman-report.conf
+%{_sysusersdir}/resman.conf
 %config(noreplace) %{_sysconfdir}/pam.d/resman-report
 %config(noreplace) %{_sysconfdir}/pam.d/resman-report-recheck
-%dir %{_sysconfdir}/resman-report
-%dir %attr(0750,root,resman-report) %{_sysconfdir}/resman-report/tls
+%verify(not mode) %dir %attr(0750,root,root) %{_sysconfdir}/resman/report
+%verify(not mode) %dir %attr(0750,root,root) %{_sysconfdir}/resman/report/tls
+%dir %{_prefix}/lib/resman
+%{_prefix}/lib/resman/setup-report-tls
 %{_mandir}/man8/resman-report.8.gz
-%dir %{_docdir}/resman-report
-%doc %{_docdir}/resman-report/NODE-REPORT.md
+%doc %{_docdir}/%{name}/NODE-REPORT.md
 
 %changelog
+* Mon Dec 28 2026 Francesco Defilippo <francesco@defilippo.org> - 1.45.0-2
+- Verify directory modes and report ACLs together during rpm verification.
+
+* Mon Dec 28 2026 Francesco Defilippo <francesco@defilippo.org> - 1.45.0-1
+- Include the disabled node report and migrate its TLS credentials.
+- Grant the resman service user read-only access to the report key with ACLs.
+
 * Sun Dec 27 2026 Francesco Defilippo <francesco@defilippo.org> - 1.44.1-1
 - Reconcile newly eligible CPU, RAM and I/O workloads and retry pending restores.
 - Release recovered limits before CPU reconciliation during blackout.

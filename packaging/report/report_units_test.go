@@ -28,7 +28,7 @@ func TestReportUnits(t *testing.T) {
 			{"Unit", "StartLimitIntervalSec", "0"},
 			{"Unit", "Wants", authSocket},
 			{"Service", "Type", "notify"},
-			{"Service", "User", "resman-report"},
+			{"Service", "User", "resman"},
 			{"Service", "ExecStart", "/usr/bin/resman-report serve"},
 			{"Service", "Restart", "on-failure"},
 			{"Service", "RestartSec", "10"},
@@ -36,7 +36,7 @@ func TestReportUnits(t *testing.T) {
 			{"Service", "CapabilityBoundingSet", ""},
 			{"Service", "NoNewPrivileges", "yes"},
 			{"Service", "ProtectSystem", "strict"},
-			{"Service", "InaccessiblePaths", "-/etc/resman -/var/lib/resman"},
+			{"Service", "InaccessiblePaths", "-/etc/resman/resman.conf -/etc/resman/cpu-points.map -/etc/resman/io-weights.map -/etc/resman/tls -/var/lib/resman"},
 			{"Service", "RestrictAddressFamilies", "AF_UNIX AF_INET AF_INET6"},
 			{"Service", "LimitNOFILE", "512"},
 			{"Service", "MemoryMax", "256M"},
@@ -44,7 +44,7 @@ func TestReportUnits(t *testing.T) {
 		{unit: authSocket, want: []directive{
 			{"Socket", "ListenStream", authcheck.SocketPath},
 			{"Socket", "Accept", "yes"},
-			{"Socket", "SocketUser", "resman-report"},
+			{"Socket", "SocketUser", "resman"},
 			{"Socket", "SocketMode", "0600"},
 			{"Socket", "MaxConnections", "8"},
 			{"Socket", "TriggerLimitIntervalSec", "0"},
@@ -156,7 +156,7 @@ func TestReportPAMFiles(t *testing.T) {
 // The RPM creates the account in a scriptlet, because the group must exist before the
 // files are unpacked, and Debian from the sysusers file. Both must create the same one.
 func TestReportSystemUser(t *testing.T) {
-	const want = `u resman-report - "ResMan report service"`
+	const want = `u resman - "ResMan report service"`
 	var lines []string
 	for line := range strings.Lines(readText(t, "resman-report.sysusers")) {
 		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
@@ -166,19 +166,10 @@ func TestReportSystemUser(t *testing.T) {
 	if !slices.Equal(lines, []string{want}) {
 		t.Errorf("sysusers lines = %q, want %q", lines, want)
 	}
-	spec := readText(t, "../rpm/resman.spec")
-	for _, required := range []string{
-		"groupadd -r resman-report",
-		`useradd -r -M -g resman-report -d / -s /sbin/nologin -c "ResMan report service" resman-report`,
-	} {
-		if !strings.Contains(spec, required) {
-			t.Errorf("the RPM spec lacks %q", required)
+	for _, script := range []string{"../rpm/resman.spec", "../deb/postinst"} {
+		if !strings.Contains(readText(t, script), "systemd-sysusers resman.conf") {
+			t.Errorf("%s does not create the report user", script)
 		}
-	}
-	_, sections, _ := strings.Cut(spec, "%package -n resman-report\n")
-	sections, _, _ = strings.Cut(sections, "%changelog")
-	if !strings.Contains(sections, "\n%pre -n resman-report\n") || strings.Contains(sections, "%if") {
-		t.Error("the account is not created before unpacking on every Enterprise Linux release")
 	}
 }
 

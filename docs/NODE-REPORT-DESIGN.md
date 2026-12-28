@@ -3,7 +3,7 @@
 Status: approved by the maintainer on 2026-12-26. The daemon serves the live state and
 the history on its report socket, `resman-report authenticate` checks one sign-in, and
 `resman-report serve` offers sign-in, sign-out and all pages with their CSV files over
-HTTPS. The `resman-report` RPM and DEB carry both, with their units and PAM files.
+HTTPS. The `resman` RPM and DEB carry both, with their units and PAM files.
 
 Statements marked **[proposal]** are design calls made by the author of this document and
 accepted with it, not requirements the maintainer stated first.
@@ -42,7 +42,7 @@ Anti-goals, any of which makes this a failure even if the pages work:
 
 - a fault, overload or compromise of the report affects enforcement;
 - the daemon process loads PAM modules or serves HTML;
-- hosts that do not want the report receive a new listener, dependency or package.
+- hosts that do not want the report receive a new listener.
 
 ## Approaches considered
 
@@ -55,7 +55,7 @@ Anti-goals, any of which makes this a failure even if the pages work:
 ## Processes and trust boundaries
 
 ```text
-browser --HTTPS--> resman-report.service           user resman-report, no capability
+browser --HTTPS--> resman-report.service           user resman, no capability
                      |            |
                      |            +--unix socket--> resman-report-auth@.service
                      |                              root, one short process per check, PAM
@@ -74,9 +74,8 @@ is the only binary linked with libpam. It uses `github.com/msteinert/pam/v2`
   `REPORT_ALLOWED_GROUPS` is not empty. It creates the directory itself, so early boot
   ordering is unaffected.
 - Authorisation uses kernel peer credentials (`SO_PEERCRED`), never socket mode alone.
-  UID 0 and the `resman-report` system user are accepted; any other peer is closed
-  before a request is read. The user is resolved when a connection arrives, because the
-  package may be installed after the daemon starts. The daemon has no `CAP_CHOWN`, so
+  UID 0 and the `resman` system user are accepted; any other peer is closed
+  before a request is read. The user is resolved when a connection arrives. The daemon has no `CAP_CHOWN`, so
   the design does not depend on changing socket ownership.
 - The protocol is HTTP/1.1 with JSON bodies, `GET` only, under `/v1/`. Request size,
   response size, row counts, concurrent connections and deadlines are bounded. At most
@@ -89,8 +88,8 @@ is the only binary linked with libpam. It uses `github.com/msteinert/pam/v2`
 
 ### Web service
 
-`resman-report serve` runs as the `resman-report` system user with an empty capability
-set and a strict systemd sandbox. It cannot read `/etc/resman`, the database or
+`resman-report serve` runs as the `resman` system user with an empty capability
+set and a strict systemd sandbox. It cannot read the daemon configuration, maps, database or
 `/etc/shadow`. The unit is ordered after `resman.service` but does not require it, start
 it or stop it.
 
@@ -117,7 +116,7 @@ of the others. Anyone who reaches the port can cause these messages.
 
 `resman-report-auth.socket` uses `Accept=yes`: systemd starts one
 `resman-report-auth@.service` instance per check, with a bounded number of concurrent
-instances. Only the `resman-report` user can connect. A PAM module that crashes or
+instances. Only the `resman` user can connect. A PAM module that crashes or
 hangs affects one check.
 
 A separate root component is necessary. From the `pam_unix` source, an unprivileged
@@ -176,8 +175,8 @@ processes over the report socket.
 | `REPORT_ALLOWED_GROUPS` | empty | dynamic | Comma-separated exact group names. Empty disables the report socket and admits nobody |
 | `REPORT_BIND_HOST` | `127.0.0.1` | restart-required | Listener address |
 | `REPORT_BIND_PORT` | `1975` | restart-required | Listener port, 1024 to 65535 |
-| `REPORT_TLS_CERT_FILE` | `/etc/resman-report/tls/server.crt` | restart-required | Certificate chain |
-| `REPORT_TLS_KEY_FILE` | `/etc/resman-report/tls/server.key` | restart-required | Private key, readable by the `resman-report` group |
+| `REPORT_TLS_CERT_FILE` | `/etc/resman/report/tls/server.crt` | restart-required | Certificate chain |
+| `REPORT_TLS_KEY_FILE` | `/etc/resman/report/tls/server.key` | restart-required | Private key, readable by the `resman` user through an ACL |
 
 Only the first key was requested; the other four are **[proposal]**. There is no
 separate enable flag: the group list plus the systemd unit state are sufficient.
@@ -189,8 +188,8 @@ separate enable flag: the group list plus the systemd unit state are sufficient.
   editor credential cannot decide who signs in **[proposal]**.
 - Changing a listener or TLS key requires restarting `resman`, then `resman-report`.
 - HTTPS is mandatory, loopback included, with TLS 1.2 or later. Missing or unreadable
-  TLS material stops `resman-report` with status 78. No certificate is generated
-  silently.
+  TLS material stops `resman-report` with status 78. Only the installer or its TLS helper
+  generates certificates.
 - History needs `METRICS_DB_ENABLED=true`, which stays `false` by default. When it is
   off, history pages say so and name the key.
 
@@ -470,37 +469,18 @@ data before the upgrade, and is a separate piece of work **[proposal]**.
   inheritance, history storage or injected indicator styles, in same-origin mode. It
   therefore needs neither `unsafe-eval` nor `unsafe-inline`.
 
-## Changes to repository rules
+## Packaging and Rule 22
 
-Rule 22 currently forbids a console executable, PAM service and HTML template in this
-repository and its packages. It is amended, not removed, in the first change of this
-branch. Its fourth clause becomes:
+One `resman` RPM or DEB supplies both executables, the systemd units, PAM policies,
+manual pages, the operator guide and third-party notices. The optional report
+starts only on request. The daemon executable and container image remain independent
+of the report and PAM. Rule 22 in [DEVELOPMENT.md](DEVELOPMENT.md) defines the
+import boundaries and the packaging tests enforce the installed layout.
 
-> This repository **MUST NOT** contain a multi-host or configuration-editing console, a
-> proprietary entitlement check or console-owned state. The only browser interface it
-> may ship is the optional read-only report of the local host. That report **MUST** run
-> outside the daemon process, **MUST NOT** expose any operation that changes
-> configuration, limits or history, and **MUST** be packaged separately. The daemon
-> binary, the `resman` RPM and DEB and the privileged container image **MUST NOT**
-> contain an HTML template, browser asset or PAM dependency.
-
-The matching Definition of Done entry changes with it. Rule 22 has no mechanical check
-today; this work adds one for the daemon's imports and for package contents.
-
-## Packaging
-
-- A new `resman-report` RPM and DEB, built from the same source with the same
-  `VERSION-RELEASE`, requires the identical `resman` version. The `resman` package gains
-  no dependency.
-- The RPM creates the group before it unpacks its files. On Enterprise Linux 10, rpm
-  itself would create it afterwards, and the TLS directory would belong to root.
-- It ships the binary, three systemd units, the `resman-report` system user, PAM service
-  files suited to Enterprise Linux and Debian, `/etc/resman-report/tls`, a manual page,
-  the operator guide and third-party notices.
-- Installation enables nothing. The operator sets the group key, provides a certificate
-  and enables the units; the documentation gives the exact procedure.
-- The container image does not include the report.
-- This is a new feature, so the release that carries it increments `MINOR`.
+The installer grants `resman` traversal of `/etc/resman` and read access to
+`/etc/resman/report/tls` with POSIX ACLs. The main configuration, maps, daemon TLS
+and database remain private. Setup preserves an existing certificate or generates
+a host-specific self-signed pair. See [NODE-REPORT.md](NODE-REPORT.md) for renewal.
 
 ## Verification
 

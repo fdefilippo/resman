@@ -11,7 +11,7 @@ func TestUpgradeGuideCoversBreakingContracts(t *testing.T) {
 	guide := readTextFile(t, filepath.Join(root, "docs/UPGRADING.md"))
 
 	required := []string{
-		"# Upgrading from ResMan 1.25.x through 1.44.0 to ResMan 1.44.1",
+		"# Upgrading from ResMan 1.25.x through 1.44.1 to ResMan 1.45.0",
 		"/etc/" + "resman.conf.rpmsave",
 		"/etc/" + "resman.conf.backup_*",
 		"/var/lib/resman/metrics.db",
@@ -85,7 +85,7 @@ func TestNodeReportGuideCoversItsContracts(t *testing.T) {
 			"`operation=recheck`",
 			"empty `REPORT_ALLOWED_GROUPS=`",
 		},
-		"docs/resman-report.8": {"/usr/share/doc/resman-report/NODE-REPORT.md", "members can read the private key"},
+		"docs/resman-report.8": {"/usr/share/doc/resman/NODE-REPORT.md", "/etc/resman/report/tls/server.key"},
 		"docs/UPGRADING.md":    {"Nothing changes until `REPORT_ALLOWED_GROUPS` names a group", "NODE-REPORT.md", "`man resman-report`"},
 		"README.md":            {"docs/NODE-REPORT.md"},
 	} {
@@ -111,15 +111,15 @@ func TestUpgradeGuideIsReferencedAndPackaged(t *testing.T) {
 		},
 		{
 			path:     "docs/resman.8",
-			required: []string{"/usr/share/doc/resman/UPGRADING.md", "Upgrade from 1.25.x through 1.44.0 to 1.44.1"},
+			required: []string{"/usr/share/doc/resman/UPGRADING.md", "Upgrade from 1.25.x through 1.44.1 to 1.45.0"},
 		},
 		{
 			path:     "packaging/deb/control.in",
-			required: []string{"Read /usr/share/doc/resman/UPGRADING.md before upgrading from 1.25.x through 1.44.0 to 1.44.1"},
+			required: []string{"Read /usr/share/doc/resman/UPGRADING.md before upgrading from 1.25.x through 1.44.1 to 1.45.0"},
 		},
 		{
 			path:     "packaging/rpm/resman.spec",
-			required: []string{"Read /usr/share/doc/resman/UPGRADING.md before upgrading from 1.25.x through 1.44.0 to 1.44.1"},
+			required: []string{"Read /usr/share/doc/resman/UPGRADING.md before upgrading from 1.25.x through 1.44.1 to 1.45.0"},
 		},
 		{
 			path: "packaging/deb/prepare-package.sh",

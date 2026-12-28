@@ -21,7 +21,7 @@ func newDebFixture(t *testing.T, script string) debFixture {
 	root := repositoryRoot(t)
 	dir := filepath.Join(t.TempDir(), "package")
 	// Any dynamic program will do: the scripts only derive its library packages.
-	command := exec.Command("sh", filepath.Join(root, script), "/bin/true", reportFixtureVersion, "7", runtime.GOARCH, dir)
+	command := exec.Command("sh", filepath.Join(root, script), "/bin/true", reportFixtureVersion, "7", runtime.GOARCH, dir, "/bin/true")
 	command.Dir = root
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("%s: %v\n%s", script, err, output)
@@ -51,56 +51,40 @@ func (f debFixture) verify(t *testing.T) (string, error) {
 	return string(output), err
 }
 
-// Rule 22: the layout check keeps the report and PAM out of the resman package.
-func TestPackageLayoutKeepsTheReportApart(t *testing.T) {
+func TestUnifiedPackageLayout(t *testing.T) {
 	for _, tool := range []string{"dpkg-deb", "dpkg-shlibdeps"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("%s is not installed", tool)
 		}
 	}
-	const (
-		daemon = "packaging/deb/prepare-package.sh"
-		report = "packaging/report/deb/prepare-package.sh"
-	)
 	tests := []struct {
-		name, script string
-		change       func(*testing.T, debFixture)
-		want         string // Empty: the package is accepted.
+		name   string
+		change func(*testing.T, debFixture)
+		want   string
 	}{
-		{name: "resman", script: daemon},
-		{name: "report", script: report},
-		{name: "resman with a report file", script: daemon, want: "contains the report", change: func(t *testing.T, f debFixture) {
-			if err := os.WriteFile(filepath.Join(f.dir, "usr/bin/resman-report"), nil, 0o755); err != nil {
+		{name: "complete"},
+		{name: "missing report", want: "/usr/bin/resman-report -rwxr-xr-x", change: func(t *testing.T, f debFixture) {
+			if err := os.Remove(filepath.Join(f.dir, "usr/bin/resman-report")); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{name: "resman with libpam", script: daemon, want: "depends on PAM", change: func(t *testing.T, f debFixture) {
-			f.replace(t, "DEBIAN/control", "Depends: ", "Depends: libpam0g (>= 1.1), ")
+		{name: "missing ACL support", want: "missing report dependency: acl", change: func(t *testing.T, f debFixture) {
+			f.replace(t, "DEBIAN/control", ", acl, ", ", ")
 		}},
-		{name: "report for a range of versions", script: report, want: "identical resman version", change: func(t *testing.T, f debFixture) {
-			f.replace(t, "DEBIAN/control", "resman (= ", "resman (>= ")
-		}},
-		{name: "report for another release", script: report, want: "identical resman version", change: func(t *testing.T, f debFixture) {
-			f.replace(t, "DEBIAN/control", "resman (= 9.9.9-7)", "resman (= 9.9.9-6)")
-		}},
-		{name: "report without its guide", script: report, want: "/usr/share/doc/resman-report/NODE-REPORT.md -rw-r--r--", change: func(t *testing.T, f debFixture) {
-			if err := os.Remove(filepath.Join(f.dir, "usr/share/doc/resman-report/NODE-REPORT.md")); err != nil {
+		{name: "readable TLS directory", want: "/etc/resman/report/tls drwx------", change: func(t *testing.T, f debFixture) {
+			if err := os.Chmod(filepath.Join(f.dir, "etc/resman/report/tls"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{name: "readable TLS directory", script: report, want: "/etc/resman-report/tls drwxr-x---", change: func(t *testing.T, f debFixture) {
-			if err := os.Chmod(filepath.Join(f.dir, "etc/resman-report/tls"), 0o755); err != nil {
+		{name: "shipped credentials", want: "/etc/resman/report/tls/", change: func(t *testing.T, f debFixture) {
+			if err := os.WriteFile(filepath.Join(f.dir, "etc/resman/report/tls/server.key"), nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{name: "TLS directory without its group", script: report, want: "does not give /etc/resman-report/tls to the resman-report group",
-			change: func(t *testing.T, f debFixture) {
-				f.replace(t, "DEBIAN/postinst", "chown root:resman-report", "chown root:root")
-			}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fixture := newDebFixture(t, tt.script)
+			fixture := newDebFixture(t, "packaging/deb/prepare-package.sh")
 			if tt.change != nil {
 				tt.change(t, fixture)
 			}
@@ -118,75 +102,30 @@ func TestPackageLayoutKeepsTheReportApart(t *testing.T) {
 	}
 }
 
-func TestReportRPMSubpackage(t *testing.T) {
+func TestUnifiedReportPackages(t *testing.T) {
 	spec, _, _ := strings.Cut(readTextFile(t, filepath.Join(repositoryRoot(t), "packaging/rpm/resman.spec")), "%changelog")
-	_, declaration, found := strings.Cut(spec, "%package -n resman-report\n")
-	if !found {
-		t.Fatal("the spec has no resman-report package")
-	}
-	declaration, _, _ = strings.Cut(declaration, "%description")
-	// The program contains MIT, BSD, Apache and 0BSD files; see collect-notices.sh.
-	if !strings.Contains(declaration, "\nLicense: GPLv3 and MIT and BSD and ASL 2.0 and 0BSD\n") {
-		t.Error("the License tag does not name every licence in the program")
-	}
-	if !strings.Contains(declaration, "Requires: %{name} = %{version}-%{release}\n") {
-		t.Error("resman-report does not require the identical version and release of resman")
-	}
-	_, files, found := strings.Cut(spec, "%files -n resman-report\n")
-	if !found {
-		t.Fatal("resman-report has no file list")
+	if strings.Contains(spec, "%package") || strings.Count(spec, "%files") != 1 {
+		t.Error("expected a single binary RPM")
 	}
 	for _, want := range []string{
-		"%dir %attr(0750,root,resman-report) %{_sysconfdir}/resman-report/tls",
+		"License: GPLv3 and MIT and BSD and ASL 2.0 and 0BSD",
+		"Obsoletes: resman-report < 1.45.0",
+		"%verifyscript",
+		"verify_report_acl /etc/resman 710 --x",
+		"verify_report_acl /etc/resman/report 750 r-x",
+		"verify_report_acl /etc/resman/report/tls 750 r-x",
+		"Provides: resman-report = %{version}-%{release}",
 		"%config(noreplace) %{_sysconfdir}/pam.d/resman-report\n",
 		"%config(noreplace) %{_sysconfdir}/pam.d/resman-report-recheck\n",
-		"%dir %{_docdir}/resman-report\n",
-		"%doc %{_docdir}/resman-report/NODE-REPORT.md\n",
 	} {
-		if !strings.Contains(files, want) {
-			t.Errorf("the file list lacks %q", want)
+		if !strings.Contains(spec, want) {
+			t.Errorf("missing RPM contract %q", want)
 		}
 	}
-	_, daemonFiles, _ := strings.Cut(spec, "%files\n")
-	daemonFiles, _, _ = strings.Cut(daemonFiles, "%files -n")
-	if strings.Contains(daemonFiles, "report") {
-		t.Error("the resman package lists a file of the report")
-	}
-}
-
-// apt removes resman-report when it gets a new resman alone, because the report requires
-// the identical version.
-func TestDebInstallKeepsAnInstalledReport(t *testing.T) {
-	root := repositoryRoot(t)
-	for _, tt := range []struct {
-		name, state string
-		report      bool
-	}{
-		{name: "installed", state: "echo installed", report: true},
-		{name: "removed but not purged", state: "echo config-files"},
-		{name: "never installed", state: "exit 1"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			bin := t.TempDir()
-			for name, body := range map[string]string{"dpkg-query": tt.state, "sudo": `echo "run: $*"`} {
-				if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			// --old-file: the packages are not built again.
-			cmd := exec.Command("make", "--no-print-directory", "--old-file=deb", "deb-install", "DEB_ARCH=amd64", "DEB_BUILD_DIR=/packages")
-			cmd.Dir = root
-			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
-			output, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("make deb-install: %v\n%s", err, output)
-			}
-			if !strings.Contains(string(output), "run: apt-get install -y /packages/resman_") {
-				t.Fatalf("resman is not installed:\n%s", output)
-			}
-			if got := strings.Contains(string(output), " /packages/resman-report_"); got != tt.report {
-				t.Errorf("installs the report = %v, want %v:\n%s", got, tt.report, output)
-			}
-		})
+	control := readTextFile(t, filepath.Join(repositoryRoot(t), "packaging/deb/control.in"))
+	for _, field := range []string{"Breaks: resman-report (<< 1.45.0)", "Replaces: resman-report (<< 1.45.0)", "Provides: resman-report (= @VERSION@)"} {
+		if !strings.Contains(control, field) {
+			t.Errorf("missing Debian contract %q", field)
+		}
 	}
 }

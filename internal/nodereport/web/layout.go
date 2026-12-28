@@ -83,7 +83,7 @@ func errorMessage(err error) *message {
 	switch {
 	case errors.Is(err, reportapi.ErrProtocolMismatch):
 		return &message{Problem: true, Title: "ResMan has another version",
-			Text: "The resman service and this report do not understand each other, usually after an update. Restart resman first, then resman-report. If that does not help, install both packages in the same version."}
+			Text: "The resman service and this report do not understand each other, usually after an update. Restart resman first, then resman-report. If that does not help, reinstall the resman package."}
 	case errors.Is(err, errDatabaseClosed):
 		return &message{Problem: true, Title: "The history cannot be read", Text: "The resman service could not open the metrics database when it started. Its log has the reason."}
 	case errors.Is(err, reportapi.ErrHistoryDisabled):

@@ -1,6 +1,10 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: resman
 Source: https://github.com/fdefilippo/resman
+Comment: The program contains files and libraries of other authors. Their names,
+ versions, origins and complete licences are in the directory
+ /usr/share/doc/resman/third-party: "assets" has those of the files sent to
+ browsers, and "go-modules" those of the Go libraries.
 
 Files: *
 Copyright: 2026 Francesco Defilippo

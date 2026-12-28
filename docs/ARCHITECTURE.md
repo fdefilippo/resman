@@ -48,14 +48,14 @@ deadline and never change the outcome of applied enforcement.
 
 ## Node report
 
-The optional `resman-report` package shows the state and the history of one host in a
+The included `resman-report` service shows the state and the history of one host in a
 browser. It runs outside the daemon, in two other processes:
 
 - `resman-report.service` serves HTTPS as a user without privileges;
 - `resman-report-auth@.service` checks one account through PAM, as root, and ends.
 
 Both read the daemon through the Unix socket `/run/resman-report/daemon.sock`, which answers
-only UID 0 and the user `resman-report`. The daemon opens it only while
+only UID 0 and the user `resman`. The daemon opens it only while
 `REPORT_ALLOWED_GROUPS` names a group. The socket has no operation that changes
 configuration, limits or history. A failure of the report or of its socket does not affect
 enforcement, and a request never starts a decision sample. See the
@@ -176,7 +176,7 @@ The CPU Points map is a separate strict text contract. Its first physical line i
 `username=points` records. The entire username is passed to NSS without escaping or
 normalization, so dotted identities such as `john.smith` are direct keys. The package
 installs `/etc/resman/cpu-points.map` as a root-owned regular mode-`0600` file below
-the private mode-`0700` configuration directory. Unsafe files or ancestors reject the
+the private configuration directory with a traversal ACL for the report user. Unsafe files or ancestors reject the
 complete composite configuration epoch.
 
 Active class changes reconcile weights in place without moving processes or changing
