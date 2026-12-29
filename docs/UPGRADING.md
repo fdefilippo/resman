@@ -1,9 +1,9 @@
-# Upgrading from ResMan 1.25.x through 1.47.2 to ResMan 1.47.3
+# Upgrading from ResMan 1.25.x through 1.47.3 to ResMan 1.47.4
 
 Current metrics schema: 12. Schemas 7 through 11 migrate through transactional, versioned steps.
 
-This guide applies when moving from any ResMan release from 1.25.x through 1.47.2 to
-ResMan 1.47.3. This guide covers the post-1.25.1 audit remediation, the CPU Points
+This guide applies when moving from any ResMan release from 1.25.x through 1.47.3 to
+ResMan 1.47.4. This guide covers the post-1.25.1 audit remediation, the CPU Points
 cutover and systemd-native enforcement, and intentionally breaks
 incorrect or ambiguous contracts. The CPU Points cutover itself moved installations
 from releases through 1.30.8 to ResMan 1.31.1; version 1.32.0 suspended migration
@@ -38,6 +38,16 @@ and restores them before readiness.
 Read this document before installing the new package. Complete the required actions
 while ResMan is stopped; otherwise the service can correctly refuse startup before the
 operator-authored configuration has been recovered.
+
+## Decisions of the report (1.47.4)
+
+The Decisions page of the report has one row for each change of state, no longer one for each
+control cycle. Its CSV file has the same rows, with two new columns: `first_finished_at` comes
+first and `cycles` third. Adapt programs that read the columns by position or expect a row for
+every cycle. The metrics database and the MCP history still have every cycle.
+
+No configuration edit is required. The upgrade restarts a running report, which ends its
+sessions. See [the guide](NODE-REPORT.md#when-the-decisions-changed).
 
 ## Report access through NSS groups (1.47.3)
 

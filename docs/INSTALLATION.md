@@ -27,7 +27,7 @@ make rpm
 
 # Native Debian/Ubuntu packages (amd64 or arm64)
 make deb
-# Creates build/deb/resman_1.47.3-1_<architecture>.deb
+# Creates build/deb/resman_1.47.4-1_<architecture>.deb
 
 # All packages
 make all-with-packages

@@ -117,6 +117,8 @@ the published 1.47.2-1 to 1.47.3-1 on 2026-12-29. The result is PASS: 30 scenari
 Linux 8, 9 and 10 and Debian 12, in 2,438 seconds with the images built in the same run. `host.txt`
 has the kernel, the cgroup setup and the limits of the guests.
 
+Version 1.47.4 changes only which rows the Decisions page lists. The campaign was not repeated for it.
+
 `request.txt` has the digests of the packages, of the base images and of the harness. The packages
 1.47.3-1 were built before the release, from the `revision` that it names. The release builds its own
 from the tag, so their digests differ.
