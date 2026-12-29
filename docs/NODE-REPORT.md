@@ -182,7 +182,7 @@ of the people who use the report.
   waiting browser usually gets its page after some seconds. Whoever can reach the port can
   also occupy the connections; those that are open and in use go on working.
 - **No proxy.** The report ignores headers such as `X-Forwarded-For`. Behind a proxy, all
-  users would have the address of the proxy, in the log, in the PAM rules and in the count of
+  users would have the address of the proxy, in the log, in the rules of PAM and in the count of
   failed sign-ins.
 - **Browsers.** A browser that does not send the header `Sec-Fetch-Site`, such as Safari
   before 16.4, cannot sign in. The page then says that the request did not come from this
@@ -208,64 +208,62 @@ host, such as `pam_faillock`, apply in addition and can lock the account.
 A session ends after 15 minutes without use, and after 8 hours at the latest. The automatic
 refresh of a page does not count as use.
 
-While a session is in use, the service checks the account again every 5 minutes. To end the
-session of a user at the next check, expire the account or remove it from the group:
+While a session is in use, the service reads the groups of the account again every 5 minutes.
+To end the session of a user at the next check, and to prevent a new one, remove the account
+from the group:
 
 ```bash
-sudo chage -E 0 alice
 sudo gpasswd -d alice resman-viewers
 ```
 
 - Locking the password with `usermod -L` or `passwd -l` prevents a new sign-in, but does
   **not** end a session.
+- Expiring the account with `chage -E 0` does neither. See [Who may sign in](#who-may-sign-in).
 - These commands are for local accounts. Change an account of a directory service there.
   SSSD can go on giving the old group membership from its cache, for up to 90 minutes with
   its default settings, so the session can last longer. `sss_cache -u USER` tells SSSD to ask
   again.
 - To end all sessions at once, restart `resman-report`.
-- If the check cannot be completed, for example because the directory service does not
-  answer, the session goes on until 30 minutes after the last successful check.
+- If the check cannot be completed, for example because ResMan does not answer, the session
+  goes on until 30 minutes after the last successful check. The name service does not always
+  tell an outage from an unknown account or group: while SSSD is stopped, a check can also
+  end the session of a directory account.
 
-## PAM
+## Who may sign in
 
-At sign-in, PAM verifies the password and applies the host's account restrictions
-in the same transaction. The five-minute check repeats the account step without
-asking for a password. Both operations require approval from the host.
+Two questions decide, and each has one source:
 
-ResMan rejects UID 0 before PAM if NSS recognizes the name. After PAM succeeds,
-ResMan looks up the account name returned by PAM, rejects UID 0 again and reads
+- **Is the password right?** PAM answers, only at sign-in.
+- **Is the account in an allowed group?** The name service (NSS) answers, at sign-in and again
+  every 5 minutes. Nothing else authorizes.
+
+ResMan rejects UID 0 before PAM if NSS recognizes the name. After PAM has accepted the
+password, ResMan looks up the account name returned by PAM, rejects UID 0 again and reads
 the primary and supplementary groups through NSS. It compares their numeric GIDs
 with the GIDs of the names in `REPORT_ALLOWED_GROUPS`. One match is sufficient.
 An empty member list from `getent group GROUP` can still be consistent with
 primary membership. Check `id -G USER` and the GID from `getent group GROUP`.
 
-The report uses two PAM services:
+The PAM service is `resman-report`, in `/etc/pam.d/resman-report`. It includes the common
+authentication rules of the host: `password-auth` on Enterprise Linux, `common-auth` on Debian.
 
-| Service | When | File |
-|---|---|---|
-| `resman-report` | Sign-in | Includes the common rules of the host: `password-auth` on Enterprise Linux, `common-auth` and `common-account` on Debian |
-| `resman-report-recheck` | Repeated check during a session | Names its modules, without the common rules |
+ResMan does not run the **account rules** of PAM, the lines that begin with `account`. SSSD, for
+example, can admit only the services that its rules name, and would refuse every user of the
+report. The report therefore needs no entry in `ad_gpo_map_*`, `simple_allow_*`, an HBAC rule of
+FreeIPA or `/etc/security/access.conf`, and these do not restrict it either:
 
-Rules that name PAM services must allow **both**. If they allow only the first, users can sign
-in, but are signed out after 5 minutes.
+- An account that the host keeps out of other services can sign in to the report if it is in an
+  allowed group and its password is right. Choose the groups accordingly.
+- An expired local account (`chage -E`) or an expired local password does not prevent a sign-in.
+  Remove the account from the group, or lock its password. A directory service can refuse a
+  disabled or expired account while it verifies the password; that depends on the service.
+- `pam_faillock` counts failures and locks the account as elsewhere, but on Enterprise Linux it
+  clears the count in the account rules. A successful sign-in to the report does not clear it;
+  one to another service does, and so does `faillock --user USER --reset`.
 
-- **SSSD with Active Directory** and enforced group policies denies PAM services that it does
-  not know. Add both in the domain section of `sssd.conf`, for example:
-
-  ```ini
-  ad_gpo_map_network = +resman-report, +resman-report-recheck
-  ```
-
-- **FreeIPA**: define both as HBAC services and add them to the rule that admits the users.
-
-Other account rules of the host, such as `pam_access`, decide only at sign-in. To apply one
-to the repeated check too, add `account required MODULE` before the first line of
-`/etc/pam.d/resman-report-recheck`.
-
-Whoever changes these files is responsible for the result, because they decide who gets in. In
-the file of the repeated check, never include the common rules or `pam_faillock`, because the
-check would clear the count of failed sign-ins every few minutes. Add only modules that
-restrict. An upgrade does not replace a changed file, unless you agree when `dpkg` asks.
+Whoever changes `/etc/pam.d/resman-report` is responsible for the result, because it decides
+which passwords are right. Its `account` lines have no effect. An upgrade does not replace a
+changed file, unless you agree when `dpkg` asks.
 
 A sign-in asks for one password. A second factor that needs another question does not work.
 
@@ -308,7 +306,7 @@ journalctl -u resman-report.service -u 'resman-report-auth@*'
 | `Report access checked`, `outcome=unavailable` | The check could not be completed. `reason` names PAM, the name service or ResMan |
 | `Sign-in unavailable` | The same from the side of the web service, or `resman-report-auth.socket` is not started, or too many people sign in at once. The field `error` names the cause, or the unit whose journal has it |
 | `Sign-in throttled` | Too many failures of the account or from its address. Wait |
-| `Session ended` | `reason` tells why. If it is only `the account was refused`, the line `Report access checked` with `operation=recheck` has the cause. If this always comes 5 minutes after the sign-in, a rule does not allow `resman-report-recheck` |
+| `Session ended` | `reason` tells why. If it is only `the account was refused`, the line `Report access checked` with `operation=recheck` has the cause |
 | `Session check unavailable` | The repeated check of a user who is signed in could not be completed. The session goes on, until 30 minutes after the last successful check. The line `Report access checked` tells why. If there is none, no check ran, and the field `error` of this line has the cause |
 | `ResMan is not reachable` | `resman` has stopped, or `REPORT_ALLOWED_GROUPS` is now empty. The pages come back by themselves |
 | `http: TLS handshake error`, or an `http2:` error of a connection | A browser or a scanner broke off, or does not accept the certificate. There is one such line a minute at most; `omitted_since_last` counts the others |
@@ -318,8 +316,7 @@ receives this detail.
 
 | Stage | What to check |
 |---|---|
-| `pam_auth` | Password authentication and prompts at sign-in |
-| `pam_account` | Account restrictions, expiration and service-specific rules. For a login, the password step already succeeded. Changing the allowed groups cannot resolve this refusal |
+| `pam_auth` | Password authentication and prompts at sign-in. |
 | `pam` | PAM setup, account name or transaction errors |
 | `nss_identity` | Initial user lookup and UID 0 exclusion |
 | `nss_profile` | Canonical account lookup, UID 0 exclusion and group membership retrieval |

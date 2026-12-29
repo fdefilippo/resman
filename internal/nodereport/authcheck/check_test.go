@@ -22,7 +22,6 @@ type fakePAM struct {
 	canonical map[string]string
 	err       error
 	logins    int
-	rechecks  int
 	remote    string
 	hang      chan struct{}
 }
@@ -33,16 +32,6 @@ func (f *fakePAM) Login(username, password, remote string) (string, error) {
 	if password != testPassword {
 		return "", fmt.Errorf("%w: authenticate", ErrRefused)
 	}
-	return f.finish(username)
-}
-
-func (f *fakePAM) Recheck(username, remote string) (string, error) {
-	f.rechecks++
-	f.remote = remote
-	return f.finish(username)
-}
-
-func (f *fakePAM) finish(username string) (string, error) {
 	if f.hang != nil {
 		<-f.hang
 	}
@@ -118,8 +107,14 @@ func TestChecker(t *testing.T) {
 		{name: "supplementary group", request: login("anna"), allowed: []string{"operators"}, want: OutcomeAccepted, username: "anna", pamCalls: 1},
 		{name: "primary group", request: login("bruno"), allowed: []string{"bruno"}, want: OutcomeAccepted, username: "bruno", pamCalls: 1},
 		{name: "second name of the same GID", request: login("anna"), allowed: []string{"operators-alias"}, want: OutcomeAccepted, username: "anna", pamCalls: 1},
-		{name: "recheck", request: recheck("anna"), allowed: []string{"operators"},
-			want: OutcomeAccepted, username: "anna", pamCalls: 1},
+		{name: "recheck", request: recheck("anna"), allowed: []string{"operators"}, want: OutcomeAccepted, username: "anna"},
+		{name: "recheck of a primary group", request: recheck("bruno"), allowed: []string{"bruno"}, want: OutcomeAccepted, username: "bruno"},
+		{name: "recheck does not ask PAM", request: recheck("anna"), allowed: []string{"operators"},
+			pam: fakePAM{err: ErrRefused}, want: OutcomeAccepted, username: "anna"},
+		{name: "recheck without a common group", request: recheck("anna"), allowed: []string{"auditors"}, want: OutcomeRefused, reason: "no allowed group"},
+		{name: "recheck of a removed account", request: recheck("ghost"), allowed: []string{"operators"}, want: OutcomeRefused, reason: "unknown"},
+		{name: "recheck during an outage", request: recheck("anna"), allowed: []string{"operators"},
+			failed: map[string]error{"anna": outage}, want: OutcomeUnavailable, reason: "did not answer"},
 		{name: "canonical name", request: login("ANNA@example.org"), allowed: []string{"operators"},
 			pam: fakePAM{canonical: map[string]string{"ANNA@example.org": "anna"}}, want: OutcomeAccepted, username: "anna", pamCalls: 1},
 		{name: "unknown allowed group beside a match", request: login("anna"), allowed: []string{"missing one", "operators"},
@@ -127,9 +122,7 @@ func TestChecker(t *testing.T) {
 
 		{name: "wrong password", request: Request{Operation: OperationLogin, Username: "anna", Password: "wrong", RemoteAddress: "192.0.2.7"},
 			allowed: []string{"operators"}, want: OutcomeRefused, reason: "authenticate", pamCalls: 1},
-		{name: "account refused", request: login("anna"), allowed: []string{"operators"},
-			pam: fakePAM{err: fmt.Errorf("%w: account expired", ErrRefused)}, want: OutcomeRefused, reason: "account expired", pamCalls: 1},
-		{name: "primary membership cannot override PAM on recheck", request: recheck("bruno"), allowed: []string{"bruno"},
+		{name: "membership cannot replace the password", request: login("bruno"), allowed: []string{"bruno"},
 			pam: fakePAM{err: ErrRefused}, want: OutcomeRefused, reason: ErrRefused.Error(), pamCalls: 1},
 		{name: "no common group", request: login("anna"), allowed: []string{"auditors", "bruno"}, want: OutcomeRefused, reason: "no allowed group", pamCalls: 1},
 		{name: "only an unknown group", request: login("anna"), allowed: []string{"missing"}, want: OutcomeRefused, reason: `"missing"`, pamCalls: 1},
@@ -192,14 +185,11 @@ func TestChecker(t *testing.T) {
 			if reason == "" || !strings.Contains(reason, tt.reason) || strings.Contains(reason, testPassword) {
 				t.Errorf("reason = %q, want it to contain %q and no password", reason, tt.reason)
 			}
-			if calls := tt.pam.logins + tt.pam.rechecks; calls != tt.pamCalls {
-				t.Errorf("PAM was called %d times, want %d", calls, tt.pamCalls)
+			if tt.pam.logins != tt.pamCalls {
+				t.Errorf("PAM was called %d times, want %d", tt.pam.logins, tt.pamCalls)
 			}
 			if tt.pamCalls > 0 && tt.pam.remote != tt.request.RemoteAddress {
 				t.Errorf("PAM received the address %q, want %q", tt.pam.remote, tt.request.RemoteAddress)
-			}
-			if tt.request.Operation == OperationRecheck && tt.pam.logins > 0 {
-				t.Error("a recheck used the login service")
 			}
 		})
 	}

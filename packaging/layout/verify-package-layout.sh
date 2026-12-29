@@ -131,7 +131,6 @@ verify_report() {
 	assert_entry '/usr/lib/systemd/system/resman-report-auth@.service' '-rw-r--r--' 'root/root' "$listing"
 	assert_entry '/usr/lib/sysusers.d/resman.conf' '-rw-r--r--' 'root/root' "$listing"
 	assert_entry '/etc/pam.d/resman-report' '-rw-r--r--' 'root/root' "$listing"
-	assert_entry '/etc/pam.d/resman-report-recheck' '-rw-r--r--' 'root/root' "$listing"
 	assert_entry '/etc/resman/report' "$report_mode" 'root/root' "$listing"
 	assert_entry '/etc/resman/report/tls' "$report_mode" 'root/root' "$listing"
 	assert_absent_prefix '/etc/resman/report/tls/' "$paths"

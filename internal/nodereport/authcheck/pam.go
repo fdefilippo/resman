@@ -9,12 +9,7 @@ import (
 	"github.com/msteinert/pam/v2"
 )
 
-// PAM services. The recheck has its own, because pam_faillock can clear its
-// failure count during account management.
-const (
-	loginService   = "resman-report"
-	recheckService = "resman-report-recheck"
-)
+const pamService = "resman-report"
 
 // systemPAM runs the PAM library of this host.
 type systemPAM struct {
@@ -33,14 +28,6 @@ type pamFailure struct {
 func (e *pamFailure) Error() string { return e.cause.Error() }
 func (e *pamFailure) Unwrap() error { return e.cause }
 
-func (p systemPAM) Login(username, password, remote string) (string, error) {
-	return p.run(loginService, username, remote, &conversation{password: &password})
-}
-
-func (p systemPAM) Recheck(username, remote string) (string, error) {
-	return p.run(recheckService, username, remote, &conversation{})
-}
-
 func (c *conversation) authenticate(t *pam.Transaction) error {
 	if err := c.verdict("authentication", t.Authenticate(pam.DisallowNullAuthtok)); err != nil {
 		return err
@@ -53,18 +40,20 @@ func (c *conversation) authenticate(t *pam.Transaction) error {
 	return nil
 }
 
-// run keeps credential and account checks in one PAM transaction. Both login
-// and recheck must pass the host's account policy before NSS profiling.
-func (p systemPAM) run(service, username, remote string, conv *conversation) (canonical string, err error) {
+// Login verifies the password and nothing else. It does not run the account
+// phase of PAM: its rules often admit only named services, as those of SSSD do,
+// and then refuse every user of the report. NSS groups decide instead.
+func (p systemPAM) Login(username, password, remote string) (canonical string, err error) {
+	conv := &conversation{password: &password}
 	// A module may keep state of the calling thread between two steps.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
 	var transaction *pam.Transaction
 	if p.confDir == "" {
-		transaction, err = pam.Start(service, username, conv)
+		transaction, err = pam.Start(pamService, username, conv)
 	} else {
-		transaction, err = pam.StartConfDir(service, username, conv, p.confDir)
+		transaction, err = pam.StartConfDir(pamService, username, conv, p.confDir)
 	}
 	if err != nil {
 		return "", classify("start", err)
@@ -77,13 +66,8 @@ func (p systemPAM) run(service, username, remote string, conv *conversation) (ca
 	if err := conv.verdict("set the remote host", transaction.SetItem(pam.Rhost, remote)); err != nil {
 		return "", err
 	}
-	if service != recheckService {
-		if err := conv.authenticate(transaction); err != nil {
-			return "", &pamFailure{stagePAMAuth, err}
-		}
-	}
-	if err := conv.verdict("account management", transaction.AcctMgmt(pam.DisallowNullAuthtok)); err != nil {
-		return "", &pamFailure{stagePAMAccount, err}
+	if err := conv.authenticate(transaction); err != nil {
+		return "", &pamFailure{stagePAMAuth, err}
 	}
 	canonical, err = transaction.GetItem(pam.User)
 	return canonical, classify("read the account name", err)

@@ -124,7 +124,6 @@ func TestServeAccessStages(t *testing.T) {
 		want      Outcome
 	}{
 		{"wrong password", &pamFailure{stagePAMAuth, ErrRefused}, "operators", "", "pam_auth", OutcomeRefused},
-		{"account denied", &pamFailure{stagePAMAccount, ErrRefused}, "operators", "", "pam_account", OutcomeRefused},
 		{"unknown profile", nil, "operators", "absent", "nss_profile", OutcomeRefused},
 		{"unknown group", nil, "missing", "anna", "nss_groups", OutcomeRefused},
 		{"nonmember", nil, "auditors", "anna", "report_groups", OutcomeRefused},
@@ -199,7 +198,7 @@ func TestServeAnswersWithinItsBound(t *testing.T) {
 				pam := &fakePAM{hang: make(chan struct{})}
 				defer close(pam.hang)
 				if tt.hang {
-					input = strings.NewReader(requestLine(t, Request{Operation: OperationRecheck, Username: "anna", RemoteAddress: "192.0.2.7"}))
+					input = strings.NewReader(requestLine(t, Request{Operation: OperationLogin, Username: "anna", Password: testPassword, RemoteAddress: "192.0.2.7"}))
 				}
 				var output, logged bytes.Buffer
 				start := time.Now()

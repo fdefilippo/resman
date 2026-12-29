@@ -34,7 +34,6 @@ func TestConversation(t *testing.T) {
 		{name: "unknown style", password: &password, refused: true, messages: []message{{style: pam.Style(99), fails: true}}},
 		{name: "messages are ignored", password: &password,
 			messages: []message{{style: pam.TextInfo}, {style: pam.ErrorMsg}, {style: pam.PromptEchoOff, want: password}, {style: pam.TextInfo}}},
-		{name: "a recheck has no password", refused: true, messages: []message{{style: pam.PromptEchoOff, fails: true}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -102,7 +101,6 @@ static int act(pam_handle_t *pamh, int argc, const char **argv) {
 	return PAM_SUCCESS;
 }
 int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv) { return act(pamh, argc, argv); }
-int pam_sm_acct_mgmt(pam_handle_t *pamh, int flags, int argc, const char **argv) { return act(pamh, argc, argv); }
 int pam_sm_setcred(pam_handle_t *pamh, int flags, int argc, const char **argv) { return PAM_SUCCESS; }
 `
 	input, module := filepath.Join(directory, "module.c"), filepath.Join(directory, "module.so")
@@ -132,73 +130,45 @@ func TestRealPAM(t *testing.T) {
 	// Any pam_exec failure is a system error, so the denial comes from pam_deny.
 	verify := "auth [success=1 default=ignore] pam_exec.so quiet expose_authtok " + script +
 		"\nauth requisite pam_deny.so\nauth required pam_permit.so\n"
-	const permitted = "account required pam_permit.so\n"
-	origin := filepath.Join(directory, "origin")
-	if err := os.WriteFile(origin, []byte("#!/bin/sh\n[ \"$PAM_RHOST\" = 192.0.2.7 ] && [ \"$PAM_TYPE\" = account ]\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	fromOrigin := "account [success=1 default=ignore] pam_exec.so quiet " + origin +
-		"\naccount requisite pam_deny.so\naccount required pam_permit.so\n"
 	module := buildTestModule(t, directory)
 	const missing = "/nonexistent/pam_resman_absent.so"
 
 	const refused, failed = "refused", "failed"
 	tests := []struct {
 		name      string
-		login     string // Service file; the recheck runs when it is empty.
-		recheck   string
+		service   string // Service file.
 		username  string
 		password  string
 		canonical string // The user name when empty.
-		remote    string // 192.0.2.7 when empty.
 		want      string
 		wantStage checkStage
 	}{
-		{name: "password and address reach the module", login: verify + permitted, username: "anna", password: testPassword},
-		{name: "wrong password", wantStage: stagePAMAuth, login: verify + permitted, username: "anna", password: "wrong", want: refused},
-		{name: "later modules reuse the password", login: verify + verify + permitted, username: "anna", password: testPassword},
-		{name: "denied authentication", login: "auth required pam_deny.so\n" + permitted, username: "anna", password: testPassword, want: refused},
-		{name: "denied account", wantStage: stagePAMAccount, login: verify + "account required pam_deny.so\n", username: "anna", password: testPassword, want: refused},
-		{name: "expired password", login: verify + "account required pam_debug.so acct=new_authtok_reqd\n", username: "anna", password: testPassword, want: refused},
-		{name: "directory outage", wantStage: stagePAMAuth, login: "auth required pam_debug.so auth=authinfo_unavail\n" + permitted, username: "anna", password: testPassword, want: failed},
-		{name: "module failure", login: "auth required pam_exec.so quiet expose_authtok " + script + "\n" + permitted, username: "anna", password: "wrong", want: failed},
-		{name: "account system error", wantStage: stagePAMAccount, login: verify + "account required pam_debug.so acct=system_err\n", username: "anna", password: testPassword, want: failed},
-		{name: "visible question", login: "auth required pam_permit.so\n" + permitted, password: testPassword, want: refused},
-		{name: "ignored visible question", login: verify + "auth required " + module + " visible\n" + permitted, username: "anna", password: testPassword, want: refused},
-		{name: "ignored second hidden question", login: verify + "auth required " + module + " hidden\n" + permitted, username: "anna", password: testPassword, want: refused},
-		{name: "question during a recheck", recheck: "account required " + module + " hidden\n", username: "anna", want: refused},
-		{name: "module renames the account", login: verify + "auth required " + module + " rename\n" + permitted, username: "ANNA", password: testPassword, canonical: "anna"},
-		{name: "success without a question", login: "auth required pam_permit.so\n" + permitted, username: "anna", password: testPassword, want: refused},
-		{name: "missing authentication module", login: "auth required " + missing + "\n" + permitted, username: "anna", password: testPassword, want: failed},
-		{name: "missing account module", login: verify + "account required " + missing + "\n", username: "anna", password: testPassword, want: failed},
-		{name: "recheck", recheck: permitted, username: "anna"},
-		{name: "recheck from the allowed origin", recheck: fromOrigin, username: "anna"},
-		{name: "recheck from another origin", recheck: fromOrigin, username: "anna", remote: "198.51.100.1", want: refused},
-		{name: "recheck renames the account", recheck: "account required " + module + " rename\n", username: "ANNA", canonical: "anna"},
-		{name: "recheck with a missing module", recheck: "account required " + missing + "\n", username: "anna", want: failed},
-		{name: "recheck ignores authentication", recheck: "auth required pam_deny.so\n" + permitted, username: "anna"},
-		{name: "recheck denied", wantStage: stagePAMAccount, recheck: "account required pam_deny.so\n", username: "anna", want: refused},
-		{name: "recheck outage", wantStage: stagePAMAccount, recheck: "account required pam_debug.so acct=authinfo_unavail\n", username: "anna", want: failed},
+		{name: "password and address reach the module", service: verify, username: "anna", password: testPassword},
+		{name: "wrong password", wantStage: stagePAMAuth, service: verify, username: "anna", password: "wrong", want: refused},
+		{name: "later modules reuse the password", service: verify + verify, username: "anna", password: testPassword},
+		// The account rules of the host do not decide: SSSD, for example, denies every
+		// service that its access rules do not name.
+		{name: "account rules deny", service: verify + "account required pam_deny.so\n", username: "anna", password: testPassword},
+		{name: "account rules cannot admit", wantStage: stagePAMAuth, service: verify + "account sufficient pam_permit.so\n", username: "anna", password: "wrong", want: refused},
+		{name: "account rules fail", service: verify + "account required pam_debug.so acct=system_err\n", username: "anna", password: testPassword},
+		{name: "denied authentication", service: "auth required pam_deny.so\n", username: "anna", password: testPassword, want: refused},
+		{name: "directory outage", wantStage: stagePAMAuth, service: "auth required pam_debug.so auth=authinfo_unavail\n", username: "anna", password: testPassword, want: failed},
+		{name: "module failure", service: "auth required pam_exec.so quiet expose_authtok " + script + "\n", username: "anna", password: "wrong", want: failed},
+		{name: "visible question", service: "auth required pam_permit.so\n", password: testPassword, want: refused},
+		{name: "ignored visible question", service: verify + "auth required " + module + " visible\n", username: "anna", password: testPassword, want: refused},
+		{name: "ignored second hidden question", service: verify + "auth required " + module + " hidden\n", username: "anna", password: testPassword, want: refused},
+		{name: "module renames the account", service: verify + "auth required " + module + " rename\n", username: "ANNA", password: testPassword, canonical: "anna"},
+		{name: "success without a question", service: "auth required pam_permit.so\n", username: "anna", password: testPassword, want: refused},
+		{name: "missing authentication module", service: "auth required " + missing + "\n", username: "anna", password: testPassword, want: failed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			services := t.TempDir()
-			service, text := "resman-report", tt.login
-			if tt.login == "" {
-				service, text = "resman-report-recheck", tt.recheck
-			}
-			if err := os.WriteFile(filepath.Join(services, service), []byte(text), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(services, "resman-report"), []byte(tt.service), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			p := systemPAM{confDir: services}
-			remote, wantName := cmp.Or(tt.remote, "192.0.2.7"), cmp.Or(tt.canonical, tt.username)
-			var canonical string
-			var err error
-			if tt.login != "" {
-				canonical, err = p.Login(tt.username, tt.password, remote)
-			} else {
-				canonical, err = p.Recheck(tt.username, remote)
-			}
+			wantName := cmp.Or(tt.canonical, tt.username)
+			canonical, err := systemPAM{confDir: services}.Login(tt.username, tt.password, "192.0.2.7")
 			got := ""
 			if err != nil {
 				got = failed

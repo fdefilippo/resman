@@ -241,8 +241,7 @@ install -m 644 packaging/report/resman-report.service packaging/report/resman-re
     packaging/report/resman-report-auth@.service %{buildroot}/%{_unitdir}/
 install -D -m 644 packaging/report/resman-report.sysusers %{buildroot}%{_sysusersdir}/resman.conf
 install -d %{buildroot}%{_sysconfdir}/pam.d
-install -m 644 packaging/report/pam/el/resman-report packaging/report/pam/el/resman-report-recheck \
-    %{buildroot}%{_sysconfdir}/pam.d/
+install -m 644 packaging/report/pam/el/resman-report %{buildroot}%{_sysconfdir}/pam.d/
 install -d -m 700 %{buildroot}%{_sysconfdir}/resman/report %{buildroot}%{_sysconfdir}/resman/report/tls
 install -D -m 755 packaging/report/setup-tls %{buildroot}%{_prefix}/lib/resman/setup-report-tls
 install -m 644 %{_builddir}/%{name}-%{version}/man/resman-report.8.gz %{buildroot}/%{_mandir}/man8/
@@ -400,7 +399,6 @@ verify_report_acl /etc/resman/report/tls 750 r-x
 %{_unitdir}/resman-report-auth@.service
 %{_sysusersdir}/resman.conf
 %config(noreplace) %{_sysconfdir}/pam.d/resman-report
-%config(noreplace) %{_sysconfdir}/pam.d/resman-report-recheck
 %verify(not mode) %dir %attr(0750,root,root) %{_sysconfdir}/resman/report
 %verify(not mode) %dir %attr(0750,root,root) %{_sysconfdir}/resman/report/tls
 %dir %{_prefix}/lib/resman

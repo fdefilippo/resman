@@ -74,7 +74,6 @@ func TestNodeReportGuideCoversItsContracts(t *testing.T) {
 			"`REPORT_TLS_CERT_FILE`",
 			"`REPORT_TLS_KEY_FILE`",
 			"`resman-report`",
-			"`resman-report-recheck`",
 			"`resman-report.service`",
 			"`resman-report-auth.socket`",
 			"`resman-report-auth@.service`",

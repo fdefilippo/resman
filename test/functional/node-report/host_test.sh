@@ -266,22 +266,19 @@ status=0
 run_harness || status=$?
 [[ $status == 77 ]] || fail "changed package: exit status $status"
 
-# holds JOURNAL FAMILY: the conditions of guest.sh on the reasons, asked of a retained journal.
-eval "$(grep -E '^(journal_has|checked|rechecked)\(\)|^readonly account_expired=' "$script_dir/guest.sh")"
+# holds JOURNAL: the conditions of guest.sh on the reasons, asked of a retained journal.
+eval "$(grep -E '^(journal_has|checked|rechecked)\(\)|^readonly no_group=' "$script_dir/guest.sh")"
 export recheck_from=0
 # shellcheck disable=SC2329  # Called by journal_has.
 journal() { awk -v since="$(date -u -d "@${1%.*}" +%Y-%m-%dT%H:%M:%S)" 'substr($1, 1, 19) >= since' "$retained"; }
 holds() {
 	retained=$1
-	# shellcheck disable=SC2154  # From guest.sh.
-	local login=$account_expired upgraded
-	[[ $2 != deb12 ]] || login='account management: Authentication failure'
+	local upgraded
 	# The second sign-in of keeper is the last step before the start without the daemon.
 	upgraded=$(grep 'Sign-in accepted.*account=keeper' "$retained" | sed -n '2s/ .*//p')
-	# shellcheck disable=SC2154
-	journal_has "$(date -d "$upgraded" +%s)" 'Listener settings are not available' && checked 0 refused "$login" login expired \
-		&& rechecked expired refused "$account_expired" && rechecked leaver refused "$no_group" \
-		&& checked 0 unavailable '' recheck dana
+	# shellcheck disable=SC2154  # From guest.sh.
+	journal_has "$(date -d "$upgraded" +%s)" 'Listener settings are not available' && checked 0 accepted '' login expired \
+		&& checked 0 accepted '' login dana && rechecked expired accepted && rechecked leaver refused "$no_group"
 }
 
 # The retained evidence is intact, belongs to these scenarios and gives the same matrix.
@@ -296,14 +293,14 @@ for archive in "$script_dir"/evidence/*/; do
 	case $status in 0) result=PASS ;; 77) result=BLOCKED ;; *) result=FAIL ;; esac
 	grep -qx "result=$result" "$archive/request.txt" || fail "$archive: recorded result is not $result"
 	for guest in el8 el9 el10 deb12; do
-		holds "$archive/$guest/report-journal.txt" "$guest" || fail "$archive: the journal of $guest does not meet the conditions of guest.sh"
+		holds "$archive/$guest/report-journal.txt" || fail "$archive: the journal of $guest does not meet the conditions of guest.sh"
 		# Another outcome or reason at one place, and they do not hold.
-		for change in 's/outcome=unavailable/outcome=refused/' 's/outcome=unavailable/outcome=accepted/' \
-			'/operation=recheck user=expired/s/account has expired/is unknown/' '/operation=recheck user=leaver/s/no allowed group/a group/' \
-			'/operation=login user=expired/s/account management/authentication/' '/Listener settings are not available/d'; do
+		for change in 's/outcome=refused/outcome=accepted/' '/operation=recheck user=leaver/s/no allowed group/a group/' \
+			'/operation=recheck user=expired/s/outcome=accepted/outcome=refused/' '/operation=login user=expired/s/outcome=accepted/outcome=refused/' \
+			'/operation=login user=dana/s/outcome=accepted/outcome=refused/' '/Listener settings are not available/d'; do
 			sed "$change" "$archive/$guest/report-journal.txt" >"$scratch/changed"
 			! cmp -s "$archive/$guest/report-journal.txt" "$scratch/changed" || fail "$guest: '$change' changes nothing"
-			! holds "$scratch/changed" "$guest" || fail "$guest: the conditions hold in spite of '$change'"
+			! holds "$scratch/changed" || fail "$guest: the conditions hold in spite of '$change'"
 		done
 	done
 	rm -rf -- "${scratch:?}/archive"

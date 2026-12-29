@@ -20,9 +20,9 @@ import (
 type Operation string
 
 const (
-	// OperationLogin verifies a password, the account and its groups.
+	// OperationLogin verifies a password through PAM and the groups through NSS.
 	OperationLogin Operation = "login"
-	// OperationRecheck repeats the account and group steps without a password.
+	// OperationRecheck repeats the NSS step for an account that has signed in.
 	OperationRecheck Operation = "recheck"
 )
 
@@ -44,9 +44,9 @@ type Request struct {
 	Operation Operation `json:"operation"`
 	Username  string    `json:"username"`
 	Password  string    `json:"password,omitempty"`
-	// RemoteAddress is the IP address of the browser, without a port. Both
-	// operations require it: PAM modules treat a missing remote host as a local
-	// login, and an origin rule must decide alike in both.
+	// RemoteAddress is the IP address of the browser, without a port. A sign-in
+	// passes it to PAM, whose modules treat a missing remote host as a local
+	// login. Both operations log it.
 	RemoteAddress string `json:"remote_address"`
 }
 
@@ -64,10 +64,9 @@ type Response struct {
 // that the check could not be completed.
 var ErrRefused = errors.New("refused by the PAM service")
 
-// PAM verifies accounts. Both methods return the canonical account name.
+// PAM verifies passwords. Login returns the canonical account name.
 type PAM interface {
 	Login(username, password, remote string) (canonical string, err error)
-	Recheck(username, remote string) (canonical string, err error)
 }
 
 // Checker performs one check.
@@ -85,7 +84,6 @@ const (
 	stageNSSIdentity   checkStage = "nss_identity"
 	stagePAM           checkStage = "pam"
 	stagePAMAuth       checkStage = "pam_auth"
-	stagePAMAccount    checkStage = "pam_account"
 	stageNSSProfile    checkStage = "nss_profile"
 	stageNSSGroups     checkStage = "nss_groups"
 	stageAuthorization checkStage = "report_groups"
@@ -122,33 +120,15 @@ func (c Checker) decide(request Request, allowed []string, known *atomic.Bool) c
 	if len(allowed) == 0 {
 		return result(OutcomeRefused, stagePolicy, "no group is allowed to sign in")
 	}
-	// Reject UID 0 before sending a password to PAM. PAM may translate an
-	// alias that NSS does not know, so defer profiling until it returns.
-	uid, err := c.Groups.UserID(request.Username)
-	switch {
-	case errors.Is(err, ErrUnknown):
-	case err != nil:
-		return result(OutcomeUnavailable, stageNSSIdentity, err.Error())
-	case uid == 0:
-		known.Store(true)
-		return result(OutcomeRefused, stageNSSIdentity, "UID 0 cannot sign in")
-	default:
-		known.Store(true)
-	}
-
-	var username string
+	username := request.Username
 	if request.Operation == OperationLogin {
-		username, err = c.PAM.Login(request.Username, request.Password, request.RemoteAddress)
-	} else {
-		username, err = c.PAM.Recheck(request.Username, request.RemoteAddress)
+		var ended *checkResult
+		if username, ended = c.authenticate(request, known); ended != nil {
+			return *ended
+		}
 	}
-	if err != nil {
-		return pamResult(err)
-	}
-	if !validText(username) {
-		return result(OutcomeRefused, stagePAM, "PAM returned an unusable account name")
-	}
-
+	// Only NSS decides who is authorized. A recheck starts here, with the
+	// canonical name that PAM returned at sign-in.
 	account, err := c.Groups.Account(username)
 	if err != nil {
 		if errors.Is(err, ErrUnknown) {
@@ -166,6 +146,33 @@ func (c Checker) decide(request Request, allowed []string, known *atomic.Bool) c
 		checked.response.Username = username
 	}
 	return checked
+}
+
+// authenticate returns the canonical name of an account whose password PAM
+// accepted, or the result that ends the check.
+func (c Checker) authenticate(request Request, known *atomic.Bool) (string, *checkResult) {
+	end := func(checked checkResult) (string, *checkResult) { return "", &checked }
+	// Reject UID 0 before sending a password to PAM. PAM may translate an
+	// alias that NSS does not know, so defer profiling until it returns.
+	uid, err := c.Groups.UserID(request.Username)
+	switch {
+	case errors.Is(err, ErrUnknown):
+	case err != nil:
+		return end(result(OutcomeUnavailable, stageNSSIdentity, err.Error()))
+	case uid == 0:
+		known.Store(true)
+		return end(result(OutcomeRefused, stageNSSIdentity, "UID 0 cannot sign in"))
+	default:
+		known.Store(true)
+	}
+	username, err := c.PAM.Login(request.Username, request.Password, request.RemoteAddress)
+	if err != nil {
+		return end(pamResult(err))
+	}
+	if !validText(username) {
+		return end(result(OutcomeRefused, stagePAM, "PAM returned an unusable account name"))
+	}
+	return username, nil
 }
 
 func pamResult(err error) checkResult {

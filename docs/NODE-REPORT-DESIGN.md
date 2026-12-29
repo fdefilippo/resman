@@ -128,31 +128,31 @@ must confirm the chosen design on real hosts.
 One check performs, in order:
 
 1. fetch the effective allowed groups from the daemon socket;
-2. run `pam_authenticate`, then `pam_acct_mgmt`, through the PAM service
-   `resman-report`;
+2. verify the password with `pam_authenticate`, through the PAM service `resman-report`;
 3. resolve primary and supplementary groups through NSS and require membership of at
    least one allowed group.
 
-A second operation, the recheck, takes an account name and the browser address, and no
-password. Both operations pass the address to PAM, so a rule based on the origin decides
-alike in both. The recheck repeats the account and group steps for an existing session.
-It uses its own PAM service, `resman-report-recheck`, whose account stack omits
-`pam_faillock`: that module can clear its failure count when called for account
-management, and a periodic recheck must not do that. The recheck therefore names its
-modules instead of including the stack of the distribution, to which an administrator or
-`authselect` may add `pam_faillock`. Any other account module added there, such as
-`pam_access`, applies at sign-in only, unless the administrator adds it to the recheck
-file as `account required MODULE`.
+PAM authenticates and NSS authorizes. The check does not call `pam_acct_mgmt`, although PAM
+applications normally do. Its rules decide by the name of the PAM service: SSSD with
+`access_provider = ad` or `simple`, and FreeIPA with HBAC, refuse accounts or services that no
+rule names. The first releases called it, and on such hosts the report refused every user after
+the right password, whatever `REPORT_ALLOWED_GROUPS` said. The cost is that account rules do
+not restrict the report either, the expiry of a local account included. The operator guide says
+so.
+
+A second operation, the recheck, takes the account name that PAM returned at sign-in and the
+browser address, and no password. It repeats step 3 for an existing session and does not use
+PAM. The address is for the journal only.
 
 The answer is accepted, refused or unavailable. Unavailable means the check could not be
 completed, for example because the daemon or directory service did not answer, or a PAM
 module is missing. The precise reason goes to the journal, never to the browser.
 
-Sign-in refuses an account whose password is locked and an expired account. The recheck
-refuses only the expired one, because the account management of `pam_unix` looks at the
-expiry and not at the password. Locking a password (`usermod -L`) therefore does not end a
-session. Expiring the account (`chage -E 0`) or removing it from the allowed groups does,
-at the next recheck. A session lasts 8 hours at most.
+Sign-in refuses an account whose password is locked. Locking it (`usermod -L`) does not end a
+session, and expiring the account (`chage -E 0`) neither ends one nor prevents one. Removing the
+account from the allowed groups does both, a session ending at the next recheck. A session
+lasts 8 hours at most. NSS can report an outage as an unknown account or as missing groups; the
+check then refuses, so a stopped SSSD can end the session of a directory account.
 
 A conversation asking for anything other than one password is refused, so interactive
 second factors are unsupported in this version **[proposal]**. A sign-in for which PAM
@@ -200,7 +200,7 @@ separate enable flag: the group list plus the systemd unit state are sufficient.
   count as activity. One account has at most 8 sessions: a further sign-in ends its own
   session that has been unused for longest, so no account can sign the others out. The
   service holds at most 256 sessions and then ends the one unused for longest of all.
-- Account validity and group membership are checked again every 5 minutes and after a
+- Group membership is checked again every 5 minutes and after a
   change of `REPORT_ALLOWED_GROUPS`. A refused check ends the session. An unavailable
   check does not, until 30 minutes have passed since the last accepted one
   **[proposal]**. New sign-ins always need a completed check.

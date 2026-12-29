@@ -5,11 +5,11 @@ start-without-daemon	Daemon stopped before the start: status 75, and systemd tri
 start-without-group	Daemon without a configured group: still status 75; the report starts once a group is set
 sockets	Modes and owners of the sockets, and an ordinary user refused on both
 local-sign-in	Local account signs in
-directory-sign-in	SSSD account from an LDAP server signs in, a wrong password does not
+directory-sign-in	SSSD account from an LDAP server signs in although the access rules of SSSD refuse it; a wrong password does not
 wrong-password	Wrong password refused, not before 5 seconds
 empty-password	Empty password, and an account without a password, refused
 locked-sign-in	Sign-in refused after usermod -L
-expired-sign-in	Sign-in refused after chage -E 0
+expired-sign-in	Account in an allowed group signs in after chage -E 0: the account rules of the host do not decide
 no-group-sign-in	Account in no allowed group refused; the journal names a group that the host does not know
 throttle	Repeated failures lead to a wait, also for the right password; it ends by itself
 kill-helper	kill -9 of an access check: sign-in unavailable, the web service goes on
@@ -18,10 +18,10 @@ first-visit-host-cpu	Host CPU of the last control cycle on a first visit after a
 session-before-recheck	All sessions still live shortly before the repeated check
 session-kept	Sessions of an unchanged and of a directory account pass the repeated check
 session-locked	Session goes on after usermod -L
-session-expired	Session ends at the repeated check after chage -E 0
+session-expired	Session goes on after chage -E 0
 session-group-removed	Session ends at the repeated check after removal from the group
 sssd-stopped-sign-in	SSSD stopped: the directory account cannot sign in, the local one can
-sssd-stopped-session	SSSD stopped: a repeated check that cannot be completed does not end the session
+sssd-stopped-session	SSSD stopped: the session follows what the name service answers to the repeated check
 kill-web	kill -9 of the web service: it comes back, its sessions do not
 kill-daemon	kill -9 of the daemon: it comes back, limits stay in force, the session survives
 policy-change	A group taken out of REPORT_ALLOWED_GROUPS ends the sessions of its members at once

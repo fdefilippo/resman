@@ -12,8 +12,8 @@ shows in a browser what
 observed and decided on this host: users, processes, limits and decisions, with their
 history. It changes neither the configuration nor the limits nor the history.
 .PP
-Users sign in with their system account. PAM checks the account, which must also belong
-to a group that
+Users sign in with their system account. PAM verifies the password, and the name service
+(NSS) must list the account in a group that
 .B REPORT_ALLOWED_GROUPS
 names. Root cannot sign in.
 .PP
@@ -73,11 +73,10 @@ such as X-Forwarded-For, so all users would have the address of the proxy in the
 the PAM rules and in the count of failed sign-ins.
 .SH SESSIONS
 A session ends after 15 minutes without use, and after 8 hours at the latest. While it is
-in use, the service checks the account again every 5 minutes. The session ends at the next
-check if the account has expired or belongs to no allowed group any more:
+in use, the service reads the groups of the account again every 5 minutes. The session ends at
+the next check if the account belongs to no allowed group any more:
 .sp
 .nf
-chage \-E 0 USER
 gpasswd \-d USER GROUP
 .fi
 .PP
@@ -85,57 +84,40 @@ Locking the password, with
 .B usermod \-L
 or
 .BR "passwd \-l" ,
-prevents a new sign-in but does not end a session.
+prevents a new sign-in but does not end a session. Expiring the account, with
+.BR "chage \-E" ,
+does neither.
 .PP
 SSSD can go on giving an old group membership from its cache, so a removal from a group of a
 directory service can take longer.
-.SH PAM SERVICES
+.SH AUTHORIZATION
 A sign-in uses the PAM service
-.BR resman-report ,
-and the repeated check uses
-.BR resman-report-recheck .
-A policy that names PAM services must allow both. If it allows only the first, users can
-sign in, but the session ends at its first repeated check, after 5 minutes.
+.B resman-report
+only to verify the password. Then NSS supplies the primary and supplementary groups of the
+account, and their numeric IDs are compared with those of the groups in
+.BR REPORT_ALLOWED_GROUPS .
+One match is sufficient. The repeated check of a session compares the groups again and does
+not use PAM.
+.PP
+The account rules of PAM are not run. Access rules of SSSD (such as
+.B ad_gpo_map_*
+and
+.BR simple_allow_* ),
+HBAC rules of FreeIPA,
+.BR pam_access (8)
+and the expiry of a local account neither admit to the report nor keep anybody out of it.
+Whoever is in an allowed group and knows the password of the account can sign in.
+.PP
+Where
+.BR pam_faillock (8)
+clears its count in the account rules, as on Enterprise Linux, a successful sign-in to the
+report does not clear it.
 .PP
 The authentication service journal records the final stage of each check.
 .B pam_auth
-identifies password authentication and
-.B pam_account
-identifies the host account check. After PAM accepts the account, NSS supplies
-the primary and supplementary groups of the canonical user. The
+is the password, and
 .B report_groups
-stage checks their numeric IDs against the groups configured in
-.BR REPORT_ALLOWED_GROUPS .
-.TP
-.B SSSD with Active Directory
-With
-.B access_provider = ad
-and enforced group policies, SSSD denies services that it does not know. Name both in one of
-the options
-.BR ad_gpo_map_* ,
-which
-.BR sssd-ad (5)
-describes, for example:
-.sp
-.nf
-ad_gpo_map_network = +resman-report, +resman-report-recheck
-.fi
-.TP
-.B FreeIPA
-Define both as HBAC services and add them to the rule that admits the users.
-.PP
-Other account modules of the distribution, such as
-.BR pam_access (8),
-decide only at sign-in. To apply one to the repeated check too, add
-.B account required MODULE
-before the first line of
-.IR /etc/pam.d/resman-report-recheck .
-Add only modules that restrict, and do not copy lines of the distribution: control fields
-such as
-.B sufficient
-or
-.B [success=1 default=ignore]
-can accept an account or skip the checks that follow.
+is the comparison of the groups.
 .SH UNITS
 The installation enables and starts no unit.
 .TP
@@ -194,12 +176,8 @@ The journal has the reason:
 .SH FILES
 .TP
 .I /etc/pam.d/resman-report
-PAM rules for signing in. They include the common rules of the distribution.
-.TP
-.I /etc/pam.d/resman-report-recheck
-PAM rules for the repeated check of an account that is signed in. They must not use
-.BR pam_faillock (8),
-whose count of failures this check would clear.
+PAM rules that verify the password. They include the common authentication rules of the
+distribution. Account rules in this file have no effect.
 .TP
 .I /etc/resman/report/tls
 Root-owned directory with a read and traversal ACL for the report user.
@@ -229,7 +207,6 @@ Francesco Defilippo <francesco@defilippo.org>
 .SH "SEE ALSO"
 .BR resman (8),
 .BR pam (8),
-.BR sssd-ad (5),
 .BR systemd.service (5)
 .SH BUGS
 Report bugs at: https://github.com/fdefilippo/resman/issues

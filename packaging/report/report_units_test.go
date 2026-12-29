@@ -117,37 +117,13 @@ func TestReportPAMFiles(t *testing.T) {
 		path string
 		want []string
 	}{
-		{"pam/el/resman-report", []string{"auth include password-auth", "account include password-auth"}},
-		{"pam/debian/resman-report", []string{"@include common-auth", "@include common-account"}},
+		{"pam/el/resman-report", []string{"auth include password-auth"}},
+		{"pam/debian/resman-report", []string{"@include common-auth"}},
 	}
 	for _, tt := range login {
 		t.Run(tt.path, func(t *testing.T) {
 			if got := pamLines(t, tt.path); !slices.Equal(got, tt.want) {
 				t.Errorf("active lines = %q, want %q", got, tt.want)
-			}
-		})
-	}
-
-	for _, path := range []string{"pam/el/resman-report-recheck", "pam/debian/resman-report-recheck"} {
-		t.Run(path, func(t *testing.T) {
-			if strings.Contains(readText(t, path), "pam_faillock") {
-				t.Error("the recheck names pam_faillock, which clears its failure count during account management")
-			}
-			lines := pamLines(t, path)
-			if len(lines) == 0 {
-				t.Fatal("no active line")
-			}
-			for _, line := range lines {
-				if kind := strings.Fields(line)[0]; strings.TrimPrefix(kind, "-") != "account" {
-					t.Errorf("%q is not an account line", line)
-				}
-				// The shared stacks of both distributions can contain pam_faillock.
-				if strings.Contains(line, "include") || strings.Contains(line, "substack") {
-					t.Errorf("%q brings in a stack that can contain pam_faillock", line)
-				}
-			}
-			if !strings.HasSuffix(lines[0], " pam_unix.so") || !strings.HasPrefix(lines[0], "account required ") {
-				t.Errorf("the first line is %q, want the required check of pam_unix", lines[0])
 			}
 		})
 	}

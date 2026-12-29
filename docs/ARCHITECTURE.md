@@ -52,7 +52,8 @@ The included `resman-report` service shows the state and the history of one host
 browser. It runs outside the daemon, in two other processes:
 
 - `resman-report.service` serves HTTPS as a user without privileges;
-- `resman-report-auth@.service` checks one account through PAM, as root, and ends.
+- `resman-report-auth@.service` checks one account, as root, and ends: the password through
+  PAM, the groups through the name service.
 
 Both read the daemon through the Unix socket `/run/resman-report/daemon.sock`, which answers
 only UID 0 and the user `resman`. The daemon opens it only while

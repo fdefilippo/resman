@@ -15,8 +15,8 @@ readonly slice=/sys/fs/cgroup/user.slice/user-950.slice log=/var/log/resman.log
 readonly samples=$secrets/limits interval=5 recheck=300
 # The last name is unknown to the host on purpose.
 readonly allowed=viewers,dir-viewers,no-such-group
-# Reasons in the journal of the report.
-readonly account_expired='account management: User account has expired' no_group='the account is in no allowed group'
+# A reason in the journal of the report.
+readonly no_group='the account is in no allowed group'
 units=(resman.service resman-report-auth.socket resman-report.service)
 windows=() window_start='' expected='' CODE='' TAKEN='' DETAIL='' sampler=''
 sessions_began=0 recheck_from=0
@@ -202,7 +202,14 @@ prepare() {
 		ldap_search_base = dc=qual,dc=test
 		ldap_tls_cacert = /etc/sssd/ldap.crt
 		ldap_tls_reqcert = demand
+		access_provider = simple
+		simple_allow_users = somebody-else
 	CONF
+	# Only the account rules of the host, for account_rules_admit.
+	{
+		printf 'auth required pam_permit.so\nsession required pam_permit.so\n'
+		if [[ $family == debian ]]; then echo '@include common-account'; else echo 'account include password-auth'; fi
+	} >/etc/pam.d/qual-account
 	if [[ $family != debian ]]; then
 		authselect select sssd --force >/dev/null || return 1
 		if [[ $family == el10 ]]; then chown -R sssd:sssd /etc/sssd; fi
@@ -308,6 +315,7 @@ scenario_upgrade() {
 	need "sign-in after the upgrade" within 30 accepted upgrade keeper keeper.pw || return 1
 	after=$(daemon_version)
 	need "another version runs" test "$before" != "$after" || return 1
+	need "the PAM file of the former repeated check is gone" test ! -e /etc/pam.d/resman-report-recheck || return 1
 	DETAIL="$before to $after, three units restarted by the packages"
 }
 
@@ -379,11 +387,16 @@ scenario_local_sign_in() {
 	DETAIL="four local accounts"
 }
 
+# systemd runs the account phase of PAM for a unit with PAMName.
+account_rules_admit() { systemd-run --quiet --wait --collect --uid="$1" -p PAMName=qual-account true; }
+account_rules_refuse() { ! account_rules_admit "$1"; }
 scenario_directory_sign_in() {
 	need "dana is no local account" test -z "$(grep '^dana:' /etc/passwd)" || return 1
+	need "the account rules of the host admit keeper" account_rules_admit keeper || return 1
+	need "the account rules of the host refuse dana" account_rules_refuse dana || return 1
 	need "dana signs in" accepted dana dana dana.pw || return 1
 	need "dana is refused with a wrong password" refused other dana wrong.pw || return 1
-	DETAIL="accepted through SSSD and LDAP over TLS; wrong password 401"
+	DETAIL="accepted through SSSD and LDAP over TLS, although the access rules of SSSD refuse the account; wrong password 401"
 }
 
 scenario_wrong_password() {
@@ -408,13 +421,12 @@ scenario_locked_sign_in() {
 	DETAIL="right password 401"
 }
 scenario_expired_sign_in() {
-	local began reason=$account_expired
-	# There the outcome of a sign-in does not name the expiry, unlike that of a repeated check.
-	[[ $family != debian ]] || reason='account management: Authentication failure'
+	local began
 	began=$(now)
-	need "401" refused other expired expired.pw || return 1
-	need "the journal has the reason" checked "$began" refused "$reason" login expired || return 1
-	DETAIL="right password 401, $reason"
+	need "it signs in" accepted fresh expired expired.pw || return 1
+	need "the journal has the check" checked "$began" accepted '' login expired || return 1
+	need "a wrong password is refused" refused other expired wrong.pw || return 1
+	DETAIL="right password accepted, wrong password 401"
 }
 
 scenario_no_group_sign_in() {
@@ -535,9 +547,9 @@ scenario_session_locked() {
 	DETAIL="checked again and live after $(session_age) s"
 }
 scenario_session_expired() {
-	need "the session has ended" signed_out expired || return 1
-	need "the repeated check refused it" rechecked expired refused "$account_expired" || return 1
-	DETAIL="ended by the repeated check, $(session_age) s after the sign-in"
+	need "the session goes on" signed_in expired || return 1
+	need "the account was checked again" rechecked expired accepted || return 1
+	DETAIL="checked again and live after $(session_age) s"
 }
 scenario_session_group_removed() {
 	need "the session has ended" signed_out leaver || return 1
@@ -554,7 +566,9 @@ scenario_sssd_stopped_sign_in() {
 	need "the local account signs in" accepted other keeper keeper.pw || return 1
 	DETAIL="directory account $directory, local account accepted"
 }
-visited_and_unavailable() { visit "$1"; checked "$2" unavailable '' recheck "$1"; }
+visited_and_checked() { visit "$1"; journal_has "$2" "operation=recheck user=$1 "; }
+# The name service decides alone, and may answer from its cache or not at all. The session
+# must follow the answer.
 scenario_sssd_stopped_session() {
 	local began before text
 	began=$(now) before=$(generation)
@@ -562,11 +576,15 @@ scenario_sssd_stopped_session() {
 	# A change of the allowed groups makes the next request check the account at once.
 	set_key REPORT_ALLOWED_GROUPS "$allowed,another-group"
 	need "the daemon reads the new groups" within 40 other_policy "$before" || return 1
-	within 20 visited_and_unavailable dana "$began"
+	need "the account is checked again" within 20 visited_and_checked dana "$began" || return 1
 	text=$(journal "$began" | grep -E 'operation=recheck user=dana ' | grep -oE 'outcome=.* operation' | head -n 1)
-	need "a repeated check with outcome=unavailable, not '${text% operation}'" checked "$began" unavailable '' recheck dana || return 1
-	need "the session goes on after ${text% operation}" signed_in dana || return 1
-	DETAIL="session live after ${text% operation}"
+	if [[ $text == outcome=refused* ]]; then
+		need "the session has ended after ${text% operation}" signed_out dana || return 1
+		DETAIL="session ended after ${text% operation}"
+	else
+		need "the session goes on after ${text% operation}" signed_in dana || return 1
+		DETAIL="session live after ${text% operation}"
+	fi
 }
 
 scenario_policy_change() {

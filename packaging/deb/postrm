@@ -1,6 +1,10 @@
 #!/bin/sh
 set -e
 
+# The repeated check of a session no longer uses PAM. dpkg keeps a file that a package
+# stops shipping; this removes it, and saves a changed one as .dpkg-bak.
+dpkg-maintscript-helper rm_conffile /etc/pam.d/resman-report-recheck 1.47.3-1~ resman -- "$@"
+
 # Automatically added by dh_installsystemd
 if [ -z "${DPKG_ROOT:-}" ] && [ "$1" = "remove" ] &&
     [ -d /run/systemd/system ]; then

@@ -91,6 +91,7 @@ install -m 0644 "$script_dir/conffiles" "$package_dir/DEBIAN/conffiles"
 install -m 0755 "$script_dir/postinst" "$package_dir/DEBIAN/postinst"
 install -m 0755 "$script_dir/prerm" "$package_dir/DEBIAN/prerm"
 install -m 0755 "$script_dir/postrm" "$package_dir/DEBIAN/postrm"
+install -m 0755 "$script_dir/preinst" "$package_dir/DEBIAN/preinst"
 
 report_dir="$project_dir/packaging/report"
 doc_dir="$package_dir/usr/share/doc/resman"
@@ -105,10 +106,7 @@ install -m 0644 \
     "$package_dir/usr/lib/systemd/system/"
 install -m 0644 "$report_dir/resman-report.sysusers" \
     "$package_dir/usr/lib/sysusers.d/resman.conf"
-install -m 0644 \
-    "$report_dir/pam/debian/resman-report" \
-    "$report_dir/pam/debian/resman-report-recheck" \
-    "$package_dir/etc/pam.d/"
+install -m 0644 "$report_dir/pam/debian/resman-report" "$package_dir/etc/pam.d/"
 
 install -m 0644 "$project_dir/docs/NODE-REPORT.md" "$doc_dir/NODE-REPORT.md"
 sh "$report_dir/collect-notices.sh" "$doc_dir/third-party"

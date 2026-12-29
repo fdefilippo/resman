@@ -116,7 +116,6 @@ func TestUnifiedReportPackages(t *testing.T) {
 		"verify_report_acl /etc/resman/report/tls 750 r-x",
 		"Provides: resman-report = %{version}-%{release}",
 		"%config(noreplace) %{_sysconfdir}/pam.d/resman-report\n",
-		"%config(noreplace) %{_sysconfdir}/pam.d/resman-report-recheck\n",
 	} {
 		if !strings.Contains(spec, want) {
 			t.Errorf("missing RPM contract %q", want)

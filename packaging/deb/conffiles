@@ -4,4 +4,3 @@
 /etc/resman/io-weights.map
 /etc/rsyslog.d/resman.conf
 /etc/pam.d/resman-report
-/etc/pam.d/resman-report-recheck

@@ -105,7 +105,8 @@ func TestReportAuthLab(t *testing.T) {
 		return client
 	}
 	login("primary", "incorrect", "refused", "pam_auth")
-	login("expired", secret, "refused", "pam_account")
+	// The PAM service of the lab has an account rule that denies everybody. Only
+	// the password and the NSS groups count.
 	login("outsider", secret, "refused", "report_groups")
 	primary := login("primary", secret, "accepted", "report_groups")
 	secondary := login("secondary", secret, "accepted", "report_groups")
