@@ -92,7 +92,7 @@ DEB_GO_LDFLAGS = -ldflags="$(DEB_LINK_FLAGS) -X 'main.version=$(VERSION)-$(RELEA
 .PHONY: test-functional-systemd239-unit test-functional-systemd239-qemu test-functional-io-device-weight-unit test-functional-io-device-weight-qemu test-functional-io-device-weight-attribution-qemu
 .PHONY: test-functional-cpu-delegation-unit test-functional-cpu-delegation-qemu
 .PHONY: test-functional-early-boot-unit test-functional-early-boot-qemu
-.PHONY: test-functional-node-report-unit test-functional-node-report-guests
+.PHONY: test-functional-node-report-unit test-functional-node-report-auth test-functional-node-report-guests
 
 .PHONY: prepare-go-worktree deps-check deps-check-json deps-verify deps-vuln deps-vuln-install deps-audit deps-weekly deps-report deps-test deps-update deps-update-core
 
@@ -256,6 +256,10 @@ test-functional-early-boot-qemu:
 # Test the node report harness without a host or a container.
 test-functional-node-report-unit:
 	test/functional/node-report/host_test.sh
+
+# Test HTTPS sign-in with disposable local accounts and the packaged PAM rules.
+test-functional-node-report-auth:
+	GO="$(GO)" test/functional/node-report/auth-lab.sh
 
 # Qualify the packaged node report in disposable systemd guests on RESMAN_REPORT_GUEST_HOST.
 test-functional-node-report-guests:
@@ -720,6 +724,7 @@ help:
 	@echo "    test-functional-early-boot-unit - Test the early-boot qualification harness"
 	@echo "    test-functional-early-boot-qemu - Qualify the early-boot start on one EL platform"
 	@echo "    test-functional-node-report-unit - Test the node report harness without containers"
+	@echo "    test-functional-node-report-auth - Test HTTPS, PAM and NSS in an offline Podman container"
 	@echo "    test-functional-node-report-guests - Qualify the packaged node report on EL8/EL9/EL10 and Debian"
 	@echo "    test-functional-io-device-weight-unit - Test the IODeviceWeight QEMU harness"
 	@echo "    test-functional-io-device-weight-qemu - Characterize IODeviceWeight on EL8/EL9/EL10"

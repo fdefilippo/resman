@@ -13,7 +13,24 @@ follow each other after `POLLING_INTERVAL`, started by the ticker, without an er
 that the limits are applied and stay as they are. The load does not reach them, so it does not
 show that they hold the user back.
 
-## Running it
+## Local sign-in test
+
+Run `make test-functional-node-report-auth` on a Linux host with Go, CGO, PAM headers,
+and a C library compatible with Debian 13. The test uses `sudo podman` and an existing
+image. To fetch it once, run `sudo podman pull docker.io/library/debian:13`.
+
+The test starts a disposable container without external networking. It creates local
+accounts and a random password inside the container. The unprivileged HTTPS service
+and the authentication helper use the packaged Debian PAM files and the container's
+NSS database. A test listener replaces systemd socket activation and a synthetic
+daemon supplies the host name and access policy.
+
+The test checks a wrong password, an expired account, a user outside the allowed
+groups, and membership through both primary and supplementary groups. It then
+removes one group from the policy and checks both active sessions. The full
+qualification below also exercises systemd, SSSD and LDAP.
+
+## Running the packaged qualification
 
 ```bash
 make test-functional-node-report-unit          # harness contract, no container
