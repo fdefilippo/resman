@@ -49,6 +49,10 @@ PSI cycle finishes. The default is 30 seconds. Expect fewer decision samples
 and potentially slower detection of subsequent workload changes. Check
 `resman_control_cycle_triggers_total` alongside `resman_psi_events_total`.
 
+The watcher also terminates the trigger line so kernels that reserve the last
+byte of a procfs write receive the complete `PSI_WINDOW_US` value. On hosts
+using the `/proc/pressure` fallback, verify monitor activation after the upgrade.
+
 No configuration edit or database reset is required. Polling installations
 keep their existing cadence. To tune the pause after upgrading, set a positive
 whole number of seconds and reload. Remove the new key before downgrading to

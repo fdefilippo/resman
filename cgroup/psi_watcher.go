@@ -110,7 +110,9 @@ func (w *PSIWatcher) AddMonitor(uid int, typ string, pressurePath string) error 
 		return fmt.Errorf("open %s: %w", pressurePath, err)
 	}
 
-	thresholdLine := fmt.Sprintf("some %d %d", threshold, windowUs)
+	// The procfs PSI parser can use the last byte as its terminator.
+	// Keep the entire window value intact on both procfs and cgroupfs.
+	thresholdLine := fmt.Sprintf("some %d %d\n", threshold, windowUs)
 	if _, err := fd.WriteString(thresholdLine); err != nil {
 		_ = fd.Close()
 		return fmt.Errorf("write threshold to %s: %w", pressurePath, err)

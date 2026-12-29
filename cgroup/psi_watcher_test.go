@@ -364,3 +364,27 @@ func TestPSIWatcherFullWakePipeDoesNotBlockStop(t *testing.T) {
 		})
 	}
 }
+
+func TestPSIWatcherWritesCompleteTriggerLine(t *testing.T) {
+	for _, kind := range []string{"cpu", "io", "memory"} {
+		t.Run(kind, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), kind+".pressure")
+			if err := os.WriteFile(path, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			w := NewPSIWatcher(2_000_000)
+			w.SetThreshold(kind, 50_000)
+			if err := w.AddMonitor(0, kind, path); err != nil {
+				t.Fatal(err)
+			}
+			defer w.RemoveMonitor(0, kind)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != "some 50000 2000000\n" {
+				t.Fatalf("incomplete trigger %q", data)
+			}
+		})
+	}
+}
