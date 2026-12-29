@@ -1,0 +1,3 @@
+passwd: Note: deleting a password also unlocks the password.
+Certificate will not expire
+Created symlink /etc/systemd/system/multi-user.target.wants/resman-report.service → /usr/lib/systemd/system/resman-report.service.

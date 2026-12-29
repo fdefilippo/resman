@@ -25,8 +25,9 @@ and the authentication helper use the packaged Debian PAM files and the containe
 NSS database. A test listener replaces systemd socket activation and a synthetic
 daemon supplies the host name and access policy.
 
-The test checks a wrong password, an expired account, a user outside the allowed
-groups, and membership through both primary and supplementary groups. It then
+The PAM service of the test has an account rule that denies everybody, because the
+report must not depend on such rules. The test checks a wrong password, a user outside
+the allowed groups, and membership through both primary and supplementary groups. It then
 removes one group from the policy and checks both active sessions. The full
 qualification below also exercises systemd, SSSD and LDAP.
 
@@ -105,32 +106,29 @@ scenarios search the journal, `/var/log` and the evidence for them.
 - That the limits hold a user back. See above.
 - Active Directory, FreeIPA and Winbind. The directory is a plain LDAP server behind SSSD.
 - arm64 and Ubuntu.
-- An outage of the LDAP server itself. The scenarios stop SSSD.
+- An outage of the LDAP server itself, or one of SSSD that outlasts its cache. The scenarios stop
+  SSSD for a short time.
 - A browser. `curl` takes its place.
 
 ## Retained evidence
 
-One archive is retained: [`r20261227044556`](evidence/r20261227044556/matrix.tsv), an upgrade from
-1.43.1-4 to 1.43.1-6 on 2026-12-27. The result is PASS: 30 scenarios in each of Rocky Linux 8, 9 and
-10 and Debian 12, in 2,368 seconds with the images built in the same run. `host.txt` has the kernel,
-the cgroup setup and the limits of the guests.
+One archive is retained: [`r20261229124747`](evidence/r20261229124747/matrix.tsv), an upgrade from
+the published 1.47.2-1 to 1.47.3-1 on 2026-12-29. The result is PASS: 30 scenarios in each of Rocky
+Linux 8, 9 and 10 and Debian 12, in 2,438 seconds with the images built in the same run. `host.txt`
+has the kernel, the cgroup setup and the limits of the guests.
 
-`request.txt` has the digests of the packages, of the base images and of the harness. Its `revision`
-is only the `HEAD` of the checkout from which the harness ran, not a statement of the packages. The
-harness is that of commit `a4638d0`. The packages 1.43.1-6 were built from a staged copy of revision
-`0f2b249` in which `RELEASE` and the `Release` of the RPM were set to 6. The commit itself says 1.
-They are identified by their digests, and are not packages of a release.
+`request.txt` has the digests of the packages, of the base images and of the harness. The packages
+1.47.3-1 were built before the release, from the `revision` that it names. The release builds its own
+from the tag, so their digests differ.
 
 What the run showed besides:
 
+- The access rules of SSSD refuse the directory account in all four guests, as `systemd-run` with
+  `PAMName` confirms. It signs in to the report and passes the repeated check.
 - The limits of the user changed only in the scenarios that stop or start the daemon on purpose.
   After `kill -9` of the daemon no sample shows other limits.
 - With SSSD stopped, a sign-in of a directory account is refused with 401 in all four guests,
-  not with 503. A session of such an account goes on.
+  not with 503. The session of such an account went on, because the name service still answered from
+  its cache. This does not show what happens once the cache has expired.
 
 `host_test.sh` checks that the archive is intact and that its matrix follows from its results.
-
-The run before it, with the same packages, is not retained. Its only failure was `undisturbed` on
-Rocky Linux 8, with "no sample of the limits": the window between the start of enforcement and the
-upgrade fell between two samples. All 391 samples of that guest showed the expected limits. A window
-now opens only once a sample was taken in it.

@@ -1,0 +1,30 @@
+installation	PASS	1	all three units inactive, no automatic start
+enforcement	PASS	6	cpu.weight=10000 cpu.max=max/100000 memory.max=671088640 memory.high=536870912
+upgrade	PASS	6	1.47.2-1.el9 to 1.47.3-1.el9, three units restarted by the packages
+start-without-daemon	PASS	11	status 75, started again by systemd; the daemon stays stopped
+start-without-group	PASS	26	status 75; the report started by itself once a group was set, without a restart of resman
+sockets	PASS	5	daemon.sock 666 root:root, auth.sock 600 resman:resman; ordinary user: 20 connections closed, the longest after 0 ms; 20 connections denied, the longest after 0 ms; limits and cadence unchanged
+local-sign-in	PASS	5	four local accounts; limits and cadence unchanged
+directory-sign-in	PASS	10	accepted through SSSD and LDAP over TLS, although the access rules of SSSD refuse the account; wrong password 401; limits and cadence unchanged
+wrong-password	PASS	10	401 after 5.008383 s; limits and cadence unchanged
+empty-password	PASS	10	empty password 401 after 0.007386 s; another password for the account without one 401; limits and cadence unchanged
+locked-sign-in	PASS	10	right password 401; limits and cadence unchanged
+expired-sign-in	PASS	10	right password accepted, wrong password 401; limits and cadence unchanged
+no-group-sign-in	PASS	10	right password 401; the journal names no-such-group as unknown; limits and cadence unchanged
+throttle	PASS	15	429 with Retry-After: 1 from the fifth failure on, also for the right password; accepted afterwards; limits and cadence unchanged
+kill-helper	PASS	5	sign-in 503, the next one accepted, same web process; limits and cadence unchanged
+daemon-stopped-in-session	PASS	7	page 200 with the message, sign-in 503, same session after the start
+first-visit-host-cpu	PASS	85	after 65 s without a reader: 31.0 % of a cycle 0.6 s ago, page 'last control cycle, 1 s ago'; 3 s later: 31.0 % of a cycle 3.8 s ago; after the cache time: 31.3 % live; limits and cadence unchanged
+session-before-recheck	PASS	100	five sessions live 275 s after the sign-in; limits and cadence unchanged
+session-kept	PASS	40	local and directory account checked again and live after 312 s; limits and cadence unchanged
+session-locked	PASS	5	checked again and live after 317 s; limits and cadence unchanged
+session-expired	PASS	5	checked again and live after 322 s; limits and cadence unchanged
+session-group-removed	PASS	5	ended by the repeated check, 327 s after the sign-in; limits and cadence unchanged
+sssd-stopped-sign-in	PASS	10	directory account 401, local account accepted; limits and cadence unchanged
+sssd-stopped-session	PASS	5	session live after outcome=accepted reason="the account is in an allowed group; allowed groups unknown to the name service: [\"another-group\" \"no-such-group\"]"; limits and cadence unchanged
+kill-web	PASS	15	back after 11 s, old sessions gone, sign-in works; limits and cadence unchanged
+kill-daemon	PASS	32	back after 11 s, control cycles go on, 0 of 26 samples show other limits, same session
+policy-change	PASS	14	the session of the member of the removed group ended, the other one went on; limits and cadence unchanged
+account-lockout	PASS	25	three failures counted, right password 401, accepted after faillock --reset; limits and cadence unchanged
+no-secrets	PASS	0	nine passwords, 486 lines of the journal, /var/log and the evidence
+undisturbed	PASS	0	80 control cycles, 397 samples of the limits
