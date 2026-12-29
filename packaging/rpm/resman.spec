@@ -411,6 +411,7 @@ verify_report_acl /etc/resman/report/tls 750 r-x
 %changelog
 * Tue Dec 29 2026 Francesco Defilippo <francesco@defilippo.org> - 1.47.1-1
 - Repair duplicate basic constraints in package-managed report certificates
+- Include the primary NSS group once and log the stage of report access checks
 
 * Tue Dec 29 2026 Francesco Defilippo <francesco@defilippo.org> - 1.47.0-1
 - Bound PSI decision cadence, reduce procfs overhead and skip empty lease recovery
