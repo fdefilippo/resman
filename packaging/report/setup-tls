@@ -60,6 +60,17 @@ fingerprint() {
     sha256sum server.crt server.key
 }
 
+# OpenSSL 1.1.1 accepts conflicting CA flags even when the report TLS
+# loader rejects the certificate. Inspect the complete extension list.
+has_server_constraints() {
+    extensions=$(openssl x509 -in "$1" -noout -ext basicConstraints) || return 1
+    printf '%s\n' "$extensions" | awk '
+        /Basic Constraints:/ { count++ }
+        /CA:FALSE/ { leaf++ }
+        END { exit !(count == 1 && leaf == 1) }
+    '
+}
+
 generate() {
     san=DNS:localhost,IP:127.0.0.1,IP:::1
     for host in "$(hostname)" "$(hostname -f 2>/dev/null || true)"; do
@@ -77,9 +88,13 @@ generate() {
     else
         key=server.key
     fi
-    openssl req -new -x509 -sha256 -days 365 -key "$key" -out "$stage/server.crt" \
+    # Do not inherit the host req.x509_extensions profile (often v3_ca).
+    # On EL8, -addext appends basicConstraints to those defaults.
+    printf '[req]\ndistinguished_name=dn\n[dn]\n' >"$stage/req.cnf"
+    openssl req -config "$stage/req.cnf" -new -x509 -sha256 -days 365 -key "$key" -out "$stage/server.crt" \
         -subj /CN=localhost -addext "subjectAltName=$san" \
         -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth
+    has_server_constraints "$stage/server.crt" || fail "invalid generated certificate constraints"
     if [ "$key" != server.key ]; then
         mv "$key" server.key
     fi
@@ -89,11 +104,13 @@ generate() {
 }
 
 if has_pair "$tls"; then
-    # Renew only an unchanged package-generated certificate in its last 30 days.
+    # Repair or renew only an unchanged package-generated pair.
     if [ -f .managed ] && [ "$(stat -c %u .managed)" = 0 ] &&
-        [ "$(cat .managed)" = "$(fingerprint)" ] &&
-        ! openssl x509 -in server.crt -noout -checkend 2592000; then
-        generate
+        [ "$(cat .managed)" = "$(fingerprint)" ]; then
+        if ! has_server_constraints server.crt ||
+            ! openssl x509 -in server.crt -noout -checkend 2592000; then
+            generate
+        fi
     fi
 else
     if [ -e /etc/resman-report ] || [ -L /etc/resman-report ]; then

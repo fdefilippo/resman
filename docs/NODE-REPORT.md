@@ -157,7 +157,9 @@ The service sandbox hides those paths, home directories and `/run/user`.
 Run `sudo /usr/lib/resman/setup-report-tls` after replacing files or resetting permissions.
 Installation and upgrades run the same command. It renews an unchanged generated
 certificate within 30 days of expiry, reusing the key. If you do not upgrade regularly,
-schedule that check yourself. It never renews an imported or replaced pair.
+schedule that check yourself. Since 1.47.1 it also repairs duplicate basic constraints
+in unchanged generated certificates, even before the renewal window. The certificate
+fingerprint changes on repair. It never renews an imported or replaced pair.
 For custom paths supply your own permissions and renewal procedure.
 
 The service reads the certificate only when it starts. After a renewal in the same files,
@@ -289,6 +291,7 @@ journalctl -u resman-report.service -u 'resman-report-auth@*'
 |---|---|
 | `Listener settings are not available` | Status 75. Start `resman` and set `REPORT_ALLOWED_GROUPS`. The log of ResMan says if it could not open the report socket |
 | `The TLS certificate cannot be used` | Status 78. Check the paths, that the key belongs to the certificate, and that the user `resman` can read both |
+| `duplicate extension` with OID `2.5.29.19` | Upgrade to 1.47.1 or later to repair the package-generated certificate, then restart `resman-report`. Ask the issuer to replace a custom certificate |
 | `The listener cannot be opened` | Another program has the port, or the host does not have the address in `REPORT_BIND_HOST` |
 | `Report access checked`, `outcome=refused` | `reason` tells why: the password, the account, or no allowed group. Groups that the host does not know are named there |
 | `Report access checked`, `outcome=unavailable` | The check could not be completed. `reason` names PAM, the name service or ResMan |

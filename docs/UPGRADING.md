@@ -1,9 +1,9 @@
-# Upgrading from ResMan 1.25.x through 1.46.0 to ResMan 1.47.0
+# Upgrading from ResMan 1.25.x through 1.47.0 to ResMan 1.47.1
 
 Current metrics schema: 12. Schemas 7 through 11 migrate through transactional, versioned steps.
 
-This guide applies when moving from any ResMan release from 1.25.x through 1.46.0 to
-ResMan 1.47.0. This guide covers the post-1.25.1 audit remediation, the CPU Points
+This guide applies when moving from any ResMan release from 1.25.x through 1.47.0 to
+ResMan 1.47.1. This guide covers the post-1.25.1 audit remediation, the CPU Points
 cutover and systemd-native enforcement, and intentionally breaks
 incorrect or ambiguous contracts. The CPU Points cutover itself moved installations
 from releases through 1.30.8 to ResMan 1.31.1; version 1.32.0 suspended migration
@@ -38,6 +38,21 @@ and restores them before readiness.
 Read this document before installing the new package. Complete the required actions
 while ResMan is stopped; otherwise the service can correctly refuse startup before the
 operator-authored configuration has been recovered.
+
+## Report certificate repair (1.47.1)
+
+On EL8, OpenSSL 1.1.1k could add the host CA profile to a generated report
+certificate. The resulting duplicate basic constraints (OID `2.5.29.19`)
+prevented `resman-report` from starting.
+
+The upgrade repairs affected certificates in `/etc/resman/report/tls` when
+both files still match the package's `.managed` record. It keeps the private
+key. Check the new certificate fingerprint before updating any pinned copy.
+To repeat the check after upgrading, run `sudo /usr/lib/resman/setup-report-tls`.
+If you use the report, run `sudo systemctl restart resman-report` to load the
+replacement. The report remains disabled by default. For an imported or
+custom certificate with duplicate extensions, request a corrected certificate
+from its issuer.
 
 ## Bounded PSI wakeups (1.47.0)
 

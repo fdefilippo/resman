@@ -1,4 +1,4 @@
-.TH RESMAN-REPORT 8 "December 2026" "v1.47.0" "System Administration"
+.TH RESMAN-REPORT 8 "December 2026" "v1.47.1" "System Administration"
 .SH NAME
 resman-report \- read-only web report of one ResMan host
 .SH SYNOPSIS
@@ -49,6 +49,8 @@ The installer grants read access to the system user
 After replacing the default files, restore the ACLs with
 .BR /usr/lib/resman/setup-report-tls .
 The command also renews an unchanged generated certificate in its last 30 days.
+It repairs duplicate basic constraints in an unchanged generated certificate
+at any time. The key stays the same and the certificate fingerprint changes.
 .PP
 After a change of an address, port or file name, restart
 .B resman
