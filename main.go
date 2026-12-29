@@ -31,7 +31,7 @@ import (
 	"github.com/fdefilippo/resman/logging"
 )
 
-var version = "1.47.4"
+var version = "1.48.0"
 
 const (
 	exitStatusFailure       = 1

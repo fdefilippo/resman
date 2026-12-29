@@ -1,3 +1,9 @@
+resman (1.48.0-1) stable; urgency=medium
+
+  * Report: sort the users with a process now by every column.
+
+ -- Francesco Defilippo <francesco@defilippo.org>  Tue, 29 Dec 2026 16:49:57 +0100
+
 resman (1.47.4-1) stable; urgency=medium
 
   * Report: the Decisions page and its CSV file list changes of state instead

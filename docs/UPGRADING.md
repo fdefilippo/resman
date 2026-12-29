@@ -1,9 +1,9 @@
-# Upgrading from ResMan 1.25.x through 1.47.3 to ResMan 1.47.4
+# Upgrading from ResMan 1.25.x through 1.47.4 to ResMan 1.48.0
 
 Current metrics schema: 12. Schemas 7 through 11 migrate through transactional, versioned steps.
 
-This guide applies when moving from any ResMan release from 1.25.x through 1.47.3 to
-ResMan 1.47.4. This guide covers the post-1.25.1 audit remediation, the CPU Points
+This guide applies when moving from any ResMan release from 1.25.x through 1.47.4 to
+ResMan 1.48.0. This guide covers the post-1.25.1 audit remediation, the CPU Points
 cutover and systemd-native enforcement, and intentionally breaks
 incorrect or ambiguous contracts. The CPU Points cutover itself moved installations
 from releases through 1.30.8 to ResMan 1.31.1; version 1.32.0 suspended migration
@@ -38,6 +38,11 @@ and restores them before readiness.
 Read this document before installing the new package. Complete the required actions
 while ResMan is stopped; otherwise the service can correctly refuse startup before the
 operator-authored configuration has been recovered.
+
+## Users of the report (1.48.0)
+
+The table "Now" on the Users page of the report can be sorted by every column. No configuration
+edit is required. The upgrade restarts a running report, which ends its sessions.
 
 ## Decisions of the report (1.47.4)
 

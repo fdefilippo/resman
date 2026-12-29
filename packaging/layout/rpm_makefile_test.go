@@ -40,8 +40,8 @@ func TestRPMBuildDirectoryControlsEveryRPMBuildPath(t *testing.T) {
 			required := []string{
 				filepath.Join(topdir, "BUILD"),
 				filepath.Join(topdir, "RPMS"),
-				filepath.Join(topdir, "SOURCES", "resman-1.47.4.tar.gz"),
-				"cp scripts/sendmail.sh scripts/resman-sendmail-hook.sh scripts/prepare-go-worktree.sh resman-1.47.4/scripts/",
+				filepath.Join(topdir, "SOURCES", "resman-1.48.0.tar.gz"),
+				"cp scripts/sendmail.sh scripts/resman-sendmail-hook.sh scripts/prepare-go-worktree.sh resman-1.48.0/scripts/",
 				"cmd/ config/",
 				filepath.Join(topdir, "SPECS", "resman.spec"),
 				filepath.Join(topdir, "SRPMS"),
