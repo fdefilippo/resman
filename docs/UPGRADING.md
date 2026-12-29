@@ -1,9 +1,9 @@
-# Upgrading from ResMan 1.25.x through 1.47.4 to ResMan 1.48.0
+# Upgrading from ResMan 1.25.x through 1.48.0 to ResMan 1.49.0
 
 Current metrics schema: 12. Schemas 7 through 11 migrate through transactional, versioned steps.
 
-This guide applies when moving from any ResMan release from 1.25.x through 1.47.4 to
-ResMan 1.48.0. This guide covers the post-1.25.1 audit remediation, the CPU Points
+This guide applies when moving from any ResMan release from 1.25.x through 1.48.0 to
+ResMan 1.49.0. This guide covers the post-1.25.1 audit remediation, the CPU Points
 cutover and systemd-native enforcement, and intentionally breaks
 incorrect or ambiguous contracts. The CPU Points cutover itself moved installations
 from releases through 1.30.8 to ResMan 1.31.1; version 1.32.0 suspended migration
@@ -38,6 +38,16 @@ and restores them before readiness.
 Read this document before installing the new package. Complete the required actions
 while ResMan is stopped; otherwise the service can correctly refuse startup before the
 operator-authored configuration has been recovered.
+
+## Causes of degraded cycles in the report (1.49.0)
+
+The report shows why a control cycle was degraded or failed. The CSV file of the Decisions page
+has a new column, `failure_cause`, after `failure_kind`: adapt programs that read the columns by
+position. The MCP history has a field of the same name. Cycles recorded before the upgrade do not
+have a cause.
+
+No configuration edit is required, and the metrics schema stays the same. The upgrade restarts a
+running report, which ends its sessions. See [the guide](NODE-REPORT.md#what-degraded-means).
 
 ## Users of the report (1.48.0)
 
