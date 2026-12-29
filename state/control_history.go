@@ -2,10 +2,14 @@ package state
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/fdefilippo/resman/internal/controlhistory"
+	"github.com/fdefilippo/resman/internal/systemdunit"
 )
 
 // ControlHistoryResult describes both the available records and durable coverage.
@@ -52,6 +56,9 @@ func (m *Manager) finishControlCycle(run *controlCycleContext, cycleErr error) e
 		if run.failedStage == "" && entry.FailureKind != "context_cancelled" {
 			entry.FailureKind = "diagnostic_error"
 		}
+	}
+	if entry.Outcome == controlhistory.Degraded || entry.Outcome == controlhistory.Failed {
+		entry.FailureCause = failureCause(run, cycleErr)
 	}
 	if sample := run.metrics; sample != nil {
 		entry.SampleAvailable = true
@@ -108,6 +115,43 @@ func (m *Manager) finishControlCycle(run *controlCycleContext, cycleErr error) e
 	m.controlHist.pending = nil
 	m.controlHist.mu.Unlock()
 	return nil
+}
+
+// failureCause names what went wrong in a cycle with bounded codes, never with the text of
+// an error. A failed stage and incomplete observations each add their own.
+func failureCause(run *controlCycleContext, cycleErr error) string {
+	var causes []string
+	for _, warning := range run.degradedWarnings {
+		var observation persistenceObservationFailure
+		if errors.As(warning, &observation) {
+			causes = append(causes, observation.reason())
+		} else {
+			causes = append(causes, stageFailureCause(warning))
+		}
+	}
+	switch {
+	case run.failedStage != "":
+		causes = append(causes, stageFailureCause(cycleErr))
+	case cycleErr != nil: // Without a failed stage, only writing to the log can fail.
+		causes = append(causes, controlhistory.CauseLogWrite)
+	}
+	slices.Sort(causes)
+	return strings.Join(slices.Compact(causes), ",")
+}
+
+func stageFailureCause(err error) string {
+	var adapter *systemdunit.AdapterError
+	var capability *systemdunit.IODeviceWeightCapabilityError
+	switch {
+	case errors.As(err, &adapter):
+		return string(adapter.Reason)
+	case errors.As(err, &capability):
+		return string(capability.Reason)
+	case errors.Is(err, context.DeadlineExceeded):
+		return string(systemdunit.ReasonTimeout)
+	default:
+		return controlhistory.CauseUnclassified
+	}
 }
 
 func boundedHistoryTrigger(trigger string) string {

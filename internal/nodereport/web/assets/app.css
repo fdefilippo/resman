@@ -114,6 +114,11 @@
   overflow-wrap: anywhere;
 }
 
+.table-scroll td.outcome {
+  min-width: 10rem;
+  white-space: normal;
+}
+
 .table-scroll td.user-name,
 .table-scroll td.block-reason {
   min-width: 7rem;
@@ -176,6 +181,7 @@
 
   .table-scroll tbody th,
   .table-scroll td.long-text,
+  .table-scroll td.outcome,
   .table-scroll td.user-name,
   .table-scroll td.block-reason {
     min-width: 0;

@@ -791,7 +791,7 @@ The tool tests the pattern against these example users:
 
 `get_control_history` accepts `limit` (default 10, maximum 1000), keeps the existing
 entry fields, and adds session/cycle identity, outcome, sample availability, first
-failed stage, bounded failure kind, coverage and distinct intent/application evidence.
+failed stage, bounded failure kind and causes, coverage and distinct intent/application evidence.
 Unavailable samples are explicit, including blackout and pre-decision failures.
 The result exposes `persistence_status`, `pending_entries` and session-scoped
 `dropped_entries`; memory remains usable when the optional database is disabled or

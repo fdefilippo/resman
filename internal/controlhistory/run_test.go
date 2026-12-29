@@ -6,7 +6,7 @@ func TestSameState(t *testing.T) {
 	state := Entry{Details: Details{SessionID: "a", CycleID: 1, Outcome: Succeeded, BlockReason: "none"}, Decision: "maintain", Reason: "All resources within normal range"}
 	for name, change := range map[string]func(*Entry){
 		"session": func(e *Entry) { e.SessionID = "b" }, "decision": func(e *Entry) { e.Decision = "activate" }, "reason": func(e *Entry) { e.Reason = "Limits active" },
-		"outcome": func(e *Entry) { e.Outcome = Degraded }, "stage": func(e *Entry) { e.FailedStage = "x" }, "failure": func(e *Entry) { e.FailureKind = "x" },
+		"outcome": func(e *Entry) { e.Outcome = Degraded }, "stage": func(e *Entry) { e.FailedStage = "x" }, "failure": func(e *Entry) { e.FailureKind = "x" }, "cause": func(e *Entry) { e.FailureCause = "x" },
 		"mode": func(e *Entry) { e.EnforcementMode = "x" }, "intent": func(e *Entry) { e.RequestedIntent = "x" }, "action": func(e *Entry) { e.AppliedAction = "x" }, "block": func(e *Entry) { e.BlockReason = "x" },
 	} {
 		other := state

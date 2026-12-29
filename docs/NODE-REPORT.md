@@ -144,6 +144,24 @@ restart of ResMan begins a new row.
 The CSV file has the same rows, with the columns `first_finished_at`, `finished_at` and
 `cycles`.
 
+## What "degraded" means
+
+A `degraded` cycle reached its decision, but a part of its work did not succeed. A `failed` one
+reached none. The Overview and the Decisions page show the cause below the result, and
+the CSV file has its code in the column `failure_cause`.
+
+| Text | Code | What to do |
+|---|---|---|
+| user sessions started or ended during the cycle | `topology_changed` | Nothing, if the next cycle succeeds |
+| a systemd unit was no longer active, or was replaced | `unit_missing`, `unit_recreated` | The same |
+| systemd returned incomplete data about a unit | `malformed_reply` | The same. If it repeats, look for the unit in the log |
+| a time limit was exceeded | `timeout` | Check the load of the host at that time |
+| systemd could not be reached | `bus_unavailable` | Check `systemctl status` and the D-Bus service |
+| the ResMan log has the error | `unclassified` | Search the log at the time of the cycle |
+
+Other causes appear with their own text. "Cause not recorded" marks cycles from before ResMan
+1.49.0. The unit or user concerned is only in the log, `/var/log/resman.log` by default.
+
 ## Settings
 
 All keys are in `/etc/resman/resman.conf`.

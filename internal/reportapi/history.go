@@ -207,8 +207,11 @@ type Decision struct {
 	Outcome     string `json:"outcome"` // success, degraded, failed, cancelled or suspended
 	FailedStage string `json:"failed_stage"`
 	FailureKind string `json:"failure_kind"`
-	Decision    string `json:"decision"`
-	Reason      string `json:"reason"`
+	// FailureCause has the codes of what went wrong, separated by commas. It is empty for
+	// other outcomes and for cycles of a ResMan that did not record it.
+	FailureCause string `json:"failure_cause"`
+	Decision     string `json:"decision"`
+	Reason       string `json:"reason"`
 
 	// What the cycle asked for, what was applied, and why they differ.
 	EnforcementMode string `json:"enforcement_mode"`

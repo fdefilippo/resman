@@ -21,7 +21,7 @@ func TestDecisionsAndProcesses(t *testing.T) {
 				RequestedIntent: "activate", AppliedAction: "activate", BlockReason: "none", HostCPUPercent: pointer(81.0), EligibleCPUPercent: pointer(640.0),
 			}
 			if outcome == "failed" {
-				cycle = reportapi.Decision{FinishedAt: cycle.FinishedAt, Outcome: outcome, FailedStage: "collect_metrics", RequestedIntent: "none", AppliedAction: "none", BlockReason: "none"}
+				cycle = reportapi.Decision{FinishedAt: cycle.FinishedAt, Outcome: outcome, FailedStage: "collect_metrics", FailureCause: "timeout,topology_changed", RequestedIntent: "none", AppliedAction: "none", BlockReason: "none"}
 			}
 			f.decisions.Decisions = append(f.decisions.Decisions, cycle)
 		}
@@ -40,8 +40,8 @@ func TestDecisionsAndProcesses(t *testing.T) {
 				// The latest first.
 				"26 Dec 2026 09:54:05 26 Dec 2026 09:54:05 1 cycle activate Reason suspended suspended activate activate none 81.0 % 6.40 " +
 					"26 Dec 2026 09:53:05 26 Dec 2026 09:53:05 1 cycle activate Reason cancelled cancelled activate activate none 81.0 % 6.40 " +
-					"26 Dec 2026 09:52:05 26 Dec 2026 09:52:05 1 cycle no decision no reason recorded failed at collect_metrics none none none unknown unknown " +
-					"26 Dec 2026 09:51:05 26 Dec 2026 09:51:05 1 cycle activate Reason degraded degraded activate activate none 81.0 % 6.40 " +
+					"26 Dec 2026 09:52:05 26 Dec 2026 09:52:05 1 cycle no decision no reason recorded failed at collect_metrics a time limit was exceeded; user sessions started or ended during the cycle none none none unknown unknown " +
+					"26 Dec 2026 09:51:05 26 Dec 2026 09:51:05 1 cycle activate Reason degraded degraded cause not recorded activate activate none 81.0 % 6.40 " +
 					"26 Dec 2026 09:50:05 26 Dec 2026 09:50:05 1 cycle activate Reason success success activate none realtime_admission_protected 81.0 % 6.40",
 			},
 		},

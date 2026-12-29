@@ -159,11 +159,12 @@ func (s *reportSource) Decisions(ctx context.Context, period reportapi.Range, li
 			DurationMs: entry.DurationMs,
 			Trigger:    entry.Trigger,
 
-			Outcome:     string(entry.Outcome),
-			FailedStage: entry.FailedStage,
-			FailureKind: entry.FailureKind,
-			Decision:    entry.Decision,
-			Reason:      entry.Reason,
+			Outcome:      string(entry.Outcome),
+			FailedStage:  entry.FailedStage,
+			FailureKind:  entry.FailureKind,
+			FailureCause: entry.FailureCause,
+			Decision:     entry.Decision,
+			Reason:       entry.Reason,
 
 			EnforcementMode: entry.EnforcementMode,
 			RequestedIntent: entry.RequestedIntent,

@@ -192,14 +192,14 @@ func (s *server) decisionsCSV(w http.ResponseWriter, r *http.Request, current se
 		return
 	}
 	file := csvFile{page: "decisions", incomplete: answer.LimitReached, before: before, header: []string{
-		"first_finished_at", "finished_at", "cycles", "started_at", "duration_ms", "trigger", "outcome", "failed_stage", "failure_kind", "decision", "reason",
+		"first_finished_at", "finished_at", "cycles", "started_at", "duration_ms", "trigger", "outcome", "failed_stage", "failure_kind", "failure_cause", "decision", "reason",
 		"enforcement_mode", "requested", "applied", "block_reason", "host_cpu_percent", "eligible_cpu_cores", "observed_users",
 		"cpu_limited_users", "cpu_limits_active", "session_id", "cycle_id",
 	}}
 	for _, cycle := range slices.Backward(answer.Decisions) {
 		file.rows = append(file.rows, []string{
 			csvTime(cycle.FirstFinishedAt, q.zone), csvTime(cycle.FinishedAt, q.zone), csvInteger(&cycle.Cycles), csvTime(cycle.StartedAt, q.zone), csvInteger(&cycle.DurationMs), cycle.Trigger,
-			cycle.Outcome, cycle.FailedStage, cycle.FailureKind, cycle.Decision, cycle.Reason,
+			cycle.Outcome, cycle.FailedStage, cycle.FailureKind, cycle.FailureCause, cycle.Decision, cycle.Reason,
 			cycle.EnforcementMode, cycle.RequestedIntent, cycle.AppliedAction, cycle.BlockReason,
 			csvNumber(cycle.HostCPUPercent, 1, 3), csvNumber(cycle.EligibleCPUPercent, 0.01, 3), csvInteger(cycle.ObservedUsers),
 			csvInteger(&cycle.CPULimitedUsers), strconv.FormatBool(cycle.CPULimitsActive), cycle.SessionID, csvInteger(&cycle.CycleID),

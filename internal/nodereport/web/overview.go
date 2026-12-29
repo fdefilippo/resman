@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/fdefilippo/resman/internal/nodereport/session"
@@ -190,6 +191,7 @@ type decisionRow struct {
 	Activates          bool
 	Releases           bool
 	Failure            string // Empty after a success.
+	Cause              string // Of a degraded or failed cycle.
 	Requested, Applied string
 	BlockReason        string // Empty when nothing was blocked.
 }
@@ -391,7 +393,7 @@ func latestDecisions(cycles []reportapi.Decision, now time.Time, zone *time.Loca
 }
 
 func repeats(cycle, previous reportapi.Decision) bool {
-	return cycle.Decision == previous.Decision && cycle.Outcome == previous.Outcome && cycle.FailedStage == previous.FailedStage &&
+	return cycle.Decision == previous.Decision && cycle.Outcome == previous.Outcome && cycle.FailedStage == previous.FailedStage && cycle.FailureCause == previous.FailureCause &&
 		cycle.RequestedIntent == previous.RequestedIntent && cycle.AppliedAction == previous.AppliedAction && cycle.BlockReason == previous.BlockReason
 }
 
@@ -419,5 +421,38 @@ func newDecisionRow(cycle reportapi.Decision, now time.Time, zone *time.Location
 			row.Failure += " at " + cycle.FailedStage
 		}
 	}
+	if cycle.Outcome == "degraded" || cycle.Outcome == "failed" {
+		row.Cause = causeText(cycle.FailureCause)
+	}
 	return row
+}
+
+// causeTexts words the causes that an operator can meet on a healthy or a busy host.
+var causeTexts = map[string]string{
+	"topology_changed":               "user sessions started or ended during the cycle",
+	"unit_missing":                   "a systemd unit was no longer active",
+	"unit_recreated":                 "a systemd unit was replaced during the cycle",
+	"malformed_reply":                "systemd returned incomplete data about a unit",
+	"bus_unavailable":                "systemd could not be reached",
+	"timeout":                        "a time limit was exceeded",
+	"kernel_verification_failed":     "a value of the kernel could not be verified",
+	"cpu_points_observation_failure": "CPU accounting could not be read",
+	"ram_observation_failure":        "memory accounting could not be read",
+	"log_write_failed":               "the log could not be written",
+	"unclassified":                   "the ResMan log has the error",
+}
+
+func causeText(codes string) string {
+	if codes == "" {
+		return "cause not recorded"
+	}
+	causes := strings.Split(codes, ",")
+	for i, code := range causes {
+		text, known := causeTexts[code]
+		if !known {
+			text = strings.ReplaceAll(code, "_", " ")
+		}
+		causes[i] = text
+	}
+	return strings.Join(causes, "; ")
 }

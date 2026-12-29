@@ -179,6 +179,12 @@ and block reason. CPU request/application and I/O coverage retain their own fiel
 A failed collection or a blackout attempt has `sample_available=false`; the legacy
 numeric fields must not be read as measured zeros in those entries. Failure records
 contain a first failed stage and bounded failure kind, not raw errors or credentials.
+`failure_cause` names what went wrong in a `degraded` or `failed` attempt, also when no
+stage failed. It has one or more bounded codes, sorted and separated by commas: the reason
+of the systemd adapter or of the I/O weight capability, such as `topology_changed` or
+`timeout`; `cpu_points_observation_failure` or `ram_observation_failure` for accounting that
+could not be read; `log_write_failed`; or `unclassified`, when only the log has the error.
+Attempts recorded before ResMan 1.49.0 do not have it.
 Host CPU sample availability and its bounded unavailable reason are stored separately
 from the availability of the overall decision sample. A missing host sample is never
 a measured zero. Existing policy reasons remain available. Full error diagnostics remain in logs.

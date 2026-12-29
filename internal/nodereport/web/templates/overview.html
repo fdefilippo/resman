@@ -61,7 +61,8 @@
 {{else}}{{range .Decisions}}<div class="decision">
 <div class="decision-time">{{.Time}}</div>
 <div><span class="badge {{if .Activates}}bg-orange-lt{{else if .Releases}}bg-green-lt{{else}}bg-secondary-lt{{end}}">{{.Decision}}</span>{{with .Failure}} <span class="badge bg-red-lt">{{.}}</span>{{end}}
-<div>{{.Reason}}</div>
+<div>{{.Reason}}</div>{{with .Cause}}
+<div>Problem: {{.}}</div>{{end}}
 <div class="text-secondary">Requested: {{or .Requested "unknown"}}. Applied: {{or .Applied "unknown"}}{{with .BlockReason}} ({{.}}){{end}}.</div></div>
 </div>
 {{else}}<div class="card-body text-secondary">No recorded control cycle activated or released limits, or failed.</div>

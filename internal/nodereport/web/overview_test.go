@@ -364,8 +364,11 @@ func TestLatestDecisions(t *testing.T) {
 	if len(rows) != maxLatestDecisions || rows[0].Time != "09:39" || rows[0].Failure != "failed at collect_metrics" || rows[0].Decision != "no decision" || rows[1].Time != "09:38" {
 		t.Errorf("rows = %+v", rows)
 	}
-	degraded := []reportapi.Decision{{FinishedAt: at, Outcome: "degraded", Decision: "MAINTAIN_CURRENT_STATE"}}
-	if rows := latestDecisions(degraded, at, time.UTC); len(rows) != 1 || rows[0].Decision != "maintain" || rows[0].Failure != "degraded" {
+	if rows[0].Cause != "cause not recorded" || rows[1].Cause != "" {
+		t.Errorf("causes = %q and %q, want an unknown one for the failure only", rows[0].Cause, rows[1].Cause)
+	}
+	degraded := []reportapi.Decision{{FinishedAt: at, Outcome: "degraded", FailureCause: "malformed_reply,some_new_code", Decision: "MAINTAIN_CURRENT_STATE"}}
+	if rows := latestDecisions(degraded, at, time.UTC); len(rows) != 1 || rows[0].Decision != "maintain" || rows[0].Failure != "degraded" || rows[0].Cause != "systemd returned incomplete data about a unit; some new code" {
 		t.Errorf("a degraded cycle is missing: %+v", rows)
 	}
 }

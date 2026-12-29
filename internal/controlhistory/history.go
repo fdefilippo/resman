@@ -17,6 +17,12 @@ const (
 	Suspended Outcome = "suspended"
 )
 
+// Causes of a degraded or failed attempt that no other package names.
+const (
+	CauseLogWrite     = "log_write_failed"
+	CauseUnclassified = "unclassified" // Only the log has the error.
+)
+
 // PersistenceStatus reports access to the optional durable observation sink.
 type PersistenceStatus string
 
@@ -28,7 +34,8 @@ const (
 
 // Details adds explicit availability and execution evidence to the legacy fields.
 // Missing samples never represent measured zeros. FailedStage is a bounded stage
-// name; raw errors, which can contain credentials, are deliberately not persisted.
+// name and FailureCause has bounded codes; raw errors, which can contain credentials, are
+// deliberately not persisted.
 type Details struct {
 	SessionID                 string    `json:"session_id"`
 	CycleID                   int64     `json:"cycle_id"`
@@ -37,6 +44,7 @@ type Details struct {
 	Outcome                   Outcome   `json:"outcome"`
 	FailedStage               string    `json:"failed_stage,omitempty"`
 	FailureKind               string    `json:"failure_kind,omitempty"`
+	FailureCause              string    `json:"failure_cause,omitempty"` // Sorted codes, separated by commas.
 	Suspended                 bool      `json:"suspended"`
 	HostCPUUsageAvailable     bool      `json:"host_cpu_usage_available"`
 	HostCPUUnavailableReason  string    `json:"host_cpu_unavailable_reason,omitempty"`

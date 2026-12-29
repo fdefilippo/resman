@@ -341,7 +341,7 @@ were none, and there is no file.
 
 The Decisions page has one row for each series of consecutive control cycles with the same
 state, because a host can repeat one decision for days. The state is the decision, its reason,
-the outcome with its stage and kind of failure, the enforcement mode, what was requested and
+the outcome with its stage, kind and cause of failure, the enforcement mode, what was requested and
 applied, and the block reason. Measured values do not change it, and neither do figures within
 a reason: "waiting 45s" continues "waiting 1m15s". The row has the times of the first and the
 latest cycle and their number; everything else is of the latest one. A restart of ResMan begins

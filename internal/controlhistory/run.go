@@ -18,7 +18,7 @@ type Run struct {
 // two sessions are never the same state, because nothing is known about the time between.
 func (e Entry) SameState(other Entry) bool {
 	return e.SessionID == other.SessionID && e.Decision == other.Decision && e.Outcome == other.Outcome &&
-		e.FailedStage == other.FailedStage && e.FailureKind == other.FailureKind &&
+		e.FailedStage == other.FailedStage && e.FailureKind == other.FailureKind && e.FailureCause == other.FailureCause &&
 		e.EnforcementMode == other.EnforcementMode && e.RequestedIntent == other.RequestedIntent &&
 		e.AppliedAction == other.AppliedAction && e.BlockReason == other.BlockReason &&
 		(e.Reason == other.Reason || withoutFigures(e.Reason) == withoutFigures(other.Reason))

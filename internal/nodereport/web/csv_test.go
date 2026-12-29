@@ -139,12 +139,12 @@ func TestCSVDownloads(t *testing.T) {
 						RequestedIntent: "activate", AppliedAction: "none", BlockReason: "realtime_admission_protected",
 						HostCPUPercent: pointer(81.0), EligibleCPUPercent: pointer(640.0), ObservedUsers: pointer(3), CPULimitedUsers: 2, CPULimitsActive: true,
 					},
-					{SessionID: "s", CycleID: 8, StartedAt: f.now.Add(-time.Second), FinishedAt: f.now.Add(-time.Second), Outcome: "failed", FailedStage: "collect_metrics", FailureKind: "stage_error"},
+					{SessionID: "s", CycleID: 8, StartedAt: f.now.Add(-time.Second), FinishedAt: f.now.Add(-time.Second), Outcome: "failed", FailedStage: "collect_metrics", FailureKind: "stage_error", FailureCause: "timeout"},
 				}}
 			},
-			want: "first_finished_at,finished_at,cycles,started_at,duration_ms,trigger,outcome,failed_stage,failure_kind,decision,reason,enforcement_mode,requested,applied,block_reason,host_cpu_percent,eligible_cpu_cores,observed_users,cpu_limited_users,cpu_limits_active,session_id,cycle_id\n" +
-				"2026-12-26T10:00:04+01:00,2026-12-26T10:00:04+01:00,1,2026-12-26T10:00:04+01:00,0,,failed,collect_metrics,stage_error,,,,,,,,,,0,false,s,8\n" +
-				"2026-12-26T08:00:05+01:00,2026-12-26T09:00:05+01:00,120,2026-12-26T09:00:04+01:00,1000,psi,success,,,ACTIVATE_LIMITS,'@reason,systemd_native,activate,none,realtime_admission_protected,81.000,6.400,3,2,true,s,7\n",
+			want: "first_finished_at,finished_at,cycles,started_at,duration_ms,trigger,outcome,failed_stage,failure_kind,failure_cause,decision,reason,enforcement_mode,requested,applied,block_reason,host_cpu_percent,eligible_cpu_cores,observed_users,cpu_limited_users,cpu_limits_active,session_id,cycle_id\n" +
+				"2026-12-26T10:00:04+01:00,2026-12-26T10:00:04+01:00,1,2026-12-26T10:00:04+01:00,0,,failed,collect_metrics,stage_error,timeout,,,,,,,,,,0,false,s,8\n" +
+				"2026-12-26T08:00:05+01:00,2026-12-26T09:00:05+01:00,120,2026-12-26T09:00:04+01:00,1000,psi,success,,,,ACTIVATE_LIMITS,'@reason,systemd_native,activate,none,realtime_admission_protected,81.000,6.400,3,2,true,s,7\n",
 		},
 		{
 			path: "/processes.csv", name: "processes" + day, page: "processes",

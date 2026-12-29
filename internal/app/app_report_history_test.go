@@ -132,7 +132,7 @@ func TestReportHistoryReadsDatabase(t *testing.T) {
 		IODeviceWeightEffectQualificationProvenance: "none", IODeviceWeightValuesJSON: "[]", IODeviceWeightObservedDelivery: "not_measured"}
 	cycle := func(id int64, sampled bool) controlhistory.Entry {
 		return controlhistory.Entry{
-			Details: controlhistory.Details{SessionID: "s", CycleID: id, StartedAt: at, Trigger: "ticker", Outcome: controlhistory.Failed, FailedStage: "stage", FailureKind: "stage_error",
+			Details: controlhistory.Details{SessionID: "s", CycleID: id, StartedAt: at, Trigger: "ticker", Outcome: controlhistory.Failed, FailedStage: "stage", FailureKind: "stage_error", FailureCause: "timeout",
 				HostCPUUsageAvailable: sampled, SampleAvailable: sampled, EnforcementMode: "mode", RequestedIntent: "activate", AppliedAction: "none", BlockReason: "block"},
 			Timestamp: at.Add(time.Duration(id) * time.Second), Decision: "decision", Reason: "reason", DurationMs: 3, CPUActivelyLimitedUsersCount: 4, CPULimitsActive: true,
 		}
@@ -206,7 +206,7 @@ func TestReportHistoryReadsDatabase(t *testing.T) {
 	if sampled.HostCPUPercent == nil || *sampled.HostCPUPercent != 0 || sampled.EligibleCPUPercent == nil || sampled.ObservedUsers == nil {
 		t.Errorf("a measured zero was reported as unknown: %+v", sampled)
 	}
-	want := reportapi.Decision{Cycles: 2, FirstFinishedAt: at.Add(1500 * time.Millisecond), SessionID: "s", CycleID: 2, StartedAt: at, FinishedAt: at.Add(2 * time.Second), DurationMs: 3, Trigger: "ticker", Outcome: "failed", FailedStage: "stage", FailureKind: "stage_error",
+	want := reportapi.Decision{Cycles: 2, FirstFinishedAt: at.Add(1500 * time.Millisecond), SessionID: "s", CycleID: 2, StartedAt: at, FinishedAt: at.Add(2 * time.Second), DurationMs: 3, Trigger: "ticker", Outcome: "failed", FailedStage: "stage", FailureKind: "stage_error", FailureCause: "timeout",
 		Decision: "decision", Reason: "reason", EnforcementMode: "mode", RequestedIntent: "activate", AppliedAction: "none", BlockReason: "block", CPULimitedUsers: 4, CPULimitsActive: true}
 	if blind != want {
 		t.Errorf("decision without a sample = %+v, want %+v", blind, want)
