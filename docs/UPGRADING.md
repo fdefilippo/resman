@@ -1,9 +1,9 @@
-# Upgrading from ResMan 1.25.x through 1.47.1 to ResMan 1.47.2
+# Upgrading from ResMan 1.25.x through 1.47.2 to ResMan 1.47.3
 
 Current metrics schema: 12. Schemas 7 through 11 migrate through transactional, versioned steps.
 
-This guide applies when moving from any ResMan release from 1.25.x through 1.47.1 to
-ResMan 1.47.2. This guide covers the post-1.25.1 audit remediation, the CPU Points
+This guide applies when moving from any ResMan release from 1.25.x through 1.47.2 to
+ResMan 1.47.3. This guide covers the post-1.25.1 audit remediation, the CPU Points
 cutover and systemd-native enforcement, and intentionally breaks
 incorrect or ambiguous contracts. The CPU Points cutover itself moved installations
 from releases through 1.30.8 to ResMan 1.31.1; version 1.32.0 suspended migration
@@ -39,13 +39,36 @@ Read this document before installing the new package. Complete the required acti
 while ResMan is stopped; otherwise the service can correctly refuse startup before the
 operator-authored configuration has been recovered.
 
+## Report access through NSS groups (1.47.3)
+
+**Check who is in the allowed groups before you upgrade a host with the report enabled.**
+Until 1.47.2 the report also ran the account rules of PAM. On hosts whose SSSD has no rule
+that admits the service `resman-report`, they refused every user after the right password,
+with `stage=pam_account` in the journal. Now PAM verifies only the password, and
+membership in a group of `REPORT_ALLOWED_GROUPS`, as NSS lists it, decides alone.
+
+What changes for people who are in an allowed group:
+
+- Rules of SSSD, FreeIPA (HBAC) or `pam_access` no longer keep them out of the report. If you
+  used such a rule to restrict the report, use the groups instead.
+- An expired local account (`chage -E`) or an expired password no longer prevents a sign-in or
+  ends a session. Remove the account from the group.
+- On Enterprise Linux with `pam_faillock`, a successful sign-in to the report no longer clears
+  the count of failures.
+
+No configuration edit is required. Entries for `resman-report` and `resman-report-recheck` in
+`sssd.conf` or in FreeIPA are no longer needed. The upgrade removes
+`/etc/pam.d/resman-report-recheck`; a changed copy stays as `.rpmsave` or `.dpkg-bak`. A
+changed `/etc/pam.d/resman-report` stays as it is, and its `account` lines have no effect.
+The upgrade restarts a running report, which ends its sessions. See
+[the guide](NODE-REPORT.md#who-may-sign-in).
+
 ## Report sign-in test (1.47.2)
 
 Upgrading from 1.47.1 requires no configuration changes. The new offline test
 runs from the source tree with `make test-functional-node-report-auth`.
-Report access still requires PAM authentication, PAM account approval and
-membership in an allowed group. Both PAM services must be authorized on hosts
-that restrict access by service name.
+Report access still required PAM authentication, PAM account approval and
+membership in an allowed group. Version 1.47.3 changes that.
 
 ## Report certificate repair (1.47.1)
 

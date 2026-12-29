@@ -11,7 +11,7 @@
 # - Standalone SMTP sendmail helper
 
 Name:    resman
-Version: 1.47.2
+Version: 1.47.3
 Release: 1%{?dist}
 Summary: Dynamic CPU, RAM and IO resource management tool using cgroups v2 with memory.high and io controller support
 
@@ -93,7 +93,7 @@ v1.37.0: share one sample-scoped process-authority inventory across CPU, RAM and
 v1.38.0: add capability-probed relative block-I/O weights with independent leases.
 v1.39.0: let an operator declare observation where the cpu controller cannot be delegated.
 
-Read /usr/share/doc/resman/UPGRADING.md before upgrading from 1.25.x through 1.47.1 to 1.47.2.
+Read /usr/share/doc/resman/UPGRADING.md before upgrading from 1.25.x through 1.47.2 to 1.47.3.
 
 **IMPORTANT: CGO is required for this package**
 
@@ -407,6 +407,11 @@ verify_report_acl /etc/resman/report/tls 750 r-x
 %doc %{_docdir}/%{name}/NODE-REPORT.md
 
 %changelog
+* Tue Dec 29 2026 Francesco Defilippo <francesco@defilippo.org> - 1.47.3-1
+- Report sign-in: PAM verifies only the password, and NSS groups alone authorize.
+- Access rules of SSSD without an entry for the report no longer refuse its users.
+- Remove the PAM service resman-report-recheck.
+
 * Tue Dec 29 2026 Francesco Defilippo <francesco@defilippo.org> - 1.47.2-1
 - Add an offline HTTPS sign-in test with disposable PAM and NSS accounts.
 - Keep report access checks and configuration unchanged from 1.47.1.
