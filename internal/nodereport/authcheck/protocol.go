@@ -44,7 +44,8 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, checker Checker, lo
 	defer cancel()
 
 	var known atomic.Bool
-	request, response, reason := answer(ctx, in, checker, &known)
+	request, checked := answer(ctx, in, checker, &known)
+	response := checked.response
 	user := request.Username
 	if request.Operation != OperationRecheck && !known.Load() {
 		user = LoggedName(user)
@@ -56,8 +57,8 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, checker Checker, lo
 	case OutcomeUnavailable:
 		level = slog.LevelError
 	}
-	log.Log(ctx, level, "Report access checked", "outcome", response.Outcome, "reason", reason,
-		"operation", request.Operation, "user", user, "account", response.Username, "remote", request.RemoteAddress)
+	log.Log(ctx, level, "Report access checked", "outcome", response.Outcome, "reason", checked.reason,
+		"operation", request.Operation, "user", user, "account", response.Username, "remote", request.RemoteAddress, "stage", checked.stage)
 
 	line, err := encodeLine(response)
 	if err != nil {
@@ -69,7 +70,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, checker Checker, lo
 	return nil
 }
 
-func answer(ctx context.Context, in io.Reader, checker Checker, known *atomic.Bool) (Request, Response, string) {
+func answer(ctx context.Context, in io.Reader, checker Checker, known *atomic.Bool) (Request, checkResult) {
 	type received struct {
 		request Request
 		err     error
@@ -83,23 +84,18 @@ func answer(ctx context.Context, in io.Reader, checker Checker, known *atomic.Bo
 	}
 	switch {
 	case errors.Is(err, errOversized), errors.Is(err, errIncomplete), errors.Is(err, errMalformed):
-		return Request{}, Response{Outcome: OutcomeRefused}, err.Error()
+		return Request{}, result(OutcomeRefused, stageRequest, err.Error())
 	case err != nil:
-		return Request{}, Response{Outcome: OutcomeUnavailable}, fmt.Sprintf("read the request: %v", err)
+		return Request{}, result(OutcomeUnavailable, stageRequest, fmt.Sprintf("read the request: %v", err))
 	}
 
-	type result struct {
-		response Response
-		reason   string
-	}
-	checked, err := await(ctx, func() result {
-		response, reason := checker.Check(ctx, input.request, known)
-		return result{response, reason}
+	checked, err := await(ctx, func() checkResult {
+		return checker.check(ctx, input.request, known)
 	})
 	if err != nil {
-		return input.request, Response{Outcome: OutcomeUnavailable}, fmt.Sprintf("the check did not finish: %v", err)
+		return input.request, result(OutcomeUnavailable, stageTimeout, fmt.Sprintf("the check did not finish: %v", err))
 	}
-	return input.request, checked.response, checked.reason
+	return input.request, checked
 }
 
 // await runs a call that may never return and stops waiting when ctx ends.

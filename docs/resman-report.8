@@ -96,6 +96,16 @@ and the repeated check uses
 .BR resman-report-recheck .
 A policy that names PAM services must allow both. If it allows only the first, users can
 sign in, but the session ends at its first repeated check, after 5 minutes.
+.PP
+The authentication service journal records the final stage of each check.
+.B pam_auth
+identifies password authentication and
+.B pam_account
+identifies the host account check. After PAM accepts the account, NSS supplies
+the primary and supplementary groups of the canonical user. The
+.B report_groups
+stage checks their numeric IDs against the groups configured in
+.BR REPORT_ALLOWED_GROUPS .
 .TP
 .B SSSD with Active Directory
 With

@@ -179,7 +179,8 @@ func TestChecker(t *testing.T) {
 			if tt.policy != nil {
 				policy = func(context.Context) (reportapi.AccessPolicy, error) { return reportapi.AccessPolicy{}, tt.policy }
 			}
-			response, reason := Checker{PAM: &tt.pam, Policy: policy, Groups: groups}.Check(t.Context(), tt.request, new(atomic.Bool))
+			checked := Checker{PAM: &tt.pam, Policy: policy, Groups: groups}.check(t.Context(), tt.request, new(atomic.Bool))
+			response, reason := checked.response, checked.reason
 
 			want := Response{Outcome: tt.want, Username: tt.username}
 			if tt.policy == nil && response.Generation != "" {

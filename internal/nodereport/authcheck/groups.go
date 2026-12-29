@@ -27,6 +27,29 @@ type Account struct {
 	GIDs []uint32 // Every group, the primary one included.
 }
 
+// resolvedGroups distinguishes unknown configured names from NSS outages.
+type resolvedGroups struct {
+	gids    []uint32
+	unknown []string
+	failure error
+}
+
+func resolveGroups(resolver GroupResolver, names []string) resolvedGroups {
+	var groups resolvedGroups
+	for _, name := range names {
+		gid, err := resolver.GroupID(name)
+		switch {
+		case errors.Is(err, ErrUnknown):
+			groups.unknown = append(groups.unknown, name)
+		case err != nil:
+			groups.failure = errors.Join(groups.failure, err)
+		default:
+			groups.gids = append(groups.gids, gid)
+		}
+	}
+	return groups
+}
+
 // systemGroups uses NSS through os/user. That needs cgo, which the PAM binding
 // guarantees, and a build without the osusergo tag: with it os/user reads only
 // /etc/passwd and /etc/group. A test pins that build-report does not set it.

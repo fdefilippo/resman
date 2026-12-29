@@ -104,6 +104,60 @@ func TestServeProtocol(t *testing.T) {
 	}
 }
 
+type recordingGroups struct {
+	fakeGroups
+	profiled string
+}
+
+func (g *recordingGroups) Account(name string) (Account, error) {
+	g.profiled = name
+	return g.fakeGroups.Account(name)
+}
+
+func TestServeAccessStages(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		pamErr    error
+		group     string
+		canonical string
+		stage     string
+		want      Outcome
+	}{
+		{"wrong password", &pamFailure{stagePAMAuth, ErrRefused}, "operators", "", "pam_auth", OutcomeRefused},
+		{"account denied", &pamFailure{stagePAMAccount, ErrRefused}, "operators", "", "pam_account", OutcomeRefused},
+		{"unknown profile", nil, "operators", "absent", "nss_profile", OutcomeRefused},
+		{"unknown group", nil, "missing", "anna", "nss_groups", OutcomeRefused},
+		{"nonmember", nil, "auditors", "anna", "report_groups", OutcomeRefused},
+		{"primary group", nil, "bruno", "bruno", "report_groups", OutcomeAccepted},
+		{"supplementary group", nil, "operators", "anna", "report_groups", OutcomeAccepted},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pam := &fakePAM{err: tt.pamErr, canonical: map[string]string{"alias": tt.canonical}}
+			groups := &recordingGroups{fakeGroups: testGroups()}
+			checker := Checker{PAM: pam, Policy: policyOf(tt.group), Groups: groups}
+			req := Request{Operation: OperationLogin, Username: "alias", Password: testPassword, RemoteAddress: "192.0.2.7"}
+			var output, logged bytes.Buffer
+			if err := Serve(t.Context(), strings.NewReader(requestLine(t, req)), &output, checker, slog.New(slog.NewTextHandler(&logged, nil))); err != nil {
+				t.Fatal(err)
+			}
+			if groups.profiled != tt.canonical {
+				t.Errorf("profiled %q, want %q", groups.profiled, tt.canonical)
+			}
+			if !strings.Contains(logged.String(), "stage="+tt.stage) {
+				t.Errorf("missing stage %q in %s", tt.stage, &logged)
+			}
+			want := Response{Outcome: tt.want, Generation: reportapi.NewAccessPolicy([]string{tt.group}).Generation}
+			if tt.want == OutcomeAccepted {
+				want.Username = tt.canonical
+			}
+			line, err := encodeLine(want)
+			if err != nil || !bytes.Equal(output.Bytes(), line) {
+				t.Fatalf("unexpected socket response: %s (%v)", &output, err)
+			}
+		})
+	}
+}
+
 func TestServeReportsBrokenConnection(t *testing.T) {
 	broken := errors.New("connection reset")
 	log := slog.New(slog.DiscardHandler)

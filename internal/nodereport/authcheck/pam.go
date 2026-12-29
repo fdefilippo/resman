@@ -24,40 +24,38 @@ type systemPAM struct {
 // NewPAM returns the PAM library of this host.
 func NewPAM() PAM { return systemPAM{} }
 
-type pamStep struct {
-	name string
-	run  func(*pam.Transaction) error
+// pamFailure preserves the failing step without parsing localized PAM messages.
+type pamFailure struct {
+	stage checkStage
+	cause error
 }
 
-var accountStep = pamStep{"account management", func(t *pam.Transaction) error {
-	return t.AcctMgmt(pam.DisallowNullAuthtok)
-}}
-
-func remoteHostStep(remote string) pamStep {
-	return pamStep{"set the remote host", func(t *pam.Transaction) error { return t.SetItem(pam.Rhost, remote) }}
-}
+func (e *pamFailure) Error() string { return e.cause.Error() }
+func (e *pamFailure) Unwrap() error { return e.cause }
 
 func (p systemPAM) Login(username, password, remote string) (string, error) {
-	conv := &conversation{password: &password}
-	authenticate := func(t *pam.Transaction) error {
-		if err := t.Authenticate(pam.DisallowNullAuthtok); err != nil {
-			return err
-		}
-		// A module such as pam_rootok succeeds without a question, because this
-		// process is root. That says nothing about the browser's user.
-		if !conv.answered.Load() {
-			return fmt.Errorf("%w: it did not ask for the password", ErrRefused)
-		}
-		return nil
-	}
-	return p.run(loginService, username, conv, remoteHostStep(remote), pamStep{"authentication", authenticate}, accountStep)
+	return p.run(loginService, username, remote, &conversation{password: &password})
 }
 
 func (p systemPAM) Recheck(username, remote string) (string, error) {
-	return p.run(recheckService, username, &conversation{}, remoteHostStep(remote), accountStep)
+	return p.run(recheckService, username, remote, &conversation{})
 }
 
-func (p systemPAM) run(service, username string, conv *conversation, steps ...pamStep) (canonical string, err error) {
+func (c *conversation) authenticate(t *pam.Transaction) error {
+	if err := c.verdict("authentication", t.Authenticate(pam.DisallowNullAuthtok)); err != nil {
+		return err
+	}
+	// A module such as pam_rootok may accept the helper's own UID without
+	// asking the browser's user for a password.
+	if !c.answered.Load() {
+		return fmt.Errorf("%w: it did not ask for the password", ErrRefused)
+	}
+	return nil
+}
+
+// run keeps credential and account checks in one PAM transaction. Both login
+// and recheck must pass the host's account policy before NSS profiling.
+func (p systemPAM) run(service, username, remote string, conv *conversation) (canonical string, err error) {
 	// A module may keep state of the calling thread between two steps.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -76,10 +74,16 @@ func (p systemPAM) run(service, username string, conv *conversation, steps ...pa
 			canonical, err = "", errors.Join(err, fmt.Errorf("PAM end: %w", endErr))
 		}
 	}()
-	for _, step := range steps {
-		if err := conv.verdict(step.name, step.run(transaction)); err != nil {
-			return "", err
+	if err := conv.verdict("set the remote host", transaction.SetItem(pam.Rhost, remote)); err != nil {
+		return "", err
+	}
+	if service != recheckService {
+		if err := conv.authenticate(transaction); err != nil {
+			return "", &pamFailure{stagePAMAuth, err}
 		}
+	}
+	if err := conv.verdict("account management", transaction.AcctMgmt(pam.DisallowNullAuthtok)); err != nil {
+		return "", &pamFailure{stagePAMAccount, err}
 	}
 	canonical, err = transaction.GetItem(pam.User)
 	return canonical, classify("read the account name", err)

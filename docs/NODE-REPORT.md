@@ -228,6 +228,17 @@ sudo gpasswd -d alice resman-viewers
 
 ## PAM
 
+At sign-in, PAM verifies the password and applies the host's account restrictions
+in the same transaction. The five-minute check repeats the account step without
+asking for a password. Both operations require approval from the host.
+
+ResMan rejects UID 0 before PAM if NSS recognizes the name. After PAM succeeds,
+ResMan looks up the account name returned by PAM, rejects UID 0 again and reads
+the primary and supplementary groups through NSS. It compares their numeric GIDs
+with the GIDs of the names in `REPORT_ALLOWED_GROUPS`. One match is sufficient.
+An empty member list from `getent group GROUP` can still be consistent with
+primary membership. Check `id -G USER` and the GID from `getent group GROUP`.
+
 The report uses two PAM services:
 
 | Service | When | File |
@@ -293,7 +304,7 @@ journalctl -u resman-report.service -u 'resman-report-auth@*'
 | `The TLS certificate cannot be used` | Status 78. Check the paths, that the key belongs to the certificate, and that the user `resman` can read both |
 | `duplicate extension` with OID `2.5.29.19` | Upgrade to 1.47.1 or later to repair the package-generated certificate, then restart `resman-report`. Ask the issuer to replace a custom certificate |
 | `The listener cannot be opened` | Another program has the port, or the host does not have the address in `REPORT_BIND_HOST` |
-| `Report access checked`, `outcome=refused` | `reason` tells why: the password, the account, or no allowed group. Groups that the host does not know are named there |
+| `Report access checked`, `outcome=refused` | Check `stage` and `reason` in the authentication service journal. Unknown group names appear in the reason |
 | `Report access checked`, `outcome=unavailable` | The check could not be completed. `reason` names PAM, the name service or ResMan |
 | `Sign-in unavailable` | The same from the side of the web service, or `resman-report-auth.socket` is not started, or too many people sign in at once. The field `error` names the cause, or the unit whose journal has it |
 | `Sign-in throttled` | Too many failures of the account or from its address. Wait |
@@ -301,6 +312,20 @@ journalctl -u resman-report.service -u 'resman-report-auth@*'
 | `Session check unavailable` | The repeated check of a user who is signed in could not be completed. The session goes on, until 30 minutes after the last successful check. The line `Report access checked` tells why. If there is none, no check ran, and the field `error` of this line has the cause |
 | `ResMan is not reachable` | `resman` has stopped, or `REPORT_ALLOWED_GROUPS` is now empty. The pages come back by themselves |
 | `http: TLS handshake error`, or an `http2:` error of a connection | A browser or a scanner broke off, or does not accept the certificate. There is one such line a minute at most; `omitted_since_last` counts the others |
+
+The `stage` field identifies where the check ended. Only the local journal
+receives this detail.
+
+| Stage | What to check |
+|---|---|
+| `pam_auth` | Password authentication and prompts at sign-in |
+| `pam_account` | Account restrictions, expiration and service-specific rules. For a login, the password step already succeeded. Changing the allowed groups cannot resolve this refusal |
+| `pam` | PAM setup, account name or transaction errors |
+| `nss_identity` | Initial user lookup and UID 0 exclusion |
+| `nss_profile` | Canonical account lookup, UID 0 exclusion and group membership retrieval |
+| `nss_groups` | Resolution of configured group names |
+| `report_groups` | Membership decision against the resolved GIDs. Read `outcome` for the decision |
+| `policy`, `request`, `timeout` | Access policy, input or check deadline |
 
 The journal also has every sign-in, sign-out and CSV download, with account and address. A typed
 name that does not look like an account is not logged, because it can be a password.

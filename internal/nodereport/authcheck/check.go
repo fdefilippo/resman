@@ -77,37 +77,61 @@ type Checker struct {
 	Groups GroupResolver
 }
 
-// Check decides one request. The reason is for the journal only: it contains neither
-// the password nor a user name that does not exist, and the browser must not see it.
-//
-// Check sets known as soon as the user name turns out to be an account. The caller
-// may read it while Check still runs.
-func (c Checker) Check(ctx context.Context, request Request, known *atomic.Bool) (Response, string) {
+type checkStage string
+
+const (
+	stageRequest       checkStage = "request"
+	stagePolicy        checkStage = "policy"
+	stageNSSIdentity   checkStage = "nss_identity"
+	stagePAM           checkStage = "pam"
+	stagePAMAuth       checkStage = "pam_auth"
+	stagePAMAccount    checkStage = "pam_account"
+	stageNSSProfile    checkStage = "nss_profile"
+	stageNSSGroups     checkStage = "nss_groups"
+	stageAuthorization checkStage = "report_groups"
+	stageTimeout       checkStage = "timeout"
+)
+
+// checkResult keeps diagnostics local. Only response travels over the socket.
+type checkResult struct {
+	response Response
+	stage    checkStage
+	reason   string
+}
+
+func result(outcome Outcome, stage checkStage, reason string) checkResult {
+	return checkResult{response: Response{Outcome: outcome}, stage: stage, reason: reason}
+}
+
+// check sets known as soon as the user name turns out to be an account. The
+// caller may read it even when a name service or PAM module hangs.
+func (c Checker) check(ctx context.Context, request Request, known *atomic.Bool) checkResult {
 	if problem := invalidRequest(request); problem != "" {
-		return Response{Outcome: OutcomeRefused}, problem
+		return result(OutcomeRefused, stageRequest, problem)
 	}
 	policy, err := c.Policy(ctx)
 	if err != nil {
-		return Response{Outcome: OutcomeUnavailable}, fmt.Sprintf("read the access policy: %v", err)
+		return result(OutcomeUnavailable, stagePolicy, fmt.Sprintf("read the access policy: %v", err))
 	}
-	username, outcome, reason := c.decide(request, policy.Groups, known)
-	return Response{Outcome: outcome, Username: username, Generation: policy.Generation}, reason
+	checked := c.decide(request, policy.Groups, known)
+	checked.response.Generation = policy.Generation
+	return checked
 }
 
-// decide returns the canonical name only with OutcomeAccepted.
-func (c Checker) decide(request Request, allowed []string, known *atomic.Bool) (string, Outcome, string) {
+func (c Checker) decide(request Request, allowed []string, known *atomic.Bool) checkResult {
 	if len(allowed) == 0 {
-		return "", OutcomeRefused, "no group is allowed to sign in"
+		return result(OutcomeRefused, stagePolicy, "no group is allowed to sign in")
 	}
-	// PAM may still translate a name that the name service does not know.
+	// Reject UID 0 before sending a password to PAM. PAM may translate an
+	// alias that NSS does not know, so defer profiling until it returns.
 	uid, err := c.Groups.UserID(request.Username)
 	switch {
 	case errors.Is(err, ErrUnknown):
 	case err != nil:
-		return "", OutcomeUnavailable, err.Error()
+		return result(OutcomeUnavailable, stageNSSIdentity, err.Error())
 	case uid == 0:
 		known.Store(true)
-		return "", OutcomeRefused, "UID 0 cannot sign in"
+		return result(OutcomeRefused, stageNSSIdentity, "UID 0 cannot sign in")
 	default:
 		known.Store(true)
 	}
@@ -118,71 +142,66 @@ func (c Checker) decide(request Request, allowed []string, known *atomic.Bool) (
 	} else {
 		username, err = c.PAM.Recheck(request.Username, request.RemoteAddress)
 	}
-	switch {
-	case errors.Is(err, ErrRefused):
-		return "", OutcomeRefused, err.Error()
-	case err != nil:
-		return "", OutcomeUnavailable, err.Error()
-	case !validText(username):
-		return "", OutcomeRefused, "PAM returned an unusable account name"
+	if err != nil {
+		return pamResult(err)
+	}
+	if !validText(username) {
+		return result(OutcomeRefused, stagePAM, "PAM returned an unusable account name")
 	}
 
-	outcome, reason := c.authorize(username, allowed, known)
-	if outcome != OutcomeAccepted {
-		username = ""
-	}
-	return username, outcome, reason
-}
-
-// authorize requires membership of one allowed group. It compares GIDs, because
-// two group names can share one. One match is enough, whatever happens to the
-// other names. An allowed name unknown to the name service grants nothing and is
-// part of the reason: the daemon does not resolve names, so nothing else reports
-// it.
-func (c Checker) authorize(username string, allowed []string, known *atomic.Bool) (Outcome, string) {
 	account, err := c.Groups.Account(username)
 	if err != nil {
-		return lookupFailure(err)
-	}
-	known.Store(true) // PAM translated the typed name into this account.
-	if account.UID == 0 {
-		return OutcomeRefused, "UID 0 cannot sign in"
-	}
-	member := false
-	var unknown []string
-	var failure error
-	for _, name := range allowed {
-		gid, err := c.Groups.GroupID(name)
-		switch {
-		case errors.Is(err, ErrUnknown):
-			unknown = append(unknown, name)
-		case err != nil:
-			failure = errors.Join(failure, err)
-		case slices.Contains(account.GIDs, gid):
-			member = true
+		if errors.Is(err, ErrUnknown) {
+			return result(OutcomeRefused, stageNSSProfile, err.Error())
 		}
+		return result(OutcomeUnavailable, stageNSSProfile, err.Error())
 	}
-	outcome, reason := OutcomeRefused, "the account is in no allowed group"
-	switch {
-	case member:
-		outcome, reason = OutcomeAccepted, "the account is in an allowed group"
-	case failure != nil:
-		outcome, reason = OutcomeUnavailable, "the account is in no allowed group that could be looked up"
+	known.Store(true)
+	if account.UID == 0 {
+		return result(OutcomeRefused, stageNSSProfile, "UID 0 cannot sign in")
 	}
-	if failure != nil {
-		reason += fmt.Sprintf("; failed lookups: %v", failure)
+
+	checked := resolveGroups(c.Groups, allowed).authorize(account)
+	if checked.response.Outcome == OutcomeAccepted {
+		checked.response.Username = username
 	}
-	if len(unknown) > 0 {
-		reason += fmt.Sprintf("; allowed groups unknown to the name service: %q", unknown)
-	}
-	return outcome, reason
+	return checked
 }
 
-func lookupFailure(err error) (Outcome, string) {
-	if errors.Is(err, ErrUnknown) {
-		return OutcomeRefused, err.Error()
+func pamResult(err error) checkResult {
+	stage := stagePAM
+	if failure, ok := errors.AsType[*pamFailure](err); ok {
+		stage = failure.stage
 	}
-	return OutcomeUnavailable, err.Error()
+	if errors.Is(err, ErrRefused) {
+		return result(OutcomeRefused, stage, err.Error())
+	}
+	return result(OutcomeUnavailable, stage, err.Error())
+}
+
+// authorize compares numeric memberships only. A matching GID suffices even
+// when another configured name is unknown or its lookup failed.
+func (g resolvedGroups) authorize(account Account) checkResult {
+	checked := result(OutcomeRefused, stageAuthorization, "the account is in no allowed group")
+	for _, gid := range g.gids {
+		if slices.Contains(account.GIDs, gid) {
+			checked = result(OutcomeAccepted, stageAuthorization, "the account is in an allowed group")
+			break
+		}
+	}
+	if g.failure != nil {
+		if checked.response.Outcome != OutcomeAccepted {
+			checked = result(OutcomeUnavailable, stageNSSGroups, "the account is in no allowed group that could be looked up")
+		}
+		checked.reason += fmt.Sprintf("; failed lookups: %v", g.failure)
+	}
+	if len(g.unknown) > 0 {
+		if len(g.gids) == 0 {
+			checked.stage = stageNSSGroups
+		}
+		checked.reason += fmt.Sprintf("; allowed groups unknown to the name service: %q", g.unknown)
+	}
+	return checked
 }
 
 // invalidRequest describes why a request cannot reach PAM, without quoting it.

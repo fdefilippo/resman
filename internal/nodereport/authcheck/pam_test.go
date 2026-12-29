@@ -152,16 +152,17 @@ func TestRealPAM(t *testing.T) {
 		canonical string // The user name when empty.
 		remote    string // 192.0.2.7 when empty.
 		want      string
+		wantStage checkStage
 	}{
 		{name: "password and address reach the module", login: verify + permitted, username: "anna", password: testPassword},
-		{name: "wrong password", login: verify + permitted, username: "anna", password: "wrong", want: refused},
+		{name: "wrong password", wantStage: stagePAMAuth, login: verify + permitted, username: "anna", password: "wrong", want: refused},
 		{name: "later modules reuse the password", login: verify + verify + permitted, username: "anna", password: testPassword},
 		{name: "denied authentication", login: "auth required pam_deny.so\n" + permitted, username: "anna", password: testPassword, want: refused},
-		{name: "denied account", login: verify + "account required pam_deny.so\n", username: "anna", password: testPassword, want: refused},
+		{name: "denied account", wantStage: stagePAMAccount, login: verify + "account required pam_deny.so\n", username: "anna", password: testPassword, want: refused},
 		{name: "expired password", login: verify + "account required pam_debug.so acct=new_authtok_reqd\n", username: "anna", password: testPassword, want: refused},
-		{name: "directory outage", login: "auth required pam_debug.so auth=authinfo_unavail\n" + permitted, username: "anna", password: testPassword, want: failed},
+		{name: "directory outage", wantStage: stagePAMAuth, login: "auth required pam_debug.so auth=authinfo_unavail\n" + permitted, username: "anna", password: testPassword, want: failed},
 		{name: "module failure", login: "auth required pam_exec.so quiet expose_authtok " + script + "\n" + permitted, username: "anna", password: "wrong", want: failed},
-		{name: "account system error", login: verify + "account required pam_debug.so acct=system_err\n", username: "anna", password: testPassword, want: failed},
+		{name: "account system error", wantStage: stagePAMAccount, login: verify + "account required pam_debug.so acct=system_err\n", username: "anna", password: testPassword, want: failed},
 		{name: "visible question", login: "auth required pam_permit.so\n" + permitted, password: testPassword, want: refused},
 		{name: "ignored visible question", login: verify + "auth required " + module + " visible\n" + permitted, username: "anna", password: testPassword, want: refused},
 		{name: "ignored second hidden question", login: verify + "auth required " + module + " hidden\n" + permitted, username: "anna", password: testPassword, want: refused},
@@ -176,8 +177,8 @@ func TestRealPAM(t *testing.T) {
 		{name: "recheck renames the account", recheck: "account required " + module + " rename\n", username: "ANNA", canonical: "anna"},
 		{name: "recheck with a missing module", recheck: "account required " + missing + "\n", username: "anna", want: failed},
 		{name: "recheck ignores authentication", recheck: "auth required pam_deny.so\n" + permitted, username: "anna"},
-		{name: "recheck denied", recheck: "account required pam_deny.so\n", username: "anna", want: refused},
-		{name: "recheck outage", recheck: "account required pam_debug.so acct=authinfo_unavail\n", username: "anna", want: failed},
+		{name: "recheck denied", wantStage: stagePAMAccount, recheck: "account required pam_deny.so\n", username: "anna", want: refused},
+		{name: "recheck outage", wantStage: stagePAMAccount, recheck: "account required pam_debug.so acct=authinfo_unavail\n", username: "anna", want: failed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -203,6 +204,11 @@ func TestRealPAM(t *testing.T) {
 				got = failed
 				if errors.Is(err, ErrRefused) {
 					got = refused
+				}
+			}
+			if tt.wantStage != "" && err != nil {
+				if stage := pamResult(err).stage; stage != tt.wantStage {
+					t.Errorf("stage = %q, want %q", stage, tt.wantStage)
 				}
 			}
 			if got != tt.want || (err == nil && canonical != wantName) {
