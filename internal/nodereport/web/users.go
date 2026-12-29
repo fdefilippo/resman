@@ -4,9 +4,9 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -14,101 +14,55 @@ import (
 	"github.com/fdefilippo/resman/internal/reportapi"
 )
 
-// userColumn is a column of the table of users, which can be sorted by it.
-type userColumn struct {
-	key, label string // The key is the value of the parameter sort.
-	ascending  bool   // The first order that its link gives.
-	value      func(reportapi.UserUsage) sortValue
+type usageColumn = sortColumn[reportapi.UserUsage]
+
+// usageTable is the table of the users of a period. Those with the highest average CPU use
+// come first, and equal ones are in the order of their UIDs.
+var usageTable = sortTable[reportapi.UserUsage]{
+	standard: "cpu",
+	ties:     func(a, b reportapi.UserUsage) int { return cmp.Compare(a.UID, b.UID) },
+	columns: []usageColumn{
+		{"user", "User", true, false, func(u reportapi.UserUsage) sortValue { return nameValue(u.Username) }},
+		{"uid", "UID", true, true, func(u reportapi.UserUsage) sortValue { return numberValue(&u.UID) }},
+		{"cpu", "CPU avg, cores", false, true, func(u reportapi.UserUsage) sortValue { return numberValue(u.CPUPercent.Average()) }},
+		{"cpu_max", "CPU max, cores", false, true, func(u reportapi.UserUsage) sortValue { return numberValue(u.CPUPercent.Max) }},
+		{"memory", "Memory avg", false, true, func(u reportapi.UserUsage) sortValue { return numberValue(u.MemoryBytes.Average()) }},
+		{"memory_max", "Memory max", false, true, func(u reportapi.UserUsage) sortValue { return numberValue(u.MemoryBytes.Max) }},
+		{"processes", "Processes avg", false, true, func(u reportapi.UserUsage) sortValue { return numberValue(u.Processes.Average()) }},
+		{"cpu_limited", "CPU limit active", false, true, func(u reportapi.UserUsage) sortValue { return numberValue(u.CPULimited.Average()) }},
+		{"memory_limited", "Memory limit active", false, true, func(u reportapi.UserUsage) sortValue { return numberValue(u.RAMLimited.Average()) }},
+		{"io_limited", "I/O limit active", false, true, func(u reportapi.UserUsage) sortValue { return numberValue(u.IOLimited.Average()) }},
+		{"samples", "Known samples", false, true, func(u reportapi.UserUsage) sortValue {
+			return sortValue{number: float64(u.CPUPercent.Known), known: true}
+		}},
+	},
 }
 
-// sortValue is a text or a number.
-type sortValue struct {
-	text   string
-	number float64
-	known  bool
+func nameValue(name string) sortValue {
+	return sortValue{text: strings.ToLower(name), known: name != ""}
 }
 
-func numberValue(value *float64) sortValue {
-	if value == nil {
-		return sortValue{}
+// usersOrder holds the orders of the two tables of the page.
+type usersOrder struct {
+	now    sortOrder[reportapi.CurrentUser]
+	period sortOrder[reportapi.UserUsage]
+}
+
+// inquireUsers reads a request for the page or for a part of it, whose links all keep the
+// orders of both tables.
+func (s *server) inquireUsers(r *http.Request) (inquiry, usersOrder) {
+	q := s.inquire(r)
+	order := usersOrder{now: nowTable.parse(q.query), period: usageTable.parse(q.query)}
+	q.keep = order.period.parameters()
+	if order.now.chosen {
+		maps.Copy(q.keep, order.now.parameters())
 	}
-	return sortValue{number: *value, known: true}
+	return q, order
 }
 
-var userColumns = []userColumn{
-	{"user", "User", true, func(u reportapi.UserUsage) sortValue {
-		return sortValue{text: strings.ToLower(u.Username), known: u.Username != ""}
-	}},
-	{"uid", "UID", true, func(u reportapi.UserUsage) sortValue { return sortValue{number: float64(u.UID), known: true} }},
-	{"cpu", "CPU avg, cores", false, func(u reportapi.UserUsage) sortValue { return numberValue(u.CPUPercent.Average()) }},
-	{"cpu_max", "CPU max, cores", false, func(u reportapi.UserUsage) sortValue { return numberValue(u.CPUPercent.Max) }},
-	{"memory", "Memory avg", false, func(u reportapi.UserUsage) sortValue { return numberValue(u.MemoryBytes.Average()) }},
-	{"memory_max", "Memory max", false, func(u reportapi.UserUsage) sortValue { return numberValue(u.MemoryBytes.Max) }},
-	{"processes", "Processes avg", false, func(u reportapi.UserUsage) sortValue { return numberValue(u.Processes.Average()) }},
-	{"cpu_limited", "CPU limit active", false, func(u reportapi.UserUsage) sortValue { return numberValue(u.CPULimited.Average()) }},
-	{"memory_limited", "Memory limit active", false, func(u reportapi.UserUsage) sortValue { return numberValue(u.RAMLimited.Average()) }},
-	{"io_limited", "I/O limit active", false, func(u reportapi.UserUsage) sortValue { return numberValue(u.IOLimited.Average()) }},
-	{"samples", "Known samples", false, func(u reportapi.UserUsage) sortValue {
-		return sortValue{number: float64(u.CPUPercent.Known), known: true}
-	}},
-}
-
-const defaultUserColumn = "cpu"
-
-// userOrder is the order of the table of users.
-type userOrder struct {
-	column    userColumn
-	ascending bool
-}
-
-// parseUserOrder reads the parameters sort and order. The users with the highest average
-// CPU use come first if they name no column.
-func parseUserOrder(query url.Values) userOrder {
-	key := query.Get("sort")
-	known := func(column userColumn) bool { return column.key == key }
-	if !slices.ContainsFunc(userColumns, known) {
-		key = defaultUserColumn
-		return userOrder{column: userColumns[slices.IndexFunc(userColumns, known)]}
-	}
-	order := userOrder{column: userColumns[slices.IndexFunc(userColumns, known)]}
-	switch query.Get("order") {
-	case "asc":
-		order.ascending = true
-	case "desc":
-	default:
-		order.ascending = order.column.ascending
-	}
-	return order
-}
-
-// parameters returns what parseUserOrder reads as this order.
-func (o userOrder) parameters() url.Values {
-	direction := "desc"
-	if o.ascending {
-		direction = "asc"
-	}
-	return url.Values{"sort": {o.column.key}, "order": {direction}}
-}
-
-// sorted returns the users in this order. Unknown values are last in both directions, and
-// equal ones are in the order of their UIDs.
-func (o userOrder) sorted(users []reportapi.UserUsage) []reportapi.UserUsage {
-	return slices.SortedFunc(slices.Values(users), func(a, b reportapi.UserUsage) int {
-		x, y := o.column.value(a), o.column.value(b)
-		order := cmp.Or(cmp.Compare(x.text, y.text), cmp.Compare(x.number, y.number))
-		if !o.ascending {
-			order = -order
-		}
-		switch {
-		case !x.known && !y.known:
-			order = 0
-		case !x.known:
-			order = 1
-		case !y.known:
-			order = -1
-		}
-		return cmp.Or(order, cmp.Compare(a.UID, b.UID))
-	})
+// sortLink returns the address of the page with other parameters of one table.
+func (q inquiry) sortLink(parameters url.Values) string {
+	return address("/users", q.periodQuery(), q.keep, parameters)
 }
 
 type usersView struct {
@@ -127,33 +81,25 @@ type usersHistory struct {
 	Download download
 }
 
-// columnView is a column heading whose link sorts the table.
-type columnView struct {
-	Label, URL string
-	Sort       string // The value of aria-sort. Empty if the table has another order.
-	Numeric    bool
-}
-
 type userRow struct {
 	Name, URL string
 	Cells     []string
 }
 
 func (s *server) users(w http.ResponseWriter, r *http.Request, current session.Session) {
-	q, order := s.inquire(r), parseUserOrder(r.URL.Query())
-	q.keep = order.parameters()
+	q, order := s.inquireUsers(r)
 	view := usersView{layoutView: newLayoutView("/users", "Users", q.latest, current), Period: q.periodView("/users", q.keep)}
 	if r.Header.Get("HX-Request") == "" { // The table of the period is refreshed without the other one.
-		view.Live = s.readUsersNow(r.Context(), q)
+		view.Live = s.readUsersNow(r.Context(), q, order.now)
 	}
 	if q.periodErr == nil {
-		view.History = s.readUsers(r.Context(), q, order)
+		view.History = s.readUsers(r.Context(), q, order.period)
 		view.History.sayOnce(view.Live.Message)
 	}
 	s.renderSection(w, r, q, "users.html", view, view.History)
 }
 
-func (s *server) readUsers(ctx context.Context, q inquiry, order userOrder) usersHistory {
+func (s *server) readUsers(ctx context.Context, q inquiry, order sortOrder[reportapi.UserUsage]) usersHistory {
 	view := usersHistory{
 		historyPart: newHistoryPart(q.address("/users"), q.latest, q.period, q.now, q.zone),
 		Title:       q.period.title(),
@@ -183,18 +129,7 @@ func (s *server) readUsers(ctx context.Context, q inquiry, order userOrder) user
 		view.Notes = append(view.Notes, fmt.Sprintf("Only the %s users with most CPU of %s are listed, and only these are sorted.",
 			formatCount(len(usage.Users)), formatCount(usage.TotalUsers))+incompleteNote)
 	}
-	for _, column := range userColumns {
-		one := columnView{Label: column.label, Numeric: column.key != "user"}
-		next := userOrder{column: column, ascending: column.ascending}
-		if column.key == order.column.key {
-			next.ascending, one.Sort = !order.ascending, "descending"
-			if order.ascending {
-				one.Sort = "ascending"
-			}
-		}
-		one.URL = address("/users", q.period.query(), next.parameters())
-		view.Columns = append(view.Columns, one)
-	}
+	view.Columns = order.headings(q.sortLink)
 	users := order.sorted(usage.Users)
 	for i, name := range displayNames(users, usageIdentity) {
 		user := users[i]
@@ -224,8 +159,7 @@ func formatKnown(value reportapi.Aggregate) string {
 }
 
 func (s *server) usersCSV(w http.ResponseWriter, r *http.Request, current session.Session) {
-	q, order := s.inquire(r), parseUserOrder(r.URL.Query())
-	q.keep = order.parameters()
+	q, order := s.inquireUsers(r)
 	if err := q.err(); err != nil {
 		s.refuseCSV(w, q, current, "/users", "", err)
 		return
@@ -239,7 +173,7 @@ func (s *server) usersCSV(w http.ResponseWriter, r *http.Request, current sessio
 		"uid", "username", "cpu_average_cores", "cpu_max_cores", "memory_average_bytes", "memory_max_bytes", "processes_average",
 		"cpu_limit_active_percent", "memory_limit_active_percent", "io_limit_active_percent", "cpu_known_samples", "recorded_samples",
 	}}
-	for _, user := range order.sorted(usage.Users) {
+	for _, user := range order.period.sorted(usage.Users) {
 		file.rows = append(file.rows, []string{
 			strconv.Itoa(user.UID), user.Username,
 			csvNumber(user.CPUPercent.Average(), 0.01, 3), csvNumber(user.CPUPercent.Max, 0.01, 3),

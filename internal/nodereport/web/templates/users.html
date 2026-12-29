@@ -10,7 +10,7 @@
 <div class="card-header"><h2 class="card-title" id="now-title">Now</h2></div>
 {{if .Rows}}<div class="table-scroll" id="now-scroll" tabindex="0" role="region" aria-labelledby="now-title">
 <table class="table table-vcenter card-table">
-<thead><tr><th scope="col">User</th><th class="text-end" scope="col">CPU, cores</th><th class="text-end" scope="col">Memory</th><th class="text-end" scope="col">Processes</th><th scope="col">Limits in force</th></tr></thead>
+{{template "headings" .Columns}}
 <tbody>
 {{range .Rows}}<tr><th scope="row"><a id="now-{{.UID}}" href="{{.URL}}">{{.Name}}</a></th><td class="text-end">{{.CPU}}</td><td class="text-end">{{.Memory}}</td><td class="text-end">{{.Processes}}</td><td>{{range .Limits}}<span class="badge bg-orange-lt">{{.}}</span> {{else}}<span class="text-secondary">none</span>{{end}}</td></tr>
 {{end}}</tbody>
@@ -27,7 +27,7 @@
 <div class="card-header"><h2 class="card-title" id="users-title">Users, {{.Title}}</h2><div class="card-actions">{{template "download" .Download}}</div></div>
 <div class="table-scroll table-page" id="users-scroll" tabindex="0" role="region" aria-labelledby="users-title">
 <table class="table table-vcenter card-table">
-<thead><tr>{{range .Columns}}<th{{if .Numeric}} class="text-end"{{end}} scope="col"{{with .Sort}} aria-sort="{{.}}"{{end}}><a href="{{.URL}}">{{.Label}}</a>{{if .Sort}}<span aria-hidden="true">{{if eq .Sort "ascending"}} ▲{{else}} ▼{{end}}</span>{{end}}</th>{{end}}</tr></thead>
+{{template "headings" .Columns}}
 <tbody>
 {{range .Rows}}<tr><th scope="row"><a href="{{.URL}}">{{.Name}}</a></th>{{range .Cells}}<td class="text-end">{{.}}</td>{{end}}</tr>
 {{end}}</tbody>
@@ -37,3 +37,4 @@
 </div>
 {{else}}{{template "notes" .}}{{end}}</section>
 {{end}}
+{{define "headings"}}<thead><tr>{{range .}}<th{{if .Numeric}} class="text-end"{{end}} scope="col"{{with .Sort}} aria-sort="{{.}}"{{end}}><a href="{{.URL}}" id="{{.ID}}">{{.Label}}</a>{{if .Sort}}<span aria-hidden="true">{{if eq .Sort "ascending"}} ▲{{else}} ▼{{end}}</span>{{end}}</th>{{end}}</tr></thead>{{end}}

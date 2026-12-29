@@ -25,7 +25,7 @@ type livePart struct {
 
 // newLivePart returns the part at path for an answer about the users now, or for err.
 func (s *server) newLivePart(q inquiry, path string, err error) livePart {
-	part := livePart{URL: address(path, q.periodQuery()), Refresh: liveRefresh(q.latest.status.ObservationMaxGapSeconds)}
+	part := livePart{URL: q.address(path), Refresh: liveRefresh(q.latest.status.ObservationMaxGapSeconds)}
 	switch {
 	case q.latest.err != nil:
 		part.Message = errorMessage(q.latest.err)
@@ -59,7 +59,40 @@ func (p *historyPart) sayOnce(live *message) {
 // usersNow lists the users with a process now.
 type usersNow struct {
 	livePart
-	Rows []userNowRow
+	Columns []columnView
+	Rows    []userNowRow
+}
+
+type nowColumn = sortColumn[reportapi.CurrentUser]
+
+// nowTable is the table of the users with a process now. Those with most CPU come first, and
+// equal ones are in the order of their names.
+var nowTable = sortTable[reportapi.CurrentUser]{
+	prefix:   "now_",
+	standard: "cpu",
+	ties: func(a, b reportapi.CurrentUser) int {
+		return cmp.Or(cmp.Compare(strings.ToLower(a.Username), strings.ToLower(b.Username)), cmp.Compare(a.UID, b.UID))
+	},
+	columns: []nowColumn{
+		{"user", "User", true, false, func(u reportapi.CurrentUser) sortValue { return nameValue(u.Username) }},
+		{"cpu", "CPU, cores", false, true, func(u reportapi.CurrentUser) sortValue { return numberValue(u.CPUPercent) }},
+		{"memory", "Memory", false, true, func(u reportapi.CurrentUser) sortValue { return numberValue(u.MemoryBytes) }},
+		{"processes", "Processes", false, true, func(u reportapi.CurrentUser) sortValue { return numberValue(u.Processes) }},
+		{"limits", "Limits in force", false, false, limitsValue},
+	},
+}
+
+// limitsValue counts the limits in force. Users with as many of them are grouped by which
+// ones: CPU before memory before I/O in the descending order.
+func limitsValue(user reportapi.CurrentUser) sortValue {
+	count, which := 0, 0
+	for _, state := range []reportapi.LimitState{user.CPU, user.RAM, user.IO} {
+		which *= 2
+		if state.Active {
+			count, which = count+1, which+1
+		}
+	}
+	return sortValue{number: float64(count*8 + which), known: true}
 }
 
 type userNowRow struct {
@@ -70,7 +103,8 @@ type userNowRow struct {
 }
 
 func (s *server) usersLive(w http.ResponseWriter, r *http.Request, _ session.Session) {
-	s.render(w, http.StatusOK, "users.html", "live", s.readUsersNow(r.Context(), s.inquire(r)))
+	q, order := s.inquireUsers(r)
+	s.render(w, http.StatusOK, "users.html", "live", s.readUsersNow(r.Context(), q, order.now))
 }
 
 func (s *server) userLive(w http.ResponseWriter, r *http.Request, _ session.Session) {
@@ -99,14 +133,15 @@ func findUser(users []reportapi.CurrentUser, uid int) *reportapi.CurrentUser {
 	return nil
 }
 
-func (s *server) readUsersNow(ctx context.Context, q inquiry) usersNow {
+func (s *server) readUsersNow(ctx context.Context, q inquiry, order sortOrder[reportapi.CurrentUser]) usersNow {
 	users, err := s.currentUsers(ctx, q)
 	view := usersNow{livePart: s.newLivePart(q, "/users/live", err)}
 	if view.Message != nil {
 		return view
 	}
 	view.explainCPU(slices.ContainsFunc(users, func(user reportapi.CurrentUser) bool { return user.CPUPercent == nil }))
-	users = slices.SortedFunc(slices.Values(users), compareCurrent)
+	view.Columns = order.headings(q.sortLink)
+	users = order.sorted(users)
 	for i, name := range displayNames(users, currentIdentity) {
 		user := users[i]
 		row := userNowRow{
@@ -124,19 +159,4 @@ func (s *server) readUsersNow(ctx context.Context, q inquiry) usersNow {
 		view.Rows = append(view.Rows, row)
 	}
 	return view
-}
-
-// compareCurrent puts the user with most CPU first and unknown values last, then sorts by
-// name.
-func compareCurrent(a, b reportapi.CurrentUser) int {
-	order := 0
-	switch {
-	case a.CPUPercent != nil && b.CPUPercent != nil:
-		order = cmp.Compare(*b.CPUPercent, *a.CPUPercent)
-	case a.CPUPercent != nil:
-		order = -1
-	case b.CPUPercent != nil:
-		order = 1
-	}
-	return cmp.Or(order, cmp.Compare(strings.ToLower(a.Username), strings.ToLower(b.Username)), cmp.Compare(a.UID, b.UID))
 }

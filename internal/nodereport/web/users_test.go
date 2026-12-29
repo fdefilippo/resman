@@ -50,7 +50,7 @@ func TestUsersPage(t *testing.T) {
 				t.Errorf("by %s %s: %q, want %q", column, order, got, want)
 			}
 			sorted := map[string]string{"asc": "ascending", "desc": "descending"}[order]
-			if strings.Count(page, "aria-sort=") != 1 || !regexp.MustCompile(`aria-sort="`+sorted+`"><a href="[^"]*sort=`+column+`"`).MatchString(page) {
+			if history := section(page, "history"); strings.Count(history, "aria-sort=") != 1 || !regexp.MustCompile(`aria-sort="`+sorted+`"><a href="[^"]*sort=`+column+`"`).MatchString(history) {
 				t.Errorf("by %s %s: the header does not say so", column, order)
 			}
 			reverse := map[string]string{"asc": "desc", "desc": "asc"}[order]
@@ -179,10 +179,14 @@ func TestPageLinks(t *testing.T) {
 	b := f.signedIn()
 	for path, wants := range map[string][]string{
 		"/?period=7d":                          {"/users/1001?period=7d", "/users?period=7d", "/decisions?period=7d"},
-		"/users?period=7d&sort=user&order=asc": {"/users/1001?period=7d", "/users?order=asc&period=24h&sort=user", "/users?from=2026-12-19&order=asc&period=custom&sort=user&to=2026-12-26"},
-		"/users/1001?period=7d":                {"/users?period=7d", "/users/1001?period=30d"},
-		"/users":                               {"/users/1001?period=24h"},
-		"/processes?period=7d":                 {"/users/1001?period=7d"},
+		"/users?period=7d&sort=user&order=asc": {"/users/1001?period=7d", "/users?order=asc&period=24h&sort=user", "/users?now_order=desc&now_sort=memory&order=asc&period=7d&sort=user", "/users?from=2026-12-19&order=asc&period=custom&sort=user&to=2026-12-26"},
+		"/users?period=7d&now_sort=limits&now_order=asc": {
+			"/users/1001?period=7d", "/users?now_order=asc&now_sort=limits&order=desc&period=24h&sort=cpu", "/users?now_order=asc&now_sort=limits&order=asc&period=7d&sort=cpu",
+			"/users?now_order=desc&now_sort=limits&order=desc&period=7d&sort=cpu", "/users?now_order=asc&now_sort=user&order=desc&period=7d&sort=cpu",
+		},
+		"/users/1001?period=7d": {"/users?period=7d", "/users/1001?period=30d"},
+		"/users":                {"/users/1001?period=24h"},
+		"/processes?period=7d":  {"/users/1001?period=7d"},
 	} {
 		page := strings.ReplaceAll(b.get(path).Body.String(), "&amp;", "&")
 		for _, want := range wants {

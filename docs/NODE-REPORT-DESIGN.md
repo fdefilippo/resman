@@ -300,7 +300,7 @@ out. The time is that of the first cycle with the decision.
 | Page | Content |
 |---|---|
 | Overview | Enforcement mode, active limits, host CPU and memory now; charts of the host CPU and of the top users; top users, latest decisions |
-| Users | Every user with a process now: CPU, memory, processes, limits in force. Every observed user over a period: CPU, memory, processes, share of samples with each limit active, known samples; sortable |
+| Users | Every user with a process now: CPU, memory, processes, limits in force; sortable. Every observed user over a period: CPU, memory, processes, share of samples with each limit active, known samples; sortable |
 | User detail | CPU, memory and processes now, with limits, CPU Points class and I/O counters; CPU, memory, processes and active limits over time |
 | Decisions | Changes of state in the terminal control cycles: decision, reason, outcome, block reason, first and latest time |
 | Processes | Sampled long-lived processes, with observed coverage and gaps |
@@ -312,8 +312,11 @@ and only then.
 
 The table "Now" on the Users page comes before the one of the period. It has every user of the
 daemon's current observation, so it works without a history, and each name leads to the page
-of the user. The highest CPU use comes first, unknown values last, and equal ones are in the
-order of the names. Only limits that are observed in force are listed: a requested one is not
+of the user. It can be sorted by each column with the parameters `now_sort` and `now_order`,
+apart from the table of the period, and every link on the page and each refresh keep both
+orders. Without them the highest CPU use comes first. Unknown values are last, and equal ones
+are in the order of the names. The column of the limits sorts by their number, then CPU before
+memory before I/O. Only limits that are observed in force are listed: a requested one is not
 (Rule 2). The page of one user starts with the same figures.
 
 These two parts refresh like the live state of the Overview, at the same interval and apart

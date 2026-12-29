@@ -109,9 +109,10 @@ After a new start some figures are missing:
 
 The page Users starts with the table "Now". It lists every observed user who has a process, with
 the CPU use in cores, the memory, the number of processes and the limits in force. Whoever uses
-most CPU comes first. A name leads to the page of that user, which has the same figures and the
-I/O counters. The table does not depend on the chosen period, and it does not need the metrics
-database.
+most CPU comes first. Select a column heading to sort by it, and again to reverse the order. The
+order stays when the table refreshes itself. A name leads to the page of that user, which has the
+same figures and the I/O counters. The table does not depend on the chosen period, and it does not
+need the metrics database.
 
 The table reads the values again by itself, normally every 30 seconds. ResMan measures the CPU use
 of a user between two looks at the processes. On the first look, and after a time in which nobody

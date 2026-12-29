@@ -43,7 +43,7 @@ func TestUsersNow(t *testing.T) {
 		{
 			name: "most CPU first, unknown last, then by name", change: (*fixture).usersNow,
 			want: []string{
-				"Now User CPU, cores Memory Processes Limits in force",
+				"Now User CPU, cores ▼ Memory Processes Limits in force",
 				// A requested limit is not one in force.
 				"bruno (UID 1006) 12.50 512.0 MiB 3 memory bruno (UID 1004) 2.50 512.0 MiB 3 CPU I/O UID 1007 0.00 512.0 MiB 3 none " +
 					"Carla 0.00 512.0 MiB 3 none dora 0.00 512.0 MiB 3 none anna unknown unknown unknown none zoe unknown 512.0 MiB 3 none",
@@ -119,6 +119,57 @@ func TestUsersNow(t *testing.T) {
 	}
 }
 
+func TestSortUsersNow(t *testing.T) {
+	const unknown = 9 // Everything about this user is unknown, also the name.
+	users := func(f *fixture) {
+		user := func(uid int, name string, cpu float64, memory uint64, processes int, limits ...bool) reportapi.CurrentUser {
+			state := func(active bool) reportapi.LimitState {
+				return reportapi.LimitState{Eligible: true, Requested: true, Active: active}
+			}
+			return reportapi.CurrentUser{UID: uid, Username: name, CPUPercent: &cpu, MemoryBytes: &memory, Processes: &processes, CPU: state(limits[0]), RAM: state(limits[1]), IO: state(limits[2])}
+		}
+		f.current = []reportapi.CurrentUser{
+			{UID: unknown}, user(1, "dora", 10, 5, 20, false, false, true), user(2, "Anna", 30, 5, 100, true, false, false),
+			user(3, "carla", 20, 7, 3, false, true, true), user(4, "bruno", 30, 6, 20, false, false, false),
+		}
+	}
+	rows := regexp.MustCompile(`<a id="now-(\d+)"`)
+	list := func(live string) string {
+		var uids []string
+		for _, row := range rows.FindAllStringSubmatch(live, -1) {
+			uids = append(uids, row[1])
+		}
+		return strings.Join(uids, " ")
+	}
+	for _, tt := range []struct{ query, want, column, sorted string }{
+		{"", "2 4 3 1 9", "cpu", "descending"},
+		{"now_sort=user", "2 4 3 1 9", "user", "ascending"},
+		{"now_sort=user&now_order=desc", "1 3 4 2 9", "user", "descending"},
+		{"now_sort=cpu&now_order=asc", "1 3 2 4 9", "cpu", "ascending"},
+		{"now_sort=memory", "3 4 2 1 9", "memory", "descending"},
+		{"now_sort=memory&now_order=asc", "2 1 4 3 9", "memory", "ascending"},
+		{"now_sort=processes", "2 4 1 3 9", "processes", "descending"},
+		{"now_sort=processes&now_order=asc", "3 4 1 2 9", "processes", "ascending"},
+		// Most limits first, then CPU before memory before I/O. No limit is a known value.
+		{"now_sort=limits", "3 2 1 9 4", "limits", "descending"},
+		{"now_sort=limits&now_order=asc", "9 4 1 2 3", "limits", "ascending"},
+		{"now_sort=password&now_order=asc", "2 4 3 1 9", "cpu", "descending"},
+		{"sort=user&order=asc", "2 4 3 1 9", "cpu", "descending"}, // Of the other table.
+	} {
+		for _, path := range []string{"/users?", "/users/live?"} { // The page and its refresh.
+			_, answer := visit(t, path+tt.query, users)
+			live := section(answer.Body.String(), "live")
+			if got := list(live); got != tt.want || answer.Code != http.StatusOK {
+				t.Errorf("%s%s: status %d, users %s, want %s", path, tt.query, answer.Code, got, tt.want)
+			}
+			heading := regexp.MustCompile(`aria-sort="` + tt.sorted + `"><a href="[^"]*now_sort=` + tt.column + `&amp;`)
+			if strings.Count(live, "aria-sort=") != 1 || !heading.MatchString(live) {
+				t.Errorf("%s%s: the heading does not say so", path, tt.query)
+			}
+		}
+	}
+}
+
 // Every refresh costs one request for the users, beside the status that all pages share.
 func TestLiveRefreshOfUsers(t *testing.T) {
 	f := newFixture(t)
@@ -127,12 +178,13 @@ func TestLiveRefreshOfUsers(t *testing.T) {
 	headers := []string{"HX-Request", "true", refreshHeader, "true"}
 	address := regexp.MustCompile(`hx-get="([^"]+)" hx-trigger="every 30s"`)
 	for path, want := range map[string]string{
-		"/users?period=7d&sort=user&order=asc": "/users/live?period=7d",
+		"/users?period=7d&sort=user&order=asc": "/users/live?order=asc&period=7d&sort=user",
+		"/users?period=7d&now_sort=memory":     "/users/live?now_order=desc&now_sort=memory&order=desc&period=7d&sort=cpu",
 		"/users/1001?period=7d":                "/users/1001/live?period=7d",
-		"/users?period=1y":                     "/users/live",
+		"/users?period=1y":                     "/users/live?order=desc&sort=cpu",
 	} {
 		page := b.get(path).Body.String()
-		if match := address.FindStringSubmatch(section(page, "live")); match == nil || match[1] != want {
+		if match := address.FindStringSubmatch(section(page, "live")); match == nil || strings.ReplaceAll(match[1], "&amp;", "&") != want {
 			t.Errorf("%s is refreshed from %q, want %s", path, match, want)
 			continue
 		}
@@ -143,7 +195,8 @@ func TestLiveRefreshOfUsers(t *testing.T) {
 		if answer.Code != http.StatusOK || !strings.HasPrefix(fragment, `<section id="live"`) || strings.Contains(fragment, "<html") || !strings.Contains(fragment, "5.20") {
 			t.Errorf("%s: status %d, %s", want, answer.Code, fragment)
 		}
-		if !strings.Contains(fragment, `hx-get="`+want) || !strings.Contains(fragment, `hx-headers='{"Resman-Report-Refresh":"true"}'`) {
+		// Without a valid period, the refresh names the standard one.
+		if !strings.Contains(strings.NewReplacer("&amp;", "&", "period=24h&amp;", "").Replace(fragment), `hx-get="`+want+`"`) || !strings.Contains(fragment, `hx-headers='{"Resman-Report-Refresh":"true"}'`) {
 			t.Errorf("%s does not go on refreshing itself", want)
 		}
 		if f.statuses != 1 || !slices.Equal(f.calls, []string{"current users"}) {
@@ -153,7 +206,7 @@ func TestLiveRefreshOfUsers(t *testing.T) {
 
 	// Focus and scroll position survive only in elements with an id.
 	live := section(b.get("/users").Body.String(), "live")
-	for _, want := range []string{`<a id="now-1001" href="/users/1001?period=24h">`, `<div class="table-scroll" id="now-scroll" tabindex="0"`} {
+	for _, want := range []string{`<a id="now-1001" href="/users/1001?period=24h">`, `<div class="table-scroll" id="now-scroll" tabindex="0"`, `id="now_sort-cpu"`} {
 		if !strings.Contains(live, want) {
 			t.Errorf("no %s in %s", want, live)
 		}
