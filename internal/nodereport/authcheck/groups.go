@@ -60,15 +60,31 @@ func (systemGroups) Account(username string) (Account, error) {
 	if err != nil {
 		return Account{}, fmt.Errorf("list the groups of user %q: %w", username, err)
 	}
-	account := Account{UID: uid}
-	for _, text := range append(texts, entry.Gid) {
+	gids, err := groupIDs(entry.Gid, texts)
+	if err != nil {
+		return Account{}, err
+	}
+	return Account{UID: uid, GIDs: gids}, nil
+}
+
+// groupIDs includes the primary GID exactly once, wherever NSS lists it.
+func groupIDs(primary string, groups []string) ([]uint32, error) {
+	first, err := parseID(primary)
+	if err != nil {
+		return nil, err
+	}
+	gids := make([]uint32, 1, len(groups)+1)
+	gids[0] = first
+	for _, text := range groups {
 		gid, err := parseID(text)
 		if err != nil {
-			return Account{}, err
+			return nil, err
 		}
-		account.GIDs = append(account.GIDs, gid)
+		if gid != first {
+			gids = append(gids, gid)
+		}
 	}
-	return account, nil
+	return gids, nil
 }
 
 func (systemGroups) GroupID(name string) (uint32, error) {

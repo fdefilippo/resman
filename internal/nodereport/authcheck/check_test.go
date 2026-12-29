@@ -129,6 +129,8 @@ func TestChecker(t *testing.T) {
 			allowed: []string{"operators"}, want: OutcomeRefused, reason: "authenticate", pamCalls: 1},
 		{name: "account refused", request: login("anna"), allowed: []string{"operators"},
 			pam: fakePAM{err: fmt.Errorf("%w: account expired", ErrRefused)}, want: OutcomeRefused, reason: "account expired", pamCalls: 1},
+		{name: "primary membership cannot override PAM on recheck", request: recheck("bruno"), allowed: []string{"bruno"},
+			pam: fakePAM{err: ErrRefused}, want: OutcomeRefused, reason: ErrRefused.Error(), pamCalls: 1},
 		{name: "no common group", request: login("anna"), allowed: []string{"auditors", "bruno"}, want: OutcomeRefused, reason: "no allowed group", pamCalls: 1},
 		{name: "only an unknown group", request: login("anna"), allowed: []string{"missing"}, want: OutcomeRefused, reason: `"missing"`, pamCalls: 1},
 		{name: "group name differs in case", request: login("anna"), allowed: []string{"Operators"}, want: OutcomeRefused, reason: `"Operators"`, pamCalls: 1},
@@ -202,6 +204,28 @@ func TestChecker(t *testing.T) {
 	}
 }
 
+func TestGroupIDs(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		groups string
+	}{
+		{"primary first", "1001 51 73"},
+		{"primary last", "51 73 1001"},
+		{"primary omitted", "51 73"},
+		{"primary repeated", "1001 51 1001 73"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := groupIDs("1001", strings.Fields(tc.groups))
+			if err != nil || !slices.Equal(got, []uint32{1001, 51, 73}) {
+				t.Fatalf("groupIDs() = %v, %v", got, err)
+			}
+		})
+	}
+	if got, err := groupIDs("1001", []string{"51", "bad"}); err == nil || got != nil {
+		t.Fatalf("invalid group returned partial membership: %v, %v", got, err)
+	}
+}
+
 func TestSystemGroups(t *testing.T) {
 	account, err := user.Current()
 	if err != nil {
@@ -214,9 +238,14 @@ func TestSystemGroups(t *testing.T) {
 		t.Errorf("UserID() = %d, %v, want %d", uid, err, os.Getuid())
 	}
 	got, err := groups.Account(account.Username)
-	if err != nil || int(got.UID) != os.Getuid() ||
-		!slices.ContainsFunc(got.GIDs, func(gid uint32) bool { return strconv.Itoa(int(gid)) == account.Gid }) {
-		t.Errorf("Account() = %+v, %v, want UID %d and the primary group %s", got, err, os.Getuid(), account.Gid)
+	primaryCount := 0
+	for _, gid := range got.GIDs {
+		if strconv.Itoa(int(gid)) == account.Gid {
+			primaryCount++
+		}
+	}
+	if err != nil || int(got.UID) != os.Getuid() || primaryCount != 1 {
+		t.Errorf("Account() = %+v, %v, want UID %d and primary group %s exactly once", got, err, os.Getuid(), account.Gid)
 	}
 	if gid, err := groups.GroupID("root"); err != nil || gid != 0 {
 		t.Errorf("GroupID(root) = %d, %v", gid, err)
