@@ -25,6 +25,11 @@ func (a *Adapter) ReconcileOwned(ctx context.Context) error {
 		return err
 	}
 
+	// The phase inventory also covers interrupted restores with no live
+	// property leases. Without a phase there is no unit to reconcile.
+	if len(a.phases) == 0 {
+		return nil
+	}
 	listCtx, cancel := context.WithTimeout(ctx, a.timeout)
 	listed, err := a.transport.listUserSlices(listCtx)
 	cancel()

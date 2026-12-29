@@ -111,7 +111,7 @@ cannot be authorized from an old inventory or from an empty observed process set
 Processes and runtime descendants that arrive after capture are classified by the next
 successful decision sample, not by another scan after `Apply`. With polling, the normal
 upper bound is approximately `POLLING_INTERVAL` plus cycle processing. With an active
-PSI watcher, it is the first relevant event or, at latest,
+PSI watcher, it is the next eligible PSI cycle or, at latest,
 `PSI_FALLBACK_INTERVAL` plus cycle processing. Failed reconciliation can extend either
 delay, and a process that appears and disappears entirely between samples can remain
 unobserved. During the interval, a new descendant inherits active `memory.high`,

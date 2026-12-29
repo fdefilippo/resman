@@ -22,4 +22,4 @@ Description: per-user CPU, memory and IO observer and manager for cgroups v2
  hot reload, SQLite history, limit notifications and an optional MCP server. The included
  HTTPS node report uses PAM and stays disabled until explicitly enabled.
  .
- Read /usr/share/doc/resman/UPGRADING.md before upgrading from 1.25.x through 1.45.0 to 1.46.0.
+ Read /usr/share/doc/resman/UPGRADING.md before upgrading from 1.25.x through 1.46.0 to 1.47.0.

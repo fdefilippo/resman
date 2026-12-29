@@ -298,3 +298,24 @@ func BenchmarkCollectProcessPool240(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkDecisionScan2381 exercises a process-dense host. The fixture measures
+// parser and file access costs, without kernel page walks for smaps_rollup.
+func BenchmarkDecisionScan2381(b *testing.B) {
+	const count = 2381
+	root := processFixture(b, count)
+	b.Setenv("HOST_PROC", root)
+	c := fixtureCollector(b, root)
+	b.ReportAllocs()
+	for b.Loop() {
+		users := c.GetAllUserMetricsForDecision()
+		n := 0
+		for _, u := range users {
+			n += u.ProcessCount
+		}
+		if n != count || len(users) != 45 || c.DecisionProcessScanError() != nil {
+			b.Fatalf("processes=%d users=%d scan error=%v", n, len(users), c.DecisionProcessScanError())
+		}
+	}
+	b.ReportMetric(count, "processes/scan")
+}

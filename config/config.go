@@ -45,6 +45,9 @@ type Timeframe struct {
 	HourEnd    int   // Ora fine esclusiva (0-24)
 }
 
+// Limit the waiting time to the largest whole seconds representable by a timer.
+const maxPSIMinInterval = (1<<63 - 1) / 1_000_000_000
+
 // Config contains every public and derived runtime setting.
 type Config struct {
 	mu sync.RWMutex
@@ -239,6 +242,7 @@ type Config struct {
 	PSICPUStallThreshold    int  `config:"PSI_CPU_STALL_THRESHOLD"`    // CPU stall threshold in microseconds (default 50000 = 5% over a 1s window)
 	PSIOStallThreshold      int  `config:"PSI_IO_STALL_THRESHOLD"`     // IO stall threshold in microseconds (default 50000)
 	PSIWindowUs             int  `config:"PSI_WINDOW_US"`              // PSI tracking window in microseconds (default 1000000 = 1s)
+	PSIMinInterval          int  `config:"PSI_MIN_INTERVAL"`           // Minimum idle seconds between PSI-triggered cycles
 	PSIFallbackInterval     int  `config:"PSI_FALLBACK_INTERVAL"`      // Fallback polling interval in seconds when event-driven (default 300 = 5min)
 }
 
@@ -420,6 +424,7 @@ func DefaultConfig() *Config {
 		PSICPUStallThreshold:    50000,
 		PSIOStallThreshold:      50000,
 		PSIWindowUs:             1000000,
+		PSIMinInterval:          30,
 		PSIFallbackInterval:     300,
 	}
 }
@@ -825,6 +830,7 @@ var configFieldHandlers = map[string]configFieldHandler{
 	"PSI_CPU_STALL_THRESHOLD":          setPositiveInt(func(cfg *Config, value int) { cfg.PSICPUStallThreshold = value }),
 	"PSI_IO_STALL_THRESHOLD":           setPositiveInt(func(cfg *Config, value int) { cfg.PSIOStallThreshold = value }),
 	"PSI_WINDOW_US":                    setPositiveInt(func(cfg *Config, value int) { cfg.PSIWindowUs = value }),
+	"PSI_MIN_INTERVAL":                 setPositiveInt(func(cfg *Config, value int) { cfg.PSIMinInterval = value }),
 	"PSI_FALLBACK_INTERVAL":            setPositiveInt(func(cfg *Config, value int) { cfg.PSIFallbackInterval = value }),
 }
 
@@ -1165,6 +1171,9 @@ func validateConfig(cfg *Config) error {
 	}
 	if cfg.PSIWindowUs < 0 || (cfg.PSIEventDriven && cfg.PSIWindowUs == 0) {
 		errors = append(errors, "PSI_WINDOW_US must be greater than 0")
+	}
+	if cfg.PSIMinInterval < 1 || int64(cfg.PSIMinInterval) > maxPSIMinInterval {
+		errors = append(errors, fmt.Sprintf("PSI_MIN_INTERVAL must be between 1 and %d seconds", maxPSIMinInterval))
 	}
 	if cfg.PSIFallbackInterval < 0 || (cfg.PSIEventDriven && cfg.PSIFallbackInterval == 0) {
 		errors = append(errors, "PSI_FALLBACK_INTERVAL must be greater than 0")
@@ -2363,6 +2372,13 @@ func (c *Config) GetPSIWindowUs() int {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.PSIWindowUs
+}
+
+// GetPSIMinInterval returns the minimum pause after a PSI-triggered cycle in seconds.
+func (c *Config) GetPSIMinInterval() int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.PSIMinInterval
 }
 
 // GetPSIFallbackInterval returns the fallback polling interval when event-driven.

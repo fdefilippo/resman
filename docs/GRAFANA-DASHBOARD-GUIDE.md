@@ -301,13 +301,15 @@ means the daemon no longer keeps up, usually because systemd or `/proc` is slow.
 |---|---|
 | `initial` | Once, right after startup |
 | `ticker` | Every `POLLING_INTERVAL`, or every `PSI_FALLBACK_INTERVAL` while PSI is active |
-| `psi_system_cpu`, `psi_system_io` | A PSI pressure event started the cycle |
+| `psi_system_cpu`, `psi_system_io`, `psi_system_memory` | First PSI event in the batch that started the cycle |
 | `manual` | An MCP client requested a cycle |
 | `io_weight_activation` | The weighted-I/O probe was accepted |
 
 With `PSI_EVENT_DRIVEN=true`, a `ticker` rate of one per `POLLING_INTERVAL` means the
 PSI watcher did not start (see the startup warnings); one per `PSI_FALLBACK_INTERVAL`
-with no PSI cycles means PSI is active but pressure stays below the thresholds.
+is the normal heartbeat. Compare event counts with PSI cycle counts over several
+minutes. During sustained pressure, many events share one decision and
+`PSI_MIN_INTERVAL` separates PSI cycles. A pending wake may span a chart interval.
 
 ### Row 8: Weighted I/O policy
 

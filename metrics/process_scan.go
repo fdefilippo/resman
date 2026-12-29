@@ -22,7 +22,7 @@ type processScanSample struct {
 	pid          int32
 	uid          int
 	valid        bool
-	identity     processidentity.Identity
+	executable   string
 	identityErr  error
 	stat         processactivity.ProcStat
 	sampledAt    time.Time
@@ -103,7 +103,7 @@ func (c *Collector) readProcessSample(pid int32, cfg *config.Config) processScan
 		}
 		return sample
 	}
-	sample.identity, sample.identityErr = processidentity.Read(root, int(pid))
+	sample.executable, sample.identityErr = processidentity.ReadExecutable(root, int(pid))
 	// A dead group leader loses exe and its address space while the group's
 	// CPU and I/O counters can still advance. Check the surviving tasks.
 	rssAvailable := sample.stat.State != 'Z'

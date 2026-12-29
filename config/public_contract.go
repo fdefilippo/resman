@@ -245,6 +245,7 @@ var publicFieldConstraints = map[string]PublicFieldConstraint{
 	"PSI_IO_STALL_THRESHOLD":           {Minimum: number(0)},
 	"PSI_MEMORY_STALL_THRESHOLD":       {Minimum: number(1)},
 	"PSI_WINDOW_US":                    {Minimum: number(0)},
+	"PSI_MIN_INTERVAL":                 {Minimum: number(1), Maximum: number(maxPSIMinInterval)},
 	"PSI_FALLBACK_INTERVAL":            {Minimum: number(0)},
 }
 
@@ -297,6 +298,7 @@ var specialFieldMeanings = map[string]string{
 	"PROMETHEUS_TLS_CA_FILE":           "Empty disables client-certificate authentication.",
 	"PROMETHEUS_TLS_ENABLED":           "false serves plain HTTP when the exporter is enabled; keep the default loopback bind unless transport security is configured.",
 	"PSI_EVENT_DRIVEN":                 "false uses the polling control loop instead of PSI-triggered cycles; system PSI observation still follows decision samples.",
+	"PSI_MIN_INTERVAL":                 "Minimum seconds after a PSI-triggered cycle before another PSI cycle can start. Later events share one pending decision. Polling, fallback and observation timers stay independent.",
 	"PSI_MEMORY_EVENT_DRIVEN":          "false preserves CPU/I/O wake behavior; true requires PSI_EVENT_DRIVEN and adds optional memory pressure wakeups without changing RAM policy or selecting OOM victims.",
 	"PSI_MEMORY_STALL_THRESHOLD":       "Memory some-pressure wake threshold in microseconds, used only when PSI_MEMORY_EVENT_DRIVEN=true and not greater than PSI_WINDOW_US.",
 	"RAM_HIGH_RATIO":                   "0 disables memory.high while memory.max remains enforced.",

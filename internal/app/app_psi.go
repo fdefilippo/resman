@@ -2,6 +2,7 @@ package app
 
 import (
 	"os"
+	"time"
 
 	"github.com/fdefilippo/resman/cgroup"
 	"github.com/fdefilippo/resman/config"
@@ -66,6 +67,7 @@ func (a *App) startPSIWatcherWithConfig(cfg *config.Config) {
 		"cpu_threshold_us", cfg.GetPSICPUStallThreshold(),
 		"io_threshold_us", cfg.GetPSIOStallThreshold(),
 		"window_us", cfg.GetPSIWindowUs(),
+		"min_interval_seconds", cfg.GetPSIMinInterval(),
 		"memory_wakeup_enabled", cfg.GetPSIMemoryEventDriven(),
 		"memory_threshold_us", cfg.GetPSIMemoryStallThreshold(),
 		"system_monitors", monitored,
@@ -172,15 +174,57 @@ func (a *App) recordPSIEvent(psiEvent cgroup.PSIEvent) string {
 	return "psi_" + psiScope + "_" + psiEvent.Type
 }
 
-// handlePSIEvent takes one full decision sample for the events already queued
-// on this watcher. The main loop is the only consumer. Bound the drain to the
-// initial backlog so new events cannot starve the decision or a reload.
-func (a *App) handlePSIEvent(first cgroup.PSIEvent, events <-chan cgroup.PSIEvent, cycleComplete *chan struct{}) {
+// psiCycleSchedule belongs to the control loop. Only the first trigger is
+// retained while a scan is pending. A sustained stream cannot move its deadline.
+type psiCycleSchedule struct {
+	source   <-chan cgroup.PSIEvent
+	trigger  string
+	finished time.Time
+	deadline time.Time
+	wake     <-chan time.Time
+}
+
+func (s *psiCycleSchedule) ready(source <-chan cgroup.PSIEvent, cfg *config.Config) bool {
+	if source != s.source {
+		// Retire pending work together with the watcher that produced it.
+		*s = psiCycleSchedule{source: source}
+	}
+	if s.trigger == "" {
+		return false
+	}
+	if s.finished.IsZero() {
+		return true
+	}
+	deadline := s.finished.Add(time.Duration(cfg.GetPSIMinInterval()) * time.Second)
+	delay := time.Until(deadline)
+	if delay <= 0 {
+		return true
+	}
+	if !s.deadline.Equal(deadline) {
+		// Only an interval reload can replace an armed timer. The loop stops
+		// selecting the old channel, allowing the runtime to reclaim it.
+		s.deadline = deadline
+		s.wake = time.After(delay)
+	}
+	return false
+}
+
+func (s *psiCycleSchedule) completed() {
+	*s = psiCycleSchedule{source: s.source, finished: time.Now()}
+}
+
+// recordPSIBatch bounds the drain to the initial backlog so new events cannot
+// starve a decision or a reload. Only the control loop reads the channel.
+func (a *App) recordPSIBatch(first cgroup.PSIEvent, events <-chan cgroup.PSIEvent) string {
 	pending := len(events)
 	trigger := a.recordPSIEvent(first)
 	for range pending {
 		a.recordPSIEvent(<-events)
 	}
+	return trigger
+}
+
+func (a *App) runPSICycle(trigger string, cycleComplete *chan struct{}) {
 	if !a.acquireCycleSlot(*cycleComplete, "psi", 0) {
 		return
 	}

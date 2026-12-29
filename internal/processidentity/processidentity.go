@@ -39,12 +39,19 @@ func Read(procRoot string, pid int) (Identity, error) {
 	if data, err := os.ReadFile(filepath.Join(processPath, "comm")); err == nil {
 		identity.Comm = string(data)
 	}
-	executable, err := os.Readlink(filepath.Join(processPath, "exe"))
-	if err != nil {
-		return identity, &ExecutableUnavailableError{PID: pid, Err: err}
-	}
+	executable, err := ReadExecutable(procRoot, pid)
 	identity.Executable = executable
-	return identity, nil
+	return identity, err
+}
+
+// ReadExecutable reads only the policy identity. Accounting never needs the
+// display name and must keep an unresolved executable explicitly unavailable.
+func ReadExecutable(procRoot string, pid int) (string, error) {
+	executable, err := os.Readlink(filepath.Join(procRoot, strconv.Itoa(pid), "exe"))
+	if err != nil {
+		return "", &ExecutableUnavailableError{PID: pid, Err: err}
+	}
+	return executable, nil
 }
 
 // Vanished recognizes procfs errors consistent with exit (resman-92x).

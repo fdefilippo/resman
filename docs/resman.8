@@ -1,4 +1,4 @@
-.TH RESMAN 8 "December 2026" "v1.46.0" "System Administration"
+.TH RESMAN 8 "December 2026" "v1.47.0" "System Administration"
 .SH NAME
 resman \- Dynamic CPU/RAM/IO resource manager for Linux using cgroups v2
 .SH SYNOPSIS
@@ -453,7 +453,7 @@ topology, lease, property readback and effective-kernel checks remain live.
 .PP
 A process arriving after capture is evaluated by the next successful decision sample.
 In polling mode this is normally within POLLING_INTERVAL plus cycle processing. With
-an active PSI watcher it is the first relevant event or, at latest,
+an active PSI watcher it is the next eligible PSI cycle or, at latest,
 PSI_FALLBACK_INTERVAL plus cycle processing. Failed reconciliation can extend the
 delay, and a process that appears and disappears entirely between samples can remain
 unobserved. A late descendant inherits active memory.high, memory.max,
@@ -571,9 +571,10 @@ Afterwards
 must exist. If no pressure file can be monitored, the daemon keeps the polling
 control loop.
 .PP
-A PSI wake starts one cycle for all events already waiting. The first event
-identifies the trigger. Event counters include every consumed event, and later
-arrivals remain eligible for the next cycle without an added delay.
+The first PSI wake after idle starts a fresh decision. Events during the scan
+and the following PSI_MIN_INTERVAL pause share one pending decision across
+all resources. The first pending event identifies the trigger. Later events
+retain their own counters without extending the pause.
 Control-cycle logs and Prometheus metrics include the trigger source, such as
 .B initial ,
 .B ticker ,
@@ -627,6 +628,12 @@ and no greater than PSI_WINDOW_US when memory wakeups are enabled.
 .B PSI_WINDOW_US
 - PSI tracking window in microseconds (default: 1000000 = 1 second)
 .IP \(bu
+.B PSI_MIN_INTERVAL
+- Minimum seconds from completion of a PSI cycle to the next PSI cycle
+(default 30, minimum 1). Reload recalculates the pending deadline.
+Replacing or disabling the watcher cancels its pending wake.
+The fallback timer runs independently.
+.IP \(bu
 .B PSI_FALLBACK_INTERVAL
 - Fallback polling interval in seconds when event-driven (default: 300 = 5min)
 .IP \(bu
@@ -649,6 +656,7 @@ PSI_EVENT_DRIVEN=true
 PSI_CPU_STALL_THRESHOLD=50000    # 5% CPU pressure
 PSI_IO_STALL_THRESHOLD=50000     # 5% IO pressure
 PSI_WINDOW_US=1000000            # 1 second window
+PSI_MIN_INTERVAL=30              # Pause after a PSI cycle
 PSI_FALLBACK_INTERVAL=300        # 5 minute heartbeat
 METRICS_REFRESH_INTERVAL=30      # Dashboard refresh interval
 .fi
@@ -823,9 +831,9 @@ The complete public-key inventory is generated from the runtime configuration,
 defaults, and lifecycle table. It is installed as
 .IR /usr/share/doc/resman/CONFIGURATION.md .
 .PP
-.B Upgrade from 1.25.x through 1.45.0 to 1.46.0
+.B Upgrade from 1.25.x through 1.46.0 to 1.47.0
 .PP
-ResMan 1.46.0 includes the intentional 1.34.0 filesystem, database,
+ResMan 1.47.0 includes the intentional 1.34.0 filesystem, database,
 configuration, MCP, Prometheus, hook, capability and container contracts. Before
 installing it, follow
 .IR /usr/share/doc/resman/UPGRADING.md .

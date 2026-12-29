@@ -10,6 +10,11 @@ func TestOperationalAdditionsParseValidateAndReload(t *testing.T) {
 		key, value string
 		invalid    bool
 	}{
+		{"PSI_MIN_INTERVAL", "1", false},
+		{"PSI_MIN_INTERVAL", "", true},
+		{"PSI_MIN_INTERVAL", "0", true},
+		{"PSI_MIN_INTERVAL", "-1", true},
+		{"PSI_MIN_INTERVAL", "9223372037", true},
 		{"PSI_MEMORY_EVENT_DRIVEN", "true", false},
 		{"PSI_MEMORY_STALL_THRESHOLD", "100000", false},
 		{"PSI_MEMORY_STALL_THRESHOLD", "0", true},
@@ -43,7 +48,7 @@ func TestOperationalAdditionsParseValidateAndReload(t *testing.T) {
 	if err := validateConfig(cfg); err == nil || !strings.Contains(err.Error(), "must not exceed PSI_WINDOW_US") {
 		t.Fatalf("memory threshold=%v", err)
 	}
-	for _, key := range []string{"PSI_MEMORY_EVENT_DRIVEN", "PSI_MEMORY_STALL_THRESHOLD", "LIMIT_HOOK_HTTP_MAX_ATTEMPTS", "METRICS_DB_ROLLUP_RETENTION_DAYS"} {
+	for _, key := range []string{"PSI_MIN_INTERVAL", "PSI_MEMORY_EVENT_DRIVEN", "PSI_MEMORY_STALL_THRESHOLD", "LIMIT_HOOK_HTTP_MAX_ATTEMPTS", "METRICS_DB_ROLLUP_RETENTION_DAYS"} {
 		if lifecycle, _ := LifecycleForField(key); lifecycle != LifecycleDynamic {
 			t.Fatalf("%s lifecycle=%s", key, lifecycle)
 		}

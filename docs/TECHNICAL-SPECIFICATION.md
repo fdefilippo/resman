@@ -1,6 +1,6 @@
 # ResMan - Technical Specification
 
-**Version:** 1.46.0
+**Version:** 1.47.0
 **Last Updated:** December 2026
 **License:** GPLv3
 **Repository:** https://github.com/fdefilippo/resman
@@ -352,8 +352,8 @@ reconciliation without restoring already-applied properties. A `/proc` capture f
 is an authority inspection failure and restores the affected owned resource properties.
 
 Membership arriving later converges on the next successful sample: approximately
-`POLLING_INTERVAL` plus cycle processing in polling mode, or the first relevant PSI
-event and no later than `PSI_FALLBACK_INTERVAL` plus cycle processing with an active
+`POLLING_INTERVAL` plus cycle processing in polling mode, or the next eligible PSI
+cycle and no later than `PSI_FALLBACK_INTERVAL` plus cycle processing with an active
 watcher. Failed reconciliation extends that delay, and a process may appear and vanish
 between samples without observation. A late descendant inherits active `memory.high`,
 `memory.max`, `memory.swap.max`, and `io.max`; an intervening OOM or OOM kill is
@@ -629,8 +629,10 @@ absent enforcement.
 - Log levels: DEBUG, INFO, WARN, ERROR
 - DEBUG captures individual completed cycles. INFO summarizes completed cycles
   at five-minute intervals, including degraded cycles, PSI triggers and durations.
-- PSI events queued together share a decision sample attributed to the first
-  trigger. Each event retains its own pressure counter.
+- PSI wakeups across all resources share one pending decision attributed to
+  the first trigger. After a PSI cycle completes, at least `PSI_MIN_INTERVAL`
+  seconds (default 30) elapse before the next PSI cycle. Each consumed event
+  retains its own pressure counter. See [pressure monitoring](PRESSURE.md).
 - File logging with rotation
 - Optional syslog support
 - Bounded sink-health state with a non-recursive stderr fallback
@@ -728,6 +730,7 @@ convergence clears it.
 - `METRICS_DB_RETENTION_DAYS`: Applied to cleanup and MCP database status
 - `LOG_LEVEL`: Applied immediately
 - `PSI_EVENT_DRIVEN`, PSI thresholds, and `PSI_WINDOW_US`: Rebuild the PSI watcher
+- `PSI_MIN_INTERVAL`: Recalculate a pending wake from the last PSI completion
 - `PSI_FALLBACK_INTERVAL`, `METRICS_REFRESH_INTERVAL`: Rebuild loop tickers immediately
 - `RAM_LIMIT_ENABLED`, `IO_LIMIT_ENABLED`: Applied only when startup capability
   discovery found the required interface usable; otherwise the requested feature
@@ -1647,7 +1650,7 @@ require (
 cd /path/to/resman
 export CGO_ENABLED=1
 export CC=gcc
-go build -v -ldflags="-s -w -X 'main.version=1.46.0-1'" -o resman .
+go build -v -ldflags="-s -w -X 'main.version=1.47.0-1'" -o resman .
 ```
 
 **Build RPM:**

@@ -36,6 +36,24 @@ These gauges are independent of the existing `resman_psi_events_total` counter:
 events describe registered threshold wakeups, not periodic pressure measurements.
 The operations dashboard provides both, with source availability and sample age.
 
+## Decision cadence
+
+With `PSI_EVENT_DRIVEN=true`, the first wake after idle starts a fresh scan.
+CPU, I/O and optional memory events share one pending decision. Its trigger is
+the first pending event. Each consumed event increments its own counter.
+Events during a scan or its subsequent pause schedule one follow-up, even if
+pressure subsides. More events cannot postpone it. The loop retains no backlog
+of decisions and takes a fresh sample at dispatch.
+
+`PSI_MIN_INTERVAL` is the minimum pause in whole seconds after a PSI cycle
+finishes, including a failed cycle. It defaults to 30 and must be positive.
+For example, a 1.4 second scan under continuous pressure allows a new PSI
+cycle about every 31.4 seconds. Shorter pauses improve responsiveness at the
+cost of more scans. Reloading the interval recalculates a pending deadline
+from the same completion time. Disabling or replacing the watcher discards
+its pending wake. Polling, fallback, manual cycles and observation refreshes
+keep their independent schedules. The pause does not cap total CPU usage.
+
 ## Optional memory wakeups
 
 ```ini

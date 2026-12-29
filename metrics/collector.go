@@ -679,8 +679,16 @@ func (c *Collector) getUIDFromStatusFile(statusFile string) (int, error) {
 	return readStatusUID(file)
 }
 
+// Reuse the initial scanner buffer across status and smaps_rollup reads.
+// A scanner owns its buffer until parsing returns. Longer lines still grow
+// up to the normal scanner limit without retaining an oversized buffer.
+var procScanBuffers = sync.Pool{New: func() any { return new([4096]byte) }}
+
 func readStatusUID(status io.Reader) (int, error) {
 	scanner := bufio.NewScanner(status)
+	buf := procScanBuffers.Get().(*[4096]byte)
+	defer procScanBuffers.Put(buf)
+	scanner.Buffer(buf[:], bufio.MaxScanTokenSize)
 	for scanner.Scan() {
 		line := scanner.Text()
 		if strings.HasPrefix(line, "Uid:") {
@@ -1422,7 +1430,7 @@ func (c *Collector) collectProcessMetrics(state *userMetricsSamplingState, procs
 		if raw.memoryErr != nil {
 			memoryFailures.record(int(pid), raw.memoryErr)
 		}
-		activitySamples = append(activitySamples, processactivity.Sample{Identity: processactivity.Identity{BootID: c.processBootID, PID: int(pid), StartTicks: strconv.FormatUint(procStat.StartTicks, 10)}, UID: uid, Executable: raw.identity.Executable, ExecutableAvailable: raw.identityErr == nil, SampledAt: raw.sampledAt, RuntimeAvailable: runtimeAvailable, RuntimeSeconds: processAge, CPUSeconds: procStat.UserSeconds + procStat.SystemSeconds, CPUAvailable: true, MemoryBytes: raw.memoryBytes, MemorySource: raw.memorySource})
+		activitySamples = append(activitySamples, processactivity.Sample{Identity: processactivity.Identity{BootID: c.processBootID, PID: int(pid), StartTicks: strconv.FormatUint(procStat.StartTicks, 10)}, UID: uid, Executable: raw.executable, ExecutableAvailable: raw.identityErr == nil, SampledAt: raw.sampledAt, RuntimeAvailable: runtimeAvailable, RuntimeSeconds: processAge, CPUSeconds: procStat.UserSeconds + procStat.SystemSeconds, CPUAvailable: true, MemoryBytes: raw.memoryBytes, MemorySource: raw.memorySource})
 		sample := processUsage{
 			cpuUsage: cpuUsage, cpuUsageAvg: cpuAvg, processCount: 1, memoryUsage: raw.memoryBytes,
 			ioReadBytes: raw.io.readBytes, ioWriteBytes: raw.io.writeBytes,
@@ -1432,7 +1440,7 @@ func (c *Collector) collectProcessMetrics(state *userMetricsSamplingState, procs
 			cpuUnavailableProcesses:                boolCount(!cpuAvailable),
 			memoryUnavailableProcesses:             boolCount(raw.memoryErr != nil),
 		}
-		selection := addProcessSample(tempData[uid], cfg, raw.identity.Executable, raw.identity.Comm, sample)
+		selection := addProcessSample(tempData[uid], cfg, raw.executable, "", sample)
 		if !selection.IdentityTrusted {
 			identityFailures.record(int(pid), raw.identityErr)
 		}
@@ -1577,6 +1585,9 @@ func processCPUAverageFromSample(total, age float64, minAge int) float64 {
 
 func parseProcessPSS(r io.Reader) (uint64, error) {
 	scanner := bufio.NewScanner(r)
+	buf := procScanBuffers.Get().(*[4096]byte)
+	defer procScanBuffers.Put(buf)
+	scanner.Buffer(buf[:], bufio.MaxScanTokenSize)
 	for scanner.Scan() {
 		line := scanner.Text()
 		if !strings.HasPrefix(line, "Pss:") {

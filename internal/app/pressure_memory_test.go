@@ -120,7 +120,7 @@ func TestMemoryWakeRunsNormalSuspendedCycleWithNoAppliedIntent(t *testing.T) {
 	a := &App{cfg: cfg, ctx: t.Context(), stateManager: manager, logger: logging.GetLogger()}
 	complete := make(chan struct{})
 	close(complete)
-	a.handlePSIEvent(cgroup.PSIEvent{Type: "memory", Timestamp: time.Now()}, nil, &complete)
+	a.runPSICycle(a.recordPSIBatch(cgroup.PSIEvent{Type: "memory", Timestamp: time.Now()}, nil), &complete)
 	select {
 	case <-complete:
 	default:
@@ -163,12 +163,12 @@ func TestPSIBurstUsesOneCycleAndRetainsLaterWake(t *testing.T) {
 	a := &App{cfg: cfg, ctx: t.Context(), stateManager: manager, logger: logger}
 	done := make(chan struct{})
 	close(done)
-	a.handlePSIEvent(cgroup.PSIEvent{Type: "cpu"}, events, &done)
+	a.runPSICycle(a.recordPSIBatch(cgroup.PSIEvent{Type: "cpu"}, events), &done)
 	history := manager.GetControlHistory(100)
 	if len(history) != 1 || history[0].Trigger != "psi_system_cpu" || logger.observed != 64 || len(events) != 1 {
 		t.Fatalf("history=%+v observations=%d pending=%d", history, logger.observed, len(events))
 	}
-	a.handlePSIEvent(<-events, events, &done)
+	a.runPSICycle(a.recordPSIBatch(<-events, events), &done)
 	history = manager.GetControlHistory(100)
 	if len(history) != 2 || history[1].Trigger != "psi_system_memory" || logger.observed != 65 {
 		t.Fatalf("next wake history=%+v observations=%d", history, logger.observed)

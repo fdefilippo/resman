@@ -1,9 +1,9 @@
-# Upgrading from ResMan 1.25.x through 1.45.0 to ResMan 1.46.0
+# Upgrading from ResMan 1.25.x through 1.46.0 to ResMan 1.47.0
 
 Current metrics schema: 12. Schemas 7 through 11 migrate through transactional, versioned steps.
 
-This guide applies when moving from any ResMan release from 1.25.x through 1.45.0 to
-ResMan 1.46.0. This guide covers the post-1.25.1 audit remediation, the CPU Points
+This guide applies when moving from any ResMan release from 1.25.x through 1.46.0 to
+ResMan 1.47.0. This guide covers the post-1.25.1 audit remediation, the CPU Points
 cutover and systemd-native enforcement, and intentionally breaks
 incorrect or ambiguous contracts. The CPU Points cutover itself moved installations
 from releases through 1.30.8 to ResMan 1.31.1; version 1.32.0 suspended migration
@@ -39,6 +39,21 @@ Read this document before installing the new package. Complete the required acti
 while ResMan is stopped; otherwise the service can correctly refuse startup before the
 operator-authored configuration has been recovered.
 
+## Bounded PSI wakeups (1.47.0)
+
+On busy hosts running 1.46.0, events arriving during each process scan could
+keep the daemon scanning continuously. With an active PSI watcher, the first
+wake after idle still starts a fresh decision immediately. Further wakes share
+one pending decision, eligible `PSI_MIN_INTERVAL` seconds after the previous
+PSI cycle finishes. The default is 30 seconds. Expect fewer decision samples
+and potentially slower detection of subsequent workload changes. Check
+`resman_control_cycle_triggers_total` alongside `resman_psi_events_total`.
+
+No configuration edit or database reset is required. Polling installations
+keep their existing cadence. To tune the pause after upgrading, set a positive
+whole number of seconds and reload. Remove the new key before downgrading to
+an older daemon. See [pressure monitoring](PRESSURE.md) for timer behavior.
+
 ## Cycle diagnostics and queued PSI events (1.46.0)
 
 The default `INFO` level now reports transitions and a summary on the first
@@ -57,9 +72,9 @@ committed. Cycle summaries describe protective work. Separate warnings track dat
 
 With PSI enabled, events already waiting when the loop handles a wake share one
 fresh sample. The first event identifies the trigger in history and cycle metrics.
-Each consumed event still contributes to `resman_psi_events_total`. Events arriving
-during sampling can wake the next cycle immediately. Sustained pressure can
-still drive consecutive scans. No threshold, fallback timer, database schema
+Each consumed event still contributes to `resman_psi_events_total`. In 1.46.0, events arriving
+during sampling could wake the next cycle immediately. Version 1.47.0 bounds
+these repeated wakeups. No threshold, fallback timer, database schema
 or retention setting changes.
 
 ## One package and a private report key (1.45.0)
@@ -890,7 +905,7 @@ missing, or recreated target.
 
 **Action.** Size the convergence window deliberately. Polling normally reclassifies a
 late process within `POLLING_INTERVAL` plus cycle processing. With an active PSI
-watcher, reclassification follows the first relevant event or occurs by
+watcher, reclassification follows the next eligible PSI wake or occurs by
 `PSI_FALLBACK_INTERVAL` plus cycle processing. Failed reconciliation can take longer.
 A new descendant inherits existing `memory.high`, `memory.max`, `memory.swap.max`, and
 `io.max` values until then; any resulting OOM or OOM kill is irreversible. Reduce the

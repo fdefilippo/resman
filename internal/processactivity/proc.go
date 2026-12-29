@@ -48,8 +48,17 @@ func ParseStat(body string, ticks float64) (ProcStat, error) {
 	if end < 0 {
 		return ProcStat{}, fmt.Errorf("missing process stat comm delimiter")
 	}
-	fields := strings.Fields(body[end+1:])
-	if len(fields) < 22 {
+	// Both the sample and its lifetime guard need only the prefix through RSS.
+	var fields [22]string
+	n := 0
+	for field := range strings.FieldsSeq(body[end+1:]) {
+		fields[n] = field
+		n++
+		if n == len(fields) {
+			break
+		}
+	}
+	if n < len(fields) {
 		return ProcStat{}, fmt.Errorf("truncated process stat")
 	}
 	if len(fields[0]) != 1 {

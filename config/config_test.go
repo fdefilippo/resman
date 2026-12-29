@@ -122,6 +122,7 @@ func TestValidateConfig(t *testing.T) {
 				LimitHookMaxConcurrency:      2,
 				LimitHookQueueCapacity:       64,
 				PSIMemoryStallThreshold:      50000,
+				PSIMinInterval:               30,
 			},
 			expectError: false,
 		},

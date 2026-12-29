@@ -1721,3 +1721,31 @@ func assertAdapterReason(t *testing.T, err error, want ErrorReason) {
 		t.Fatalf("reason = %q, want %q (error: %v)", typed.Reason, want, err)
 	}
 }
+
+func TestReconcileOwnedListsOnlyWhenRecoveryIsPending(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		phase           leasePhase
+		closed, wantErr bool
+	}{
+		{name: "empty"},
+		{name: "pending restore", phase: leasePhaseRestoring, wantErr: true},
+		{name: "pending reload", phase: leasePhaseReloading, wantErr: true},
+		{name: "closed", closed: true, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			transport := newFakeUnitTransport(1001)
+			adapter := mustTestAdapter(t, transport, &fakeKernelVerifier{})
+			if tc.phase != "" {
+				adapter.phases["user-1001.slice"] = tc.phase
+			}
+			if tc.closed {
+				adapter.Close()
+			}
+			transport.listErr = context.DeadlineExceeded
+			if err := adapter.ReconcileOwned(t.Context()); (err != nil) != tc.wantErr {
+				t.Fatalf("ReconcileOwned error=%v wantErr=%t", err, tc.wantErr)
+			}
+		})
+	}
+}

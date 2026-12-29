@@ -728,7 +728,11 @@ USERNAME_CACHE_TTL=60
 # only when system pressure exceeds configured thresholds, instead of
 # running at fixed intervals. Requires Linux >= 4.20 with CONFIG_PSI=y.
 #
-# Events already queued at dispatch share a scan. New arrivals can wake the next cycle.
+# The first wake after idle runs immediately. All wake sources share one
+# pending decision during a scan and the following PSI_MIN_INTERVAL pause.
+# Each event is counted. An interval change also reschedules a pending wake.
+# PSI_MIN_INTERVAL: Minimum seconds between PSI cycle completion and the
+# next PSI cycle start (default 30, minimum 1). Fallback polling is independent.
 # PSI_EVENT_DRIVEN: Enable event-driven mode (true/false)
 # Default: false (use traditional polling)
 #
@@ -788,5 +792,6 @@ PSI_MEMORY_STALL_THRESHOLD=50000
 PSI_CPU_STALL_THRESHOLD=50000
 PSI_IO_STALL_THRESHOLD=50000
 PSI_WINDOW_US=1000000
+PSI_MIN_INTERVAL=30
 PSI_FALLBACK_INTERVAL=300
 # METRICS_REFRESH_INTERVAL=30

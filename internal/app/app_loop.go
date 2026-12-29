@@ -82,9 +82,25 @@ func (a *App) runControlLoop() error {
 	cycleComplete := make(chan struct{})
 	close(cycleComplete)
 
+	var psi psiCycleSchedule
 	for {
 		psiEvents := a.psiEventChannel()
+		if psi.ready(psiEvents, a.currentConfig()) && a.ctx.Err() == nil {
+			// Events may also have arrived while a fallback or observation
+			// cycle ran past the pending deadline. Include that backlog once.
+			if psi.wake != nil {
+				for range len(psiEvents) {
+					a.recordPSIEvent(<-psiEvents)
+				}
+			}
+			a.runPSICycle(psi.trigger, &cycleComplete)
+			psi.completed()
+			continue
+		}
 		select {
+		case <-psi.wake:
+			// Recheck the deadline and watcher generation before dispatch.
+			continue
 		case <-a.ctx.Done():
 			return a.shutdown()
 		case <-ticker.C:
@@ -112,7 +128,10 @@ func (a *App) runControlLoop() error {
 			}
 		case psiEvent, ok := <-psiEvents:
 			if ok {
-				a.handlePSIEvent(psiEvent, psiEvents, &cycleComplete)
+				trigger := a.recordPSIBatch(psiEvent, psiEvents)
+				if psi.trigger == "" {
+					psi.trigger = trigger
+				}
 			}
 		}
 	}
