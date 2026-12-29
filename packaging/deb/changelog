@@ -1,3 +1,10 @@
+resman (1.47.2-1) stable; urgency=medium
+
+  * Add an offline HTTPS sign-in test with disposable PAM and NSS accounts.
+  * Keep report access checks and configuration unchanged from 1.47.1.
+
+ -- Francesco Defilippo <francesco@defilippo.org>  Tue, 29 Dec 2026 12:33:00 +0100
+
 resman (1.47.1-1) stable; urgency=medium
 
   * Repair conflicting basic constraints in managed report certificates on EL8.

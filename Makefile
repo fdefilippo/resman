@@ -9,7 +9,7 @@
 # Project name
 PROJECT_NAME = resman
 REPORT_NAME = resman-report
-VERSION = 1.47.1
+VERSION = 1.47.2
 RELEASE = 1
 PROJECT_ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 

@@ -1,9 +1,9 @@
-# Upgrading from ResMan 1.25.x through 1.47.0 to ResMan 1.47.1
+# Upgrading from ResMan 1.25.x through 1.47.1 to ResMan 1.47.2
 
 Current metrics schema: 12. Schemas 7 through 11 migrate through transactional, versioned steps.
 
-This guide applies when moving from any ResMan release from 1.25.x through 1.47.0 to
-ResMan 1.47.1. This guide covers the post-1.25.1 audit remediation, the CPU Points
+This guide applies when moving from any ResMan release from 1.25.x through 1.47.1 to
+ResMan 1.47.2. This guide covers the post-1.25.1 audit remediation, the CPU Points
 cutover and systemd-native enforcement, and intentionally breaks
 incorrect or ambiguous contracts. The CPU Points cutover itself moved installations
 from releases through 1.30.8 to ResMan 1.31.1; version 1.32.0 suspended migration
@@ -38,6 +38,14 @@ and restores them before readiness.
 Read this document before installing the new package. Complete the required actions
 while ResMan is stopped; otherwise the service can correctly refuse startup before the
 operator-authored configuration has been recovered.
+
+## Report sign-in test (1.47.2)
+
+Upgrading from 1.47.1 requires no configuration changes. The new offline test
+runs from the source tree with `make test-functional-node-report-auth`.
+Report access still requires PAM authentication, PAM account approval and
+membership in an allowed group. Both PAM services must be authorized on hosts
+that restrict access by service name.
 
 ## Report certificate repair (1.47.1)
 
