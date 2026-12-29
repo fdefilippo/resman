@@ -357,7 +357,7 @@ func TestReportRangeIncludesStartAndExcludesEnd(t *testing.T) {
 					if err != nil || len(host.Points) != test.want {
 						t.Errorf("%s: host=%+v err=%v, want %d points", test.name, host, err, test.want)
 					}
-					decisions, err := reader.Decisions(t.Context(), test.start, test.end, 10)
+					decisions, _, err := reader.Decisions(t.Context(), test.start, test.end, 10)
 					if err != nil || len(decisions) != test.want {
 						t.Errorf("%s: decisions=%+v err=%v, want %d", test.name, decisions, err, test.want)
 					}
@@ -487,7 +487,7 @@ func TestSeriesBuckets(t *testing.T) {
 			for query, run := range map[string]func() error{
 				"usage":     func() error { _, err := reader.UserUsage(t.Context(), test.start, test.end); return err },
 				"host":      func() error { _, err := reader.HostCPU(t.Context(), test.start, test.end); return err },
-				"decisions": func() error { _, err := reader.Decisions(t.Context(), test.start, test.end, 1); return err },
+				"decisions": func() error { _, _, err := reader.Decisions(t.Context(), test.start, test.end, 1); return err },
 				"series": func() error {
 					_, err := reader.UserSeries(t.Context(), []int{1}, SeriesMetric(cpu), test.start, test.end)
 					return err
@@ -555,6 +555,63 @@ func TestHostCPUUsesAvailability(t *testing.T) {
 	}
 }
 
+// A host that stays in one state has one row for all the time, whatever the figures.
+func TestDecisionsJoinRepeatedCycles(t *testing.T) {
+	manager, reader := openReportTestDatabase(t, ":memory:")
+	start := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	normal := func(int) string { return "All resources within normal range" }
+	var entries []controlhistory.Entry
+	add := func(session, decision string, count int, reason func(int) string) {
+		for range count {
+			i := len(entries)
+			entries = append(entries, controlhistory.Entry{
+				Details:   controlhistory.Details{SessionID: session, CycleID: int64(i + 1), Outcome: controlhistory.Succeeded},
+				Timestamp: start.Add(time.Duration(i) * time.Minute), Decision: decision, Reason: reason(i), TotalCPUUsage: float64(i),
+			})
+		}
+	}
+	add("a", "maintain", 3, normal)
+	add("a", "maintain", 2, func(i int) string { return fmt.Sprintf("CPU threshold exceeded, waiting %ds", i) })
+	add("a", "activate", 1, func(i int) string { return fmt.Sprintf("CPU %d%% of host", i) })
+	add("a", "maintain", 4, normal)
+	add("b", "maintain", 2, normal)
+	insertReportDecisions(t, manager, entries)
+
+	type run struct {
+		first, last int64 // Cycle identifiers, which are minutes after the start plus one.
+		cycles      int
+	}
+	all := []run{{1, 3, 3}, {4, 5, 2}, {6, 6, 1}, {7, 10, 4}, {11, 12, 2}}
+	for _, test := range []struct {
+		name             string
+		from, to         int // Minutes.
+		limit, maxCycles int
+		want             []run
+		incomplete       bool
+	}{
+		{"all", 0, 60, 100, 100, all, false},
+		{"as many as the limits", 0, 60, 5, 12, all, false},
+		{"fewer decisions", 0, 60, 2, 100, all[3:], true},
+		{"fewer cycles", 0, 60, 100, 4, []run{{9, 10, 2}, {11, 12, 2}}, true},
+		{"part of a period", 1, 9, 100, 100, []run{{2, 3, 2}, {4, 5, 2}, {6, 6, 1}, {7, 9, 3}}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			at := func(minute int) time.Time { return start.Add(time.Duration(minute) * time.Minute) }
+			runs, incomplete, err := reader.decisions(t.Context(), at(test.from), at(test.to), test.limit, test.maxCycles)
+			if err != nil || incomplete != test.incomplete {
+				t.Fatalf("incomplete=%v err=%v", incomplete, err)
+			}
+			var got []run
+			for _, r := range runs {
+				got = append(got, run{int64(r.FirstTimestamp.Sub(start)/time.Minute) + 1, r.CycleID, r.Cycles})
+			}
+			if !reflect.DeepEqual(got, test.want) {
+				t.Errorf("runs=%v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
 func TestReportReaderDecisionsAndProcesses(t *testing.T) {
 	manager, reader := openReportTestDatabase(t, privateTestDatabasePath(t, "metrics.db"))
 	start := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
@@ -562,7 +619,7 @@ func TestReportReaderDecisionsAndProcesses(t *testing.T) {
 	var processes []processactivity.Entry
 	for i := range 5 {
 		at := start.Add(time.Duration(i) * time.Minute)
-		decisions = append(decisions, controlhistory.Entry{Details: controlhistory.Details{SessionID: "session", CycleID: int64(i + 1)}, Timestamp: at, Reason: fmt.Sprint(i)})
+		decisions = append(decisions, controlhistory.Entry{Details: controlhistory.Details{SessionID: "session", CycleID: int64(i + 1), BlockReason: string(rune('a' + i))}, Timestamp: at})
 		processes = append(processes, processactivity.Entry{Identity: processactivity.Identity{BootID: "boot", PID: i + 1, StartTicks: "1"}, UID: 1000 + i%2, LastSeenAt: at, RuntimeSeconds: float64(i * 100), Active: true})
 	}
 	insertReportDecisions(t, manager, decisions)
@@ -570,11 +627,11 @@ func TestReportReaderDecisionsAndProcesses(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := reader.Decisions(t.Context(), start, start.Add(4*time.Minute), 2)
-	if err != nil || len(got) != 2 || got[0].CycleID != 3 || got[1].CycleID != 4 {
+	got, incomplete, err := reader.Decisions(t.Context(), start, start.Add(4*time.Minute), 2)
+	if err != nil || !incomplete || len(got) != 2 || got[0].CycleID != 3 || got[1].CycleID != 4 {
 		t.Fatalf("latest decisions of the range=%+v err=%v, want cycles 3 and 4 in order", got, err)
 	}
-	if got, err := reader.Decisions(t.Context(), start.Add(time.Hour), start.Add(2*time.Hour), 2); err != nil || got == nil || len(got) != 0 {
+	if got, incomplete, err := reader.Decisions(t.Context(), start.Add(time.Hour), start.Add(2*time.Hour), 2); err != nil || incomplete || got == nil || len(got) != 0 {
 		t.Fatalf("no decisions=%#v err=%v", got, err)
 	}
 
@@ -882,7 +939,7 @@ func TestReportReaderDeadlines(t *testing.T) {
 					return err
 				}},
 				{"host", false, func() error { _, err := reader.HostCPU(t.Context(), start, end); return err }},
-				{"decisions", false, func() error { _, err := reader.Decisions(t.Context(), start, end, 1); return err }},
+				{"decisions", false, func() error { _, _, err := reader.Decisions(t.Context(), start, end, 1); return err }},
 				{"processes", false, func() error {
 					_, err := reader.Processes(t.Context(), processactivity.Query{})
 					return err
@@ -1154,6 +1211,13 @@ func BenchmarkReportReader(b *testing.B) {
 			}
 		})
 	}
+	b.Run("30days/Decisions", func(b *testing.B) {
+		for b.Loop() {
+			if runs, incomplete, err := reader.Decisions(b.Context(), start, end, controlhistory.MaxQueryEntries); err != nil || incomplete || len(runs) != 1 {
+				b.Fatalf("runs=%d incomplete=%v err=%v", len(runs), incomplete, err)
+			}
+		}
+	})
 	run("30days", start)
 	if _, err := manager.db.Exec(`
 	WITH RECURSIVE hour(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM hour WHERE n < 8040),

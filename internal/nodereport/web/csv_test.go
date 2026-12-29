@@ -134,7 +134,7 @@ func TestCSVDownloads(t *testing.T) {
 			change: func(f *fixture) {
 				f.decisions = reportapi.Decisions{Decisions: []reportapi.Decision{
 					{
-						SessionID: "s", CycleID: 7, StartedAt: f.now.Add(-time.Hour - time.Second), FinishedAt: f.now.Add(-time.Hour), DurationMs: 1000, Trigger: "psi",
+						SessionID: "s", CycleID: 7, Cycles: 120, FirstFinishedAt: f.now.Add(-2 * time.Hour), StartedAt: f.now.Add(-time.Hour - time.Second), FinishedAt: f.now.Add(-time.Hour), DurationMs: 1000, Trigger: "psi",
 						Outcome: "success", Decision: "ACTIVATE_LIMITS", Reason: "@reason", EnforcementMode: "systemd_native",
 						RequestedIntent: "activate", AppliedAction: "none", BlockReason: "realtime_admission_protected",
 						HostCPUPercent: pointer(81.0), EligibleCPUPercent: pointer(640.0), ObservedUsers: pointer(3), CPULimitedUsers: 2, CPULimitsActive: true,
@@ -142,9 +142,9 @@ func TestCSVDownloads(t *testing.T) {
 					{SessionID: "s", CycleID: 8, StartedAt: f.now.Add(-time.Second), FinishedAt: f.now.Add(-time.Second), Outcome: "failed", FailedStage: "collect_metrics", FailureKind: "stage_error"},
 				}}
 			},
-			want: "finished_at,started_at,duration_ms,trigger,outcome,failed_stage,failure_kind,decision,reason,enforcement_mode,requested,applied,block_reason,host_cpu_percent,eligible_cpu_cores,observed_users,cpu_limited_users,cpu_limits_active,session_id,cycle_id\n" +
-				"2026-12-26T10:00:04+01:00,2026-12-26T10:00:04+01:00,0,,failed,collect_metrics,stage_error,,,,,,,,,,0,false,s,8\n" +
-				"2026-12-26T09:00:05+01:00,2026-12-26T09:00:04+01:00,1000,psi,success,,,ACTIVATE_LIMITS,'@reason,systemd_native,activate,none,realtime_admission_protected,81.000,6.400,3,2,true,s,7\n",
+			want: "first_finished_at,finished_at,cycles,started_at,duration_ms,trigger,outcome,failed_stage,failure_kind,decision,reason,enforcement_mode,requested,applied,block_reason,host_cpu_percent,eligible_cpu_cores,observed_users,cpu_limited_users,cpu_limits_active,session_id,cycle_id\n" +
+				"2026-12-26T10:00:04+01:00,2026-12-26T10:00:04+01:00,1,2026-12-26T10:00:04+01:00,0,,failed,collect_metrics,stage_error,,,,,,,,,,0,false,s,8\n" +
+				"2026-12-26T08:00:05+01:00,2026-12-26T09:00:05+01:00,120,2026-12-26T09:00:04+01:00,1000,psi,success,,,ACTIVATE_LIMITS,'@reason,systemd_native,activate,none,realtime_admission_protected,81.000,6.400,3,2,true,s,7\n",
 		},
 		{
 			path: "/processes.csv", name: "processes" + day, page: "processes",
@@ -191,7 +191,7 @@ func TestIncompleteCSV(t *testing.T) {
 		change     func(*fixture)
 	}{
 		{"users", "Only the 2 users with most CPU of 1,200 are listed", func(f *fixture) { f.usage.TotalUsers, f.usage.Truncated = 1200, true }},
-		{"decisions", "Only the latest 5 control cycles were read, back to 26 Dec 2026 07:00", func(f *fixture) { f.decisions.LimitReached = true }},
+		{"decisions", "Only the latest 5 decisions were read, back to 26 Dec 2026 07:00", func(f *fixture) { f.decisions.LimitReached = true }},
 		{"processes", "Only the 2 processes seen last were read, back to 26 Dec 2026 09:00", func(f *fixture) { f.processes.LimitReached = true }},
 	} {
 		t.Run(tt.page, func(t *testing.T) {

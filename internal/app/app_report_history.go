@@ -138,15 +138,20 @@ func reportSeries(series database.Series) reportapi.Series {
 }
 
 func (s *reportSource) Decisions(ctx context.Context, period reportapi.Range, limit int) (reportapi.Decisions, error) {
-	entries, err := queryHistory(s.app, func(reader *database.ReportReader) ([]controlhistory.Entry, error) {
-		return reader.Decisions(ctx, period.Start, period.End, limit)
+	incomplete := false
+	runs, err := queryHistory(s.app, func(reader *database.ReportReader) (runs []controlhistory.Run, err error) {
+		runs, incomplete, err = reader.Decisions(ctx, period.Start, period.End, limit)
+		return runs, err
 	})
 	if err != nil {
 		return reportapi.Decisions{}, err
 	}
-	result := reportapi.Decisions{Range: period, LimitReached: len(entries) >= limit, Decisions: make([]reportapi.Decision, 0, len(entries))}
-	for _, entry := range entries {
+	result := reportapi.Decisions{Range: period, LimitReached: incomplete, Decisions: make([]reportapi.Decision, 0, len(runs))}
+	for _, entry := range runs {
 		result.Decisions = append(result.Decisions, reportapi.Decision{
+			Cycles:          entry.Cycles,
+			FirstFinishedAt: entry.FirstTimestamp,
+
 			SessionID:  entry.SessionID,
 			CycleID:    entry.CycleID,
 			StartedAt:  entry.StartedAt,

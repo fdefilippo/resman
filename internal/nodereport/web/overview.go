@@ -372,12 +372,12 @@ func (s *server) addDecisions(ctx context.Context, view *historyView, period Per
 
 // decisionsLimit tells how far back an answer goes that has as many rows as possible.
 func decisionsLimit(answer reportapi.Decisions, zone *time.Location) string {
-	return fmt.Sprintf("Only the latest %s control cycles were read, back to %s.", formatCount(len(answer.Decisions)), formatTime(answer.Decisions[0].FinishedAt, zone))
+	return fmt.Sprintf("Only the latest %s decisions were read, back to %s.", formatCount(len(answer.Decisions)), formatTime(answer.Decisions[0].FirstFinishedAt, zone))
 }
 
-// latestDecisions returns the latest cycles that changed something or failed, latest
-// first. Most cycles keep the limits as they are, and a cycle whose request is blocked
-// repeats it, so neither says anything new.
+// latestDecisions returns the latest decisions that changed something or failed, latest
+// first. Those that keep the limits as they are say nothing new, and neither does one that
+// differs from the previous one only in its reason.
 func latestDecisions(cycles []reportapi.Decision, now time.Time, zone *time.Location) []decisionRow {
 	var rows []decisionRow
 	for i := len(cycles) - 1; i >= 0 && len(rows) < maxLatestDecisions; i-- {
@@ -397,7 +397,7 @@ func repeats(cycle, previous reportapi.Decision) bool {
 
 func newDecisionRow(cycle reportapi.Decision, now time.Time, zone *time.Location) decisionRow {
 	row := decisionRow{
-		Time: formatRecent(cycle.FinishedAt, now, zone), Decision: cycle.Decision, Reason: cycle.Reason,
+		Time: formatRecent(cycle.FirstFinishedAt, now, zone), Decision: cycle.Decision, Reason: cycle.Reason,
 		Requested: cycle.RequestedIntent, Applied: cycle.AppliedAction,
 	}
 	switch cycle.Decision {

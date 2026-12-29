@@ -86,31 +86,46 @@ func (m *DatabaseManager) ReadControlHistory(ctx context.Context, limit int) ([]
 
 // queryControlHistory returns the latest entries that match the fixed SQL condition.
 func queryControlHistory(ctx context.Context, q rowQuerier, where string, args []any, limit int) ([]controlhistory.Entry, error) {
-	rows, err := q.QueryContext(ctx, `SELECT session_id,cycle_id,payload FROM control_history `+where+` ORDER BY finished_at DESC, session_id DESC, cycle_id DESC LIMIT ?`, append(args, controlhistory.QueryLimit(limit))...)
+	entries := make([]controlhistory.Entry, 0)
+	err := scanControlHistory(ctx, q, where, args, controlhistory.QueryLimit(limit), func(e controlhistory.Entry) bool {
+		entries = append(entries, e)
+		return true
+	})
 	if err != nil {
-		return nil, fmt.Errorf("query control history: %w", err)
+		return nil, err
+	}
+	return controlhistory.Merge(entries, nil, limit), nil
+}
+
+// scanControlHistory passes at most limit entries that match the fixed SQL condition to
+// visit, latest first, until visit returns false.
+func scanControlHistory(ctx context.Context, q rowQuerier, where string, args []any, limit int, visit func(controlhistory.Entry) bool) error {
+	rows, err := q.QueryContext(ctx, `SELECT session_id,cycle_id,payload FROM control_history `+where+` ORDER BY finished_at DESC, session_id DESC, cycle_id DESC LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return fmt.Errorf("query control history: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	entries := make([]controlhistory.Entry, 0)
 	for rows.Next() {
 		var session, body string
 		var cycle int64
 		if err := rows.Scan(&session, &cycle, &body); err != nil {
-			return nil, fmt.Errorf("scan control history: %w", err)
+			return fmt.Errorf("scan control history: %w", err)
 		}
 		var e controlhistory.Entry
 		if err := json.Unmarshal([]byte(body), &e); err != nil {
-			return nil, fmt.Errorf("decode control history: %w", err)
+			return fmt.Errorf("decode control history: %w", err)
 		}
 		if e.SessionID != session || e.CycleID != cycle {
-			return nil, fmt.Errorf("control history identity mismatch")
+			return fmt.Errorf("control history identity mismatch")
 		}
-		entries = append(entries, e)
+		if !visit(e) {
+			return nil
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read control history rows: %w", err)
+		return fmt.Errorf("read control history rows: %w", err)
 	}
-	return controlhistory.Merge(entries, nil, limit), nil
+	return nil
 }
 
 func (m *DatabaseManager) validateControlHistorySchema() error {

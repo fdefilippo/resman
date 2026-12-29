@@ -38,16 +38,29 @@ func TestDecisionsAndProcesses(t *testing.T) {
 			want: []string{
 				"Requested Applied",
 				// The latest first.
-				"26 Dec 2026 09:54:05 activate Reason suspended suspended activate activate none 81.0 % 6.40 " +
-					"26 Dec 2026 09:53:05 activate Reason cancelled cancelled activate activate none 81.0 % 6.40 " +
-					"26 Dec 2026 09:52:05 no decision no reason recorded failed at collect_metrics none none none unknown unknown " +
-					"26 Dec 2026 09:51:05 activate Reason degraded degraded activate activate none 81.0 % 6.40 " +
-					"26 Dec 2026 09:50:05 activate Reason success success activate none realtime_admission_protected 81.0 % 6.40",
+				"26 Dec 2026 09:54:05 26 Dec 2026 09:54:05 1 cycle activate Reason suspended suspended activate activate none 81.0 % 6.40 " +
+					"26 Dec 2026 09:53:05 26 Dec 2026 09:53:05 1 cycle activate Reason cancelled cancelled activate activate none 81.0 % 6.40 " +
+					"26 Dec 2026 09:52:05 26 Dec 2026 09:52:05 1 cycle no decision no reason recorded failed at collect_metrics none none none unknown unknown " +
+					"26 Dec 2026 09:51:05 26 Dec 2026 09:51:05 1 cycle activate Reason degraded degraded activate activate none 81.0 % 6.40 " +
+					"26 Dec 2026 09:50:05 26 Dec 2026 09:50:05 1 cycle activate Reason success success activate none realtime_admission_protected 81.0 % 6.40",
 			},
 		},
 		{
-			name: "every cycle is listed", path: "/decisions",
+			name: "every decision is listed", path: "/decisions",
 			want: []string{"maintain Nothing changed", "CPU 82.0% of host", "CPU 81.0% of host"}, without: []string{"are not kept"},
+		},
+		{
+			name: "repeated cycles", path: "/decisions", change: func(f *fixture) {
+				normal := reportapi.Decision{Outcome: "success", Decision: "MAINTAIN_CURRENT_STATE", Reason: "All resources within normal range", RequestedIntent: "maintain", AppliedAction: "maintain", BlockReason: "none"}
+				before, after := normal, normal
+				before.SessionID, before.Cycles, before.FirstFinishedAt, before.FinishedAt = "a", 1200, f.now.Add(-12*time.Hour), f.now.Add(-2*time.Hour)
+				after.SessionID, after.Cycles, after.FirstFinishedAt, after.FinishedAt = "b", 119, f.now.Add(-time.Hour), f.now.Add(-time.Minute)
+				f.decisions.Decisions = []reportapi.Decision{before, after}
+			},
+			want: []string{
+				"26 Dec 2026 09:00:05 26 Dec 2026 09:59:05 119 cycles maintain after restart All resources within normal range",
+				"25 Dec 2026 22:00:05 26 Dec 2026 08:00:05 1,200 cycles maintain All resources within normal range",
+			},
 		},
 		{name: "old decisions", path: "/decisions?period=12m", want: []string{"Decisions older than 30 days are not kept"}},
 		{
@@ -139,8 +152,8 @@ func TestUnreadProcessesAsCSV(t *testing.T) {
 }
 
 var (
-	olderLink  = regexp.MustCompile(`<a href="([^"]+)">Older cycles</a>`)
-	latestLink = regexp.MustCompile(`<a href="([^"]+)">Latest cycles</a>`)
+	olderLink  = regexp.MustCompile(`<a href="([^"]+)">Older decisions</a>`)
+	latestLink = regexp.MustCompile(`<a href="([^"]+)">Latest decisions</a>`)
 	csvLink    = regexp.MustCompile(`href="(/decisions\.csv[^"]+)"`)
 	cycleTimes = regexp.MustCompile(`<th scope="row">26 Dec 2026<div>([0-9:]+)</div>`)
 )
@@ -168,14 +181,16 @@ func TestOlderDecisions(t *testing.T) {
 	f.busyHost()
 	f.maxCycles = 2
 	f.decisions.Decisions[3].FinishedAt = f.decisions.Decisions[3].FinishedAt.Add(123456789)
+	f.decisions.Decisions[3].FirstFinishedAt = f.decisions.Decisions[3].FinishedAt.Add(-10 * time.Minute)
 	start, path := f.now.Add(-24*time.Hour), "/decisions"
-	// The first bound has nanoseconds: a rounded one would lose or repeat a cycle.
+	// The first bound has nanoseconds: a rounded one would lose or repeat a cycle. It is the
+	// first cycle of a decision that several cycles repeated.
 	pages := []struct {
 		cycles []string
 		end    time.Time
 	}{
-		{[]string{"09:01:05", "09:00:05"}, f.now},
-		{[]string{"08:30:05", "08:00:05"}, f.decisions.Decisions[3].FinishedAt},
+		{[]string{"09:01:05", "08:50:05"}, f.now},
+		{[]string{"08:30:05", "08:00:05"}, f.decisions.Decisions[3].FirstFinishedAt},
 		{[]string{"07:00:05"}, f.decisions.Decisions[1].FinishedAt},
 	}
 	for i, want := range pages {
@@ -197,7 +212,7 @@ func TestOlderDecisions(t *testing.T) {
 		if refreshed := strings.Contains(page, "hx-trigger") || strings.Contains(words, "again every"); refreshed != (i == 0) {
 			t.Errorf("page %d: refreshed %v", i, refreshed)
 		}
-		if strings.Contains(words, "Only the latest") != (i == 0) || strings.Contains(words, "Only the last 2 control cycles before 26 Dec 2026 09:00:05 were read, back to 26 Dec 2026 08:00.") != (i == 1) {
+		if strings.Contains(words, "Only the latest") != (i == 0) || strings.Contains(words, "Only the last 2 decisions before 26 Dec 2026 08:50:05 were read, back to 26 Dec 2026 08:00.") != (i == 1) {
 			t.Errorf("page %d: wrong note about the limit: %s", i, words)
 		}
 		for _, link := range regexp.MustCompile(`href="(/decisions\?[^"]*)">(?:24 h|7 d|Custom)`).FindAllStringSubmatch(page, -1) {
@@ -244,25 +259,25 @@ func TestBoundsOfOlderDecisions(t *testing.T) {
 		{
 			// The latest page had exactly as many cycles as one answer can have.
 			name: "nothing left", query: "before=2026-12-26T06:00:05Z",
-			want: []string{"No older cycles in this period", "Latest cycles"}, without: []string{"No control cycle was recorded", "Download CSV", "again every"}, asked: 1,
+			want: []string{"No older decisions in this period", "Latest decisions"}, without: []string{"No control cycle was recorded", "Download CSV", "again every"}, asked: 1,
 		},
-		{name: "at the start", query: "before=" + day, want: []string{"No older cycles in this period", "Latest cycles"}, without: []string{"Download CSV"}},
-		{name: "before the start", query: "before=2026-12-20T00:00:00Z", want: []string{"No older cycles in this period"}},
-		{name: "just after the start", query: "before=2026-12-25T09:00:05.000000001Z", want: []string{"No older cycles in this period"}, asked: 1},
+		{name: "at the start", query: "before=" + day, want: []string{"No older decisions in this period", "Latest decisions"}, without: []string{"Download CSV"}},
+		{name: "before the start", query: "before=2026-12-20T00:00:00Z", want: []string{"No older decisions in this period"}},
+		{name: "just after the start", query: "before=2026-12-25T09:00:05.000000001Z", want: []string{"No older decisions in this period"}, asked: 1},
 		{name: "at the end", query: "before=2026-12-26T09:00:05Z", want: []string{"09:01:05"}, asked: 1},
-		{name: "another zone", query: "before=2026-12-26T08%3A30%3A05%2B01%3A00", want: []string{"08:00:05", "Latest cycles"}, without: []string{"09:00:05"}, asked: 1},
+		{name: "another zone", query: "before=2026-12-26T08%3A30%3A05%2B01%3A00", want: []string{"08:00:05", "Latest decisions"}, without: []string{"09:00:05"}, asked: 1},
 		{name: "after the end", query: "before=2026-12-26T09:00:05.000000001Z", code: 400, want: []string{"does not have a valid time"}},
 		{name: "not a time", query: "before=yesterday", code: 400, want: []string{"does not have a valid time"}},
 		{name: "a day only", query: "before=2026-12-26", code: 400, want: []string{"does not have a valid time"}},
 		{name: "with an invalid period", query: "before=yesterday&period=1y", code: 400, want: []string{"This period is not known"}},
-		{name: "empty", query: "before=", want: []string{"09:01:05"}, without: []string{"Latest cycles"}, asked: 1},
+		{name: "empty", query: "before=", want: []string{"09:01:05"}, without: []string{"Latest decisions"}, asked: 1},
 		{
 			name: "daemon away", query: "before=2026-12-26T08:00:05Z", change: func(f *fixture) { f.statusErr = reportapi.ErrUnreachable },
 			want: []string{"ResMan is not reachable"},
 		},
 		{
 			name: "daemon stops", query: "before=2026-12-26T08:00:05Z", change: func(f *fixture) { f.history = map[string]error{"decisions": reportapi.ErrUnreachable} },
-			want: []string{"ResMan is not reachable", "Latest cycles"}, asked: 1,
+			want: []string{"ResMan is not reachable", "Latest decisions"}, asked: 1,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -155,6 +155,11 @@ func (a fakeAPI) Decisions(_ context.Context, start, end time.Time, limit int) (
 			answer.Decisions = append(answer.Decisions, cycle)
 		}
 	}
+	for i := range answer.Decisions { // By default, one cycle for each decision.
+		cycle := &answer.Decisions[i]
+		cycle.Cycles = orDefault(cycle.Cycles, 1)
+		cycle.FirstFinishedAt = orDefault(cycle.FirstFinishedAt, cycle.FinishedAt)
+	}
 	answer.Decisions = answer.Decisions[max(0, len(answer.Decisions)-limit):]
 	answer.LimitReached = a.decisions.LimitReached || len(answer.Decisions) >= limit
 	return answer, err

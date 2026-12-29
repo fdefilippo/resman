@@ -141,6 +141,10 @@ func TestReportHistoryReadsDatabase(t *testing.T) {
 	// from. It stores zero, which is not an idle host.
 	first := cycle(3, true)
 	first.HostCPUUsageAvailable = false
+	// The cycle in the middle repeats an earlier one, so both are one decision.
+	earliest, repeated := cycle(1, true), cycle(4, false)
+	earliest.Decision, first.Decision = "earlier", "later"
+	repeated.Timestamp = at.Add(1500 * time.Millisecond)
 	process := func(pid int, known bool) processactivity.Entry {
 		entry := processactivity.Entry{Identity: processactivity.Identity{BootID: "boot", PID: pid, StartTicks: "9"}, UID: 1000,
 			FirstObservedAt: at, ActivitySince: at, LastSeenAt: at.Add(time.Duration(-pid) * time.Second), MemorySource: processactivity.MemoryUnknown, Samples: 2, GapCount: 1, ExecutableChanges: 3}
@@ -155,7 +159,7 @@ func TestReportHistoryReadsDatabase(t *testing.T) {
 	}
 	if err := errors.Join(
 		manager.WriteMetricsBatch(system, records),
-		manager.WriteControlHistory(t.Context(), []controlhistory.Entry{cycle(1, true), cycle(2, false), first}),
+		manager.WriteControlHistory(t.Context(), []controlhistory.Entry{earliest, repeated, cycle(2, false), first}),
 		manager.UpsertProcessActivity(t.Context(), []processactivity.Entry{process(1, true), process(2, false)}),
 	); err != nil {
 		t.Fatal(err)
@@ -187,8 +191,8 @@ func TestReportHistoryReadsDatabase(t *testing.T) {
 	}
 
 	host, err := client.HostCPU(t.Context(), start, end)
-	if err != nil || len(host.Series.Points) != 1 || host.Series.Points[0].Value.Samples != 3 || host.Series.Points[0].Value.Known != 1 {
-		t.Errorf("HostCPU() = %+v, %v; want one known of three samples", host, err)
+	if err != nil || len(host.Series.Points) != 1 || host.Series.Points[0].Value.Samples != 4 || host.Series.Points[0].Value.Known != 1 {
+		t.Errorf("HostCPU() = %+v, %v; want one known of four samples", host, err)
 	}
 
 	decisions, err := client.Decisions(t.Context(), start, end, 4)
@@ -202,7 +206,7 @@ func TestReportHistoryReadsDatabase(t *testing.T) {
 	if sampled.HostCPUPercent == nil || *sampled.HostCPUPercent != 0 || sampled.EligibleCPUPercent == nil || sampled.ObservedUsers == nil {
 		t.Errorf("a measured zero was reported as unknown: %+v", sampled)
 	}
-	want := reportapi.Decision{SessionID: "s", CycleID: 2, StartedAt: at, FinishedAt: at.Add(2 * time.Second), DurationMs: 3, Trigger: "ticker", Outcome: "failed", FailedStage: "stage", FailureKind: "stage_error",
+	want := reportapi.Decision{Cycles: 2, FirstFinishedAt: at.Add(1500 * time.Millisecond), SessionID: "s", CycleID: 2, StartedAt: at, FinishedAt: at.Add(2 * time.Second), DurationMs: 3, Trigger: "ticker", Outcome: "failed", FailedStage: "stage", FailureKind: "stage_error",
 		Decision: "decision", Reason: "reason", EnforcementMode: "mode", RequestedIntent: "activate", AppliedAction: "none", BlockReason: "block", CPULimitedUsers: 4, CPULimitsActive: true}
 	if blind != want {
 		t.Errorf("decision without a sample = %+v, want %+v", blind, want)

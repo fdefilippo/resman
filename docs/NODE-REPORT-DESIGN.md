@@ -293,15 +293,16 @@ leaves a message in the place of its own chart. The host values are kept as long
 decisions, and a chart of a longer period says so. The line about the state now also has the
 version of the daemon.
 
-The latest decisions come from at most 1000 control cycles. Cycles that kept the limits as
-they were, and cycles that repeat the previous one, are left out.
+The latest decisions come from the same request as the Decisions page. Those that kept the
+limits as they were, and those that differ from the previous one only in the reason, are left
+out. The time is that of the first cycle with the decision.
 
 | Page | Content |
 |---|---|
 | Overview | Enforcement mode, active limits, host CPU and memory now; charts of the host CPU and of the top users; top users, latest decisions |
 | Users | Every user with a process now: CPU, memory, processes, limits in force. Every observed user over a period: CPU, memory, processes, share of samples with each limit active, known samples; sortable |
 | User detail | CPU, memory and processes now, with limits, CPU Points class and I/O counters; CPU, memory, processes and active limits over time |
-| Decisions | Terminal control cycles: decision, reason, outcome, block reason |
+| Decisions | Changes of state in the terminal control cycles: decision, reason, outcome, block reason, first and latest time |
 | Processes | Sampled long-lived processes, with observed coverage and gaps |
 
 The Users table can be sorted by each column. Unknown values are last in both directions,
@@ -335,9 +336,20 @@ seen last, whatever the period. When newer ones fill its answer and none of them
 period, the page says that the processes of the period could not be read, not that there
 were none, and there is no file.
 
-The Decisions page shows at most 1000 control cycles. A link to older ones adds the
-parameter `before`: the time in UTC, with nanoseconds, at which the oldest cycle shown
-finished. The next page has the cycles that finished before it, in the same period. Such a
+The Decisions page has one row for each series of consecutive control cycles with the same
+state, because a host can repeat one decision for days. The state is the decision, its reason,
+the outcome with its stage and kind of failure, the enforcement mode, what was requested and
+applied, and the block reason. Measured values do not change it, and neither do figures within
+a reason: "waiting 45s" continues "waiting 1m15s". The row has the times of the first and the
+latest cycle and their number; everything else is of the latest one. A restart of ResMan begins
+a new row, because no cycle covers the time between, and the row says so. The daemon joins the
+cycles while it reads them, so that the limit of rows counts changes. The database keeps every
+cycle, and the MCP history still returns them one by one.
+
+The page shows at most 1000 rows, from at most 100,000 cycles. The default interval of 30
+seconds makes 86,400 in the default retention of 30 days. A link to older ones adds the
+parameter `before`: the time in UTC, with nanoseconds, at which the first cycle of the oldest
+row finished. The next page has the cycles that finished before it, in the same period. Such a
 page is not refreshed, because newer cycles do not change it, and it has a link back to the
 latest ones. A link to another period drops the bound. A bound that is not a time or is
 after the end of the period gives status 400. One at or before its start is a normal page
@@ -375,7 +387,7 @@ Times have their UTC offset, and an unknown value is an empty cell.
 - When the daemon returned only a part of the rows, the page says so, the link reads
   "Download CSV (incomplete)" and the file name ends in `_incomplete`. A remark inside the
   file would make it unreadable for other programs, and the name stays with the file.
-- The file of older control cycles has their bound in its name, to the second, and the log
+- The file of older decisions has their bound in its name, to the second, and the log
   entry of the download has it in full, so the file does not pass for the whole period.
 - The rows are complete before the answer begins. After an error the browser receives a page
   with an error status, never an empty or partial file. Without a session it goes to the

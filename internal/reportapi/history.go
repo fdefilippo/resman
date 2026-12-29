@@ -181,17 +181,22 @@ type HostCPU struct {
 	Series Series `json:"series"`
 }
 
-// Decisions lists the latest control cycles that finished in a range, oldest first.
+// Decisions lists the latest decisions of the control cycles that finished in a range,
+// oldest first.
 type Decisions struct {
 	Range
-	// LimitReached is true when the response holds as many rows as requested, so
-	// the range can contain older ones.
+	// LimitReached is true when the range has older cycles that the response leaves out.
 	LimitReached bool       `json:"limit_reached"`
 	Decisions    []Decision `json:"decisions"`
 }
 
-// Decision is one terminal control cycle.
+// Decision is a series of consecutive terminal control cycles of one session with the same
+// decision, reason and result. Figures within a reason can differ. Cycles and
+// FirstFinishedAt describe the series, all other fields its latest cycle.
 type Decision struct {
+	Cycles          int       `json:"cycles"`
+	FirstFinishedAt time.Time `json:"first_finished_at"` // Within the range.
+
 	SessionID  string    `json:"session_id"` // With CycleID, identifies the cycle across restarts.
 	CycleID    int64     `json:"cycle_id"`
 	StartedAt  time.Time `json:"started_at"`

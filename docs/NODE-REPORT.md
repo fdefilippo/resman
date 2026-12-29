@@ -132,6 +132,17 @@ with no known CPU sample are omitted from the chart. The Overview table lists up
 The values of the host come
 from the control cycles. ResMan keeps them for `METRICS_DB_RETENTION_DAYS`, 30 days by default.
 
+## When the decisions changed
+
+The page Decisions has one row for each change, not one for each control cycle. While ResMan
+repeats a decision for the same reason and with the same result, the row stays and only its
+"Latest" time and its number of cycles grow. "Since" is the first of these cycles in the chosen
+period. The CPU values are those of the latest cycle, and the figures within a reason too. A
+restart of ResMan begins a new row.
+
+The CSV file has the same rows, with the columns `first_finished_at`, `finished_at` and
+`cycles`.
+
 ## Settings
 
 All keys are in `/etc/resman/resman.conf`.

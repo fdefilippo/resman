@@ -18,6 +18,9 @@ import (
 const (
 	maxReportRange  = 366*24*time.Hour + time.Hour // One of the days can have 25 hours.
 	maxReportPoints = 300
+	// maxDecisionCycles bounds the control cycles that one request for decisions reads. It
+	// covers thirty days, the default retention, at the default interval of 30 seconds.
+	maxDecisionCycles = 100_000
 )
 
 // Aggregate summarises samples of one metric. Samples counts recorded rows and Known
@@ -429,22 +432,44 @@ func (r *ReportReader) HostCPU(ctx context.Context, start, end time.Time) (Serie
 	return result[0], nil
 }
 
-// Decisions returns the latest control cycles that finished in [start, end), in
-// chronological order and bounded by controlhistory.QueryLimit.
-func (r *ReportReader) Decisions(ctx context.Context, start, end time.Time, limit int) ([]controlhistory.Entry, error) {
+// Decisions returns the latest runs of control cycles that finished in [start, end), in
+// chronological order and bounded by controlhistory.QueryLimit. The result is incomplete
+// when the range has older cycles that are in none of the runs.
+func (r *ReportReader) Decisions(ctx context.Context, start, end time.Time, limit int) (runs []controlhistory.Run, incomplete bool, err error) {
+	return r.decisions(ctx, start, end, limit, maxDecisionCycles)
+}
+
+func (r *ReportReader) decisions(ctx context.Context, start, end time.Time, limit, maxCycles int) ([]controlhistory.Run, bool, error) {
 	if err := validateReportRange(start, end); err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	limit = controlhistory.QueryLimit(limit)
 	first, last := historyBounds(start, end)
-	var entries []controlhistory.Entry
-	err := r.snapshot(ctx, r.timeout, func(ctx context.Context, q rowQuerier) (err error) {
-		entries, err = queryControlHistory(ctx, q, "WHERE finished_at>=? AND finished_at<?", []any{first, last}, limit)
-		return err
+	runs, incomplete := []controlhistory.Run{}, false
+	err := r.snapshot(ctx, r.timeout, func(ctx context.Context, q rowQuerier) error {
+		cycles := 0
+		// One cycle more than allowed tells whether any is left out.
+		return scanControlHistory(ctx, q, "WHERE finished_at>=? AND finished_at<?", []any{first, last}, maxCycles+1, func(e controlhistory.Entry) bool {
+			cycles++
+			repeated := len(runs) > 0 && e.SameState(runs[len(runs)-1].Entry)
+			if cycles > maxCycles || !repeated && len(runs) == limit {
+				incomplete = true
+				return false
+			}
+			if !repeated {
+				runs = append(runs, controlhistory.Run{Entry: e})
+			}
+			run := &runs[len(runs)-1]
+			run.FirstTimestamp = e.Timestamp
+			run.Cycles++
+			return true
+		})
 	})
 	if err != nil {
-		return nil, fmt.Errorf("query decisions: %w", err)
+		return nil, false, fmt.Errorf("query decisions: %w", err)
 	}
-	return entries, nil
+	slices.Reverse(runs)
+	return runs, incomplete, nil
 }
 
 // historyBounds formats a range for columns stored in historyTimeLayout, whose fixed

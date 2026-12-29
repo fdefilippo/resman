@@ -274,7 +274,7 @@ func TestOverview(t *testing.T) {
 				f.usage.TotalUsers, f.usage.Truncated, f.decisions.LimitReached = 1200, true, true
 			},
 			want: []string{
-				"last 12 months", "outside", "Only the first 2 of 1,200 users", "Only the latest 5 control cycles", "back to 26 Dec 2026 07:00",
+				"last 12 months", "outside", "Only the first 2 of 1,200 users", "Only the latest 5 decisions", "back to 26 Dec 2026 07:00",
 				"Samples older than 90 days are not kept", "Decisions older than 30 days are not kept", "Host CPU values older than 30 days are not kept",
 			},
 			calls: []string{"usage", "series cpu_usage_percent [3001 1001 1002]", "host CPU", "decisions"},
@@ -357,9 +357,9 @@ func TestLatestDecisions(t *testing.T) {
 		if i%2 == 1 {
 			decision = "DEACTIVATE_LIMITS"
 		}
-		cycles = append(cycles, reportapi.Decision{FinishedAt: at.Add(time.Duration(i) * time.Minute), Outcome: "success", Decision: decision})
+		cycles = append(cycles, reportapi.Decision{FirstFinishedAt: at.Add(time.Duration(i) * time.Minute), Outcome: "success", Decision: decision})
 	}
-	cycles[39] = reportapi.Decision{FinishedAt: cycles[39].FinishedAt, Outcome: "failed", FailedStage: "collect_metrics"}
+	cycles[39] = reportapi.Decision{FirstFinishedAt: cycles[39].FirstFinishedAt, Outcome: "failed", FailedStage: "collect_metrics"}
 	rows := latestDecisions(cycles, at, time.UTC)
 	if len(rows) != maxLatestDecisions || rows[0].Time != "09:39" || rows[0].Failure != "failed at collect_metrics" || rows[0].Decision != "no decision" || rows[1].Time != "09:38" {
 		t.Errorf("rows = %+v", rows)
