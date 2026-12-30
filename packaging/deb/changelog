@@ -1,3 +1,10 @@
+resman (1.50.0-1) stable; urgency=medium
+
+  * Report: cover the page with a notice while the user waits for an answer, on
+    the sign-in page too.
+
+ -- Francesco Defilippo <francesco@defilippo.org>  Wed, 30 Dec 2026 10:27:58 +0100
+
 resman (1.49.0-1) stable; urgency=medium
 
   * Report: show the cause of degraded and failed control cycles, which the

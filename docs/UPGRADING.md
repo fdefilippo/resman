@@ -1,9 +1,9 @@
-# Upgrading from ResMan 1.25.x through 1.48.0 to ResMan 1.49.0
+# Upgrading from ResMan 1.25.x through 1.49.0 to ResMan 1.50.0
 
 Current metrics schema: 12. Schemas 7 through 11 migrate through transactional, versioned steps.
 
-This guide applies when moving from any ResMan release from 1.25.x through 1.48.0 to
-ResMan 1.49.0. This guide covers the post-1.25.1 audit remediation, the CPU Points
+This guide applies when moving from any ResMan release from 1.25.x through 1.49.0 to
+ResMan 1.50.0. This guide covers the post-1.25.1 audit remediation, the CPU Points
 cutover and systemd-native enforcement, and intentionally breaks
 incorrect or ambiguous contracts. The CPU Points cutover itself moved installations
 from releases through 1.30.8 to ResMan 1.31.1; version 1.32.0 suspended migration
@@ -38,6 +38,15 @@ and restores them before readiness.
 Read this document before installing the new package. Complete the required actions
 while ResMan is stopped; otherwise the service can correctly refuse startup before the
 operator-authored configuration has been recovered.
+
+## Waiting notice in the report (1.50.0)
+
+When an answer takes longer than 0.3 seconds, the report covers the page with a notice, on the
+sign-in page too. After a CSV download the browser gets a cookie with a random value, by which the
+page learns that the file has arrived.
+
+No configuration edit is required, and the metrics schema stays the same. The upgrade restarts a
+running report, which ends its sessions. See [the guide](NODE-REPORT.md#first-sign-in).
 
 ## Causes of degraded cycles in the report (1.49.0)
 
