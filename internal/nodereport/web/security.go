@@ -1,6 +1,7 @@
 package web
 
 import (
+	"crypto/rand"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 const (
 	sessionCookie = "__Host-resman_report"
 	loginCookie   = "__Host-resman_report_login"
+	csvCookie     = "__Host-resman_report_csv"
 )
 
 // maxFormBytes fits the longest request that the authentication service reads,
@@ -79,6 +81,15 @@ func remoteAddress(r *http.Request) (string, error) {
 func setCookie(w http.ResponseWriter, name, value string) {
 	http.SetCookie(w, &http.Cookie{
 		Name: name, Value: value, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+	})
+}
+
+// markCSV tells the page that its file has arrived: the value is another one after each
+// file. A download has no other sign for a script. The cookie holds no secret and nothing
+// on the server reads it, so unlike the others it is open to app.js.
+func markCSV(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name: csvCookie, Value: rand.Text(), Path: "/", Secure: true, SameSite: http.SameSiteStrictMode,
 	})
 }
 

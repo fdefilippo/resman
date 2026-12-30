@@ -1,5 +1,5 @@
-// The browser side of the ResMan report: the theme, the charts and the notice about
-// a failed refresh. The pages work without it, except for the charts.
+// The browser side of the ResMan report: the theme, the charts, the notice about a failed
+// refresh and the one that the user has to wait. The pages work without it, except for the charts.
 (() => {
   "use strict";
 
@@ -142,7 +142,65 @@
     document.getElementById("refresh-failed").hidden = failedParts.size === 0;
   };
 
+  // The notice that the report is at work covers the page after something that the user did.
+  // It goes with the page when the next one arrives. A quick answer comes before it, and a
+  // refresh does not show it.
+  const waitDelay = 300; // Milliseconds, like the next two.
+  const hideDelay = 10000;
+  const fileInterval = 200;
+  let opening, offering, watching;
+
+  const endWait = () => {
+    clearTimeout(opening);
+    clearTimeout(offering);
+    clearInterval(watching);
+    document.getElementById("wait").close();
+  };
+
+  const beginWait = () => {
+    endWait();
+    const wait = document.getElementById("wait");
+    const hide = wait.querySelector("button");
+    hide.hidden = true;
+    opening = setTimeout(() => wait.showModal(), waitDelay);
+    offering = setTimeout(() => { hide.hidden = false; }, hideDelay);
+  };
+
+  // The page stays when a file arrives. The server then sends another value of this cookie.
+  const fileMark = () => /(?:^|; )__Host-resman_report_csv=([^;]*)/.exec(document.cookie)?.[1];
+
+  const waitForFile = () => {
+    const before = fileMark();
+    beginWait();
+    watching = setInterval(() => {
+      if (fileMark() !== before) {
+        endWait();
+      }
+    }, fileInterval);
+  };
+
+  const linkFollowed = (event) => {
+    const link = event.target.closest("a[href]");
+    if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+      return; // With a key, the link opens elsewhere and this page stays.
+    }
+    if (link.classList.contains("report-download")) {
+      waitForFile();
+    } else {
+      beginWait();
+    }
+  };
+
   applyTheme();
+  document.addEventListener("click", linkFollowed);
+  document.addEventListener("submit", beginWait);
+  // The browser can show a page again as it was when the user left it.
+  window.addEventListener("pageshow", endWait);
+  document.addEventListener("DOMContentLoaded", () => {
+    const wait = document.getElementById("wait");
+    wait.addEventListener("cancel", endWait); // The Escape key.
+    wait.querySelector("button").addEventListener("click", endWait);
+  });
   document.addEventListener("DOMContentLoaded", () => {
     if (!window.echarts) {
       return; // The sign-in page has no charts and no refresh.

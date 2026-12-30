@@ -94,6 +94,11 @@ ssh -L 1975:127.0.0.1:1975 alice@HOST
 
 The browser warns if the certificate does not contain `127.0.0.1`.
 
+When an answer takes longer than 0.3 seconds, the page turns grey and shows that the report is
+at work, until the next page or the CSV file arrives. This is so for the sign-in too. The
+Escape key removes the notice, and after 10 seconds the button **Hide** does as well; the
+browser goes on waiting. The automatic refresh of a page does not show it.
+
 After a new start some figures are missing:
 
 - ResMan computes the CPU use of the host from two observations. On the first look, and after

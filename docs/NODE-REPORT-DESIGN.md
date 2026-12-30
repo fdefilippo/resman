@@ -218,6 +218,9 @@ separate enable flag: the group list plus the systemd unit state are sufficient.
   header. Because of `no-referrer`, browsers send `Origin: null` with these forms; it
   counts only together with `Sec-Fetch-Site`. A client that sends neither header still
   needs the token.
+- One more cookie is open to scripts, without `HttpOnly`. It has a random value, new with
+  each CSV file, by which the page learns that the file has arrived. The server never
+  reads it.
 - Failed logins are throttled per account and per source address in bounded, expiring
   state. There is no global lockout; host policy such as `pam_faillock` still applies.
   The fifth failure of an account, or the twentieth from an address, causes a wait of 1
@@ -480,6 +483,12 @@ data before the upgrade, and is a separate piece of work **[proposal]**.
 - Pages use `html/template`. htmx drives fragment replacement and the periodic Overview
   refresh. Links, forms and tables work without JavaScript; charts do not, so every
   chart has its figures in a table on the same page **[proposal]**.
+- A link, a form or a CSV download that is not answered within 0.3 seconds covers the page
+  with a notice, on the sign-in page too: a modal `<dialog>`, opened by the static script.
+  The next page replaces it, and the cookie of a CSV file ends it. The Escape key closes it,
+  and so does a button that appears after 10 seconds, because a script does not learn that
+  the user stopped the browser. An automatic refresh does not show it, and without
+  JavaScript there is none.
 - htmx runs without expressions evaluated from attributes, without attribute
   inheritance, history storage or injected indicator styles, in same-origin mode. It
   therefore needs neither `unsafe-eval` nor `unsafe-inline`.

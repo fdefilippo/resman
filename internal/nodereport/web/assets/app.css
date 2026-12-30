@@ -142,6 +142,36 @@
   overflow-wrap: anywhere;
 }
 
+/* The page behind it is grey and does not react. */
+.report-wait {
+  min-width: 14rem;
+  padding: 1.5rem;
+  border: 0;
+  border-radius: var(--tblr-border-radius);
+  outline: 0;
+  background: var(--tblr-bg-surface);
+  color: var(--tblr-body-color);
+  text-align: center;
+}
+
+.report-wait::backdrop {
+  background: rgb(75 85 99 / 60%);
+}
+
+.report-wait .spinner-border {
+  width: 3rem;
+  height: 3rem;
+  color: var(--tblr-primary);
+}
+
+.report-wait p {
+  margin: 1rem 0 0;
+}
+
+.report-wait .btn {
+  margin-top: 1rem;
+}
+
 /* A printed page has the light colours, set by app.js, and whole tables. */
 @media print {
   @page {
@@ -160,6 +190,7 @@
   .report-download,
   .report-pages,
   .period-form,
+  .report-wait,
   details:not([open]) {
     display: none;
   }

@@ -56,6 +56,7 @@ func (s *server) sendCSV(w http.ResponseWriter, r *http.Request, q inquiry, curr
 		logged = append(logged, "before", file.before.UTC().Format(time.RFC3339Nano))
 	}
 	s.Log.Info("CSV download", logged...)
+	markCSV(w)
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+csvFileName(q.latest.status.Host, page, q.period, file.incomplete)+`"`)
 	w.WriteHeader(http.StatusOK)
