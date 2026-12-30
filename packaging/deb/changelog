@@ -1,3 +1,10 @@
+resman (1.51.0-1) stable; urgency=medium
+
+  * Report: show the address of the project, a contact address and the licence
+    on the sign-in page.
+
+ -- Francesco Defilippo <francesco@defilippo.org>  Wed, 30 Dec 2026 12:16:37 +0100
+
 resman (1.50.0-1) stable; urgency=medium
 
   * Report: cover the page with a notice while the user waits for an answer, on
