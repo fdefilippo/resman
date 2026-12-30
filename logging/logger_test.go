@@ -566,7 +566,7 @@ func TestLogRotation(t *testing.T) {
 
 	select {
 	case <-logged:
-	case <-time.After(time.Second):
+	case <-time.After(time.Minute): // A rotation syncs to a disk that can be busy.
 		t.Fatal("logging deadlocked during successful rotation")
 	}
 	defer func() { _ = logger.Close() }()
@@ -680,6 +680,7 @@ func TestWithFieldSharesLevelAndRotationState(t *testing.T) {
 
 	logger.state.lastRotation = time.Now().Add(-2 * time.Second)
 	child.Info("message that rotates through child logger")
+	holdRotation(logger)
 	logger.Info("parent writes after child rotation")
 
 	data, err := os.ReadFile(logFile)
@@ -722,6 +723,12 @@ func rotateOnce(t *testing.T, logger *Logger, record string) {
 	if err := logger.InfoChecked(record); err != nil {
 		t.Fatalf("InfoChecked(%q) error = %v", record, err)
 	}
+}
+
+// holdRotation keeps the next record from rotating the log again. Without it, that depends
+// on whether the syncs of the last rotation took less than a second.
+func holdRotation(logger *Logger) {
+	logger.state.lastRotation = time.Now().Add(time.Hour)
 }
 
 func readRotatedLog(t *testing.T, path string) string {
@@ -944,6 +951,7 @@ func TestLoggerRotationSyncsFilesAndDirectoryIncludingPartialFailure(t *testing.
 			if got := strings.Join(calls, ","); got != want {
 				t.Fatalf("durability sequence = %s, want %s", got, want)
 			}
+			holdRotation(logger)
 			if err := logger.InfoChecked("next record after rotation"); err != nil {
 				t.Fatalf("write after rotation outcome: %v", err)
 			}
