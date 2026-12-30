@@ -72,6 +72,9 @@ func TestVendoredAssets(t *testing.T) {
 	}
 }
 
+// outsideLink matches a link to the project whose text is its address.
+var outsideLink = regexp.MustCompile(`<a href="https://github\.com/fdefilippo/resman">https://github\.com/fdefilippo/resman</a>`)
+
 // Our own files must work under the Content Security Policy and load nothing from
 // another site.
 func TestOwnAssetsHaveNoInlineCode(t *testing.T) {
@@ -85,6 +88,8 @@ func TestOwnAssetsHaveNoInlineCode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// A link loads nothing by itself.
+		content = outsideLink.ReplaceAll(content, nil)
 		for _, forbidden := range []string{"http://", "https://", "style=", "onclick", "hx-on", "js:", "<style"} {
 			if strings.Contains(string(content), forbidden) {
 				t.Errorf("%s contains %q", name, forbidden)

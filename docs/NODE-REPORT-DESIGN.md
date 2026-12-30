@@ -261,6 +261,8 @@ separate enable flag: the group list plus the systemd unit state are sufficient.
 The interface is English, following Rule 17. Times use the host time zone, which every
 page names. Periods are 24 hours, 7 days, 30 days, 12 months and a custom range.
 
+The sign-in page also has the address of the project, a contact address and the licence.
+
 ```text
 +----------------------------------------------------------------------+
 | ResMan  host01   Overview  Users  Decisions  Processes    anna  Exit |
@@ -487,8 +489,8 @@ data before the upgrade, and is a separate piece of work **[proposal]**.
   with a notice, on the sign-in page too: a modal `<dialog>`, opened by the static script.
   The next page replaces it, and the cookie of a CSV file ends it. The Escape key closes it,
   and so does a button that appears after 10 seconds, because a script does not learn that
-  the user stopped the browser. An automatic refresh does not show it, and without
-  JavaScript there is none.
+  the user stopped the browser. An automatic refresh and a link that leaves the site do not
+  show it, and without JavaScript there is none.
 - htmx runs without expressions evaluated from attributes, without attribute
   inheritance, history storage or injected indicator styles, in same-origin mode. It
   therefore needs neither `unsafe-eval` nor `unsafe-inline`.

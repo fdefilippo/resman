@@ -41,6 +41,19 @@ func TestPagesHaveTheWaitNotice(t *testing.T) {
 	}
 }
 
+func TestSignInPageNamesTheProject(t *testing.T) {
+	page := newFixture(t).browser().get("/login").Body.String()
+	for _, text := range []string{
+		`<a href="https://github.com/fdefilippo/resman">https://github.com/fdefilippo/resman</a>`,
+		`<a href="mailto:info@defilippo.org">info@defilippo.org</a>`,
+		"License: GNU GPL v3 or later",
+	} {
+		if !strings.Contains(page, text) {
+			t.Errorf("the sign-in page has no %s", text)
+		}
+	}
+}
+
 // csvMarks returns the cookies of an answer that tell the page about a file.
 func csvMarks(answer *http.Response) []*http.Cookie {
 	return slices.DeleteFunc(answer.Cookies(), func(cookie *http.Cookie) bool { return cookie.Name != csvCookie })

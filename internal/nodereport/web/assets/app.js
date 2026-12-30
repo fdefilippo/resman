@@ -184,6 +184,9 @@
     if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
       return; // With a key, the link opens elsewhere and this page stays.
     }
+    if (link.origin !== location.origin) {
+      return; // This page also stays when the link opens a mail program.
+    }
     if (link.classList.contains("report-download")) {
       waitForFile();
     } else {
